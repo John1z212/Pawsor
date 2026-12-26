@@ -179,11 +179,12 @@ void main(){
     float backStripe=smoothstep(.48,.62,sin(p.z*19.)*step(.36,p.y)*step(.08,hd));
     float headStripe=smoothstep(.58,.72,cos(abs(h.x)*26.)*step(.18,h.y)*step(-.15,h.z));
     float earIn=smoothstep(.008,-.008,length(vec2(abs(h.x)-.24,h.y-.27)*vec2(1.4,1.))-.09)*step(.02,h.z);
-    float belly=smoothstep(.018,-.018,p.y-uC.y+.14)*step(-.20,p.z)*step(.08,hd);
+    // bụng kem gọn ở giữa thân, giữ trọn 4 chân màu cam (không lem trắng ra 2 chân trước)
+    float bellyD=max(length(vec2(p.x/.145, (p.y-(uC.y-.16))/.26))-1., max(.06-hd, -.06-p.z));
+    float belly=smoothstep(.010,-.010,bellyD);
     float muzzle=smoothstep(.008,-.008,length(vec2(h.x*.85,h.y+.15))-.18)*step(.12,h.z);
-    float paws=smoothstep(.132,.118,p.y);
     col=mix(col,STR,max(backStripe,headStripe)*.85);
-    col=mix(col,CRM,max(max(belly,muzzle),paws));
+    col=mix(col,CRM,max(belly,muzzle));
     col=mix(col,vec3(.96,.68,.64),earIn*.7);
   }
   if(h.z>.05 && hd<.02 && (uSkin<1.5 || (hatD(h)>.02 && whiskD(h)>.016))){

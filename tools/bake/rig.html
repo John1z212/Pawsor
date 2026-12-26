@@ -191,15 +191,15 @@ void main(){
     if(dWh<.015){ col=vec3(.07,.07,.09); }
   } else if(uSkin>.5){
     col=ORG; eyeC=OEYE; pupC=vec3(.12,.09,.07); mouthC=vec3(.45,.20,.10);
-    // vằn mướp trên lưng, đuôi, đỉnh đầu + bụng/mõm/bàn chân kem
-    float backStripe=smoothstep(.45,.65,sin(p.z*19.)*step(.36,p.y)*step(.08,hd));
-    float headStripe=smoothstep(.55,.75,cos(abs(h.x)*26.)*step(.18,h.y)*step(-.15,h.z));
-    float earIn=smoothstep(.02,-.01,length(vec2(abs(h.x)-.24,h.y-.27)*vec2(1.4,1.))-.09)*step(.02,h.z);
-    float belly=smoothstep(.12,-.04,p.y-uC.y+.18)*step(-.20,p.z)*step(.08,hd);
-    float muzzle=smoothstep(.04,-.02,length(vec2(h.x*.85,h.y+.15))-.18)*step(.12,h.z);
-    float paws=smoothstep(.16,.09,p.y);
+    // vằn mướp trên lưng, đuôi, đỉnh đầu + bụng/mõm kem gọn giữa thân (giữ trọn 4 chân màu cam)
+    float backStripe=smoothstep(.48,.62,sin(p.z*19.)*step(.36,p.y)*step(.08,hd));
+    float headStripe=smoothstep(.58,.72,cos(abs(h.x)*26.)*step(.18,h.y)*step(-.15,h.z));
+    float earIn=smoothstep(.008,-.008,length(vec2(abs(h.x)-.24,h.y-.27)*vec2(1.4,1.))-.09)*step(.02,h.z);
+    float bellyD=max(length(vec2(p.x/.145, (p.y-(uC.y-.16))/.26))-1., max(.06-hd, -.06-p.z));
+    float belly=smoothstep(.010,-.010,bellyD);
+    float muzzle=smoothstep(.008,-.008,length(vec2(h.x*.85,h.y+.15))-.18)*step(.12,h.z);
     col=mix(col,STR,max(backStripe,headStripe)*.85);
-    col=mix(col,CRM,max(max(belly,muzzle),paws));
+    col=mix(col,CRM,max(belly,muzzle));
     col=mix(col,vec3(.96,.68,.64),earIn*.7);
   }
 

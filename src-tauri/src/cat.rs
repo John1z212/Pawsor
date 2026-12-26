@@ -34,7 +34,7 @@ impl Cat {
 #[derive(Clone, Copy, PartialEq)]
 enum Look { Native, Blank, CatCursor }
 
-struct Sheets { pack: Pack, px: u32, clips: HashMap<String, Vec<Frame>>, cursor: HCURSOR }
+struct Sheets { pack: Pack, px: u32, clips: HashMap<String, Vec<Frame>>, cursor: Option<HCURSOR> }
 
 type Loaded = (u64, String, Vec<Frame>);
 /// Bộ ảnh đang dùng là của model nào, cỡ nào, pack.json ghi lúc nào (import lại cùng id thì giờ ghi đổi).
@@ -43,7 +43,7 @@ type Key = (String, u32, u32, Option<std::time::SystemTime>);
 struct Overlay {
     hwnd: HWND, models: PathBuf, start: Instant, s: Settings, key: Option<Key>, active: Arc<AtomicBool>, timer: Option<HANDLE>,
     sheets: Option<Sheets>, pending: Option<Sheets>, load_id: Arc<AtomicU64>, load_tx: Sender<Loaded>, load_rx: Receiver<Loaded>,
-    gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: HCURSOR,
+    gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>,
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>,
     shown: Option<(*const Frame, Option<(i32, i32)>, (i32, i32))>, visible: bool, clip: &'static str,
@@ -69,7 +69,7 @@ impl Overlay {
         let timer = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0x001F_0003).ok();
         let (load_tx, load_rx) = channel();
         Ok(Overlay { hwnd, models, start: Instant::now(), s: Settings::default(), key: None, active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
-            gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: blank,
+            gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
             yaw: std::f32::consts::FRAC_PI_4, dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0., band })
@@ -125,7 +125,7 @@ impl Overlay {
             self.load_sounds();
             self.load_id.fetch_add(1, Relaxed);
             self.pending = None;
-            if let Some(old) = self.sheets.take() { if old.cursor != self.blank { let _ = DestroyCursor(old.cursor); } }
+            if let Some(old) = self.sheets.take() { if let Some(c) = old.cursor { let _ = DestroyCursor(c); } }
             if self.gpu.is_none() { self.gpu = GpuRig::new_wgl(); }
             let skin = match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, _ => 0.0 };
             let px = (self.s.size * self.dpi / 96).clamp(64, 320);
@@ -134,17 +134,19 @@ impl Overlay {
             self.canvas = Canvas::new(px as usize, ptr_pad(self.dpi));
             self.shown = None;
             if self.look == Look::CatCursor { self.look(Look::Native); }
-            if self.rt_cursor != self.blank { let _ = DestroyCursor(self.rt_cursor); self.rt_cursor = self.blank; }
+            if let Some(c) = self.rt_cursor.take() { let _ = DestroyCursor(c); }
             if let Some(gpu) = &mut self.gpu {
-                let n = px as usize;
+                // Con trỏ phần cứng Windows (khi đè lên Start Menu / cửa sổ Admin) luôn dựng ở cỡ <= 64px để mọi driver GPU hiển thị ổn định, không bao giờ rơi về con trỏ ẩn
+                let cpx = px.min(64);
+                let n = cpx as usize;
                 let mut buf = vec![0u32; n * n];
-                let hot = rt_hot_at(px, std::f32::consts::FRAC_PI_4);
+                let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
                 gpu.render(&rig::eval_clip("idle", 0.0), std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
                 if self.s.pointer != "off" {
-                    let pk = (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
-                    crate::rig_gl::draw_pointer(&mut buf, n, hot.0 as f32, hot.1 as f32, pk, &self.s.pointer, true);
+                    let pk = (cpx as f32 / px as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
+                    crate::rig_gl::draw_pointer(&mut buf, n, hot.0 as f32, hot.1 as f32, pk.max(0.6), &self.s.pointer, true);
                 }
-                self.rt_cursor = cursor::make(&buf, px as i32, hot).unwrap_or(self.blank);
+                self.rt_cursor = cursor::make(&buf, cpx as i32, hot);
             }
             self.brain.set_durations(|c| rig::clip_spec(c).ms);
             return;
@@ -159,7 +161,7 @@ impl Overlay {
         let px = (self.s.size * self.dpi / 96).min(pack.frame.max(320));
         let id = self.load_id.fetch_add(1, Relaxed) + 1;
         let (tx, cur, p) = (self.load_tx.clone(), self.load_id.clone(), pack.clone());
-        self.pending = Some(Sheets { pack, px, clips: HashMap::new(), cursor: HCURSOR::default() });
+        self.pending = Some(Sheets { pack, px, clips: HashMap::new(), cursor: None });
         let me = GetCurrentThreadId();
         std::thread::spawn(move || {
             const FIRST: [&str; 5] = ["idle", "walk", "run", "left", "right"];
@@ -182,12 +184,12 @@ impl Overlay {
         let idle = &new.clips["idle"];
         let idx = if new.pack.directions == 8 { new.pack.clips["idle"].frames as usize } else { 0 };
         idle[idx.min(idle.len() - 1)].draw(&mut px, n);
-        new.cursor = cursor::make(&px, n as i32, hot).unwrap_or(self.blank);
+        new.cursor = cursor::make(&px, n as i32, hot);
         self.canvas = Canvas::new(n, ptr_pad(self.dpi));
         self.shown = None;
         if self.look == Look::CatCursor { self.look(Look::Native); }
         let same_model = self.sheets.as_ref().is_some_and(|old| old.pack.id == new.pack.id);
-        if let Some(old) = self.sheets.replace(new) { if old.cursor != self.blank { let _ = DestroyCursor(old.cursor); } }
+        if let Some(old) = self.sheets.replace(new) { if let Some(c) = old.cursor { let _ = DestroyCursor(c); } }
         let ms: HashMap<String, u64> = self.sheets.as_ref().unwrap().pack.clips.iter().map(|(k, c)| (k.clone(), c.ms)).collect();
         if same_model { self.brain.set_durations(move |c| ms.get(c).copied().unwrap_or(480)); }
         else { self.brain = Brain::new(self.now(), move |c| ms.get(c).copied().unwrap_or(480)); self.yaw = std::f32::consts::FRAC_PI_4; }
@@ -257,7 +259,7 @@ impl Overlay {
         let slow = now - self.checked >= 1000 || RELOADED.swap(false, Relaxed);
         if slow || over != self.over {
             self.fullscreen = self.s.pause_fullscreen && fullscreen_at(ci.ptScreenPos);
-            if self.visible { let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER); }
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             self.over = over;
         }
         if slow {
@@ -388,8 +390,14 @@ impl Overlay {
         if want == self.look { return; }
         match want {
             Look::Blank => cursor::replace(self.blank, self.s.keep_shapes),
-            Look::CatCursor if self.rt_skin.is_some() => cursor::replace(self.rt_cursor, self.s.keep_shapes),
-            Look::CatCursor => if let Some(s) = &self.sheets { cursor::replace(s.cursor, self.s.keep_shapes) } else { cursor::restore() },
+            Look::CatCursor if self.rt_skin.is_some() => match self.rt_cursor {
+                Some(c) => cursor::replace(c, self.s.keep_shapes),
+                None => cursor::restore(),
+            },
+            Look::CatCursor => match self.sheets.as_ref().and_then(|s| s.cursor) {
+                Some(c) => cursor::replace(c, self.s.keep_shapes),
+                None => cursor::restore(),
+            },
             Look::Native => cursor::restore(),
         }
         self.look = want;
@@ -403,7 +411,7 @@ impl Drop for Overlay {
             let _ = UnregisterHotKey(None, 1);
             if !self.hwnd.is_invalid() { let _ = DestroyWindow(self.hwnd); }
             if let Some(h) = self.timer.take() { let _ = CloseHandle(h); }
-            if self.rt_cursor != self.blank && !self.rt_cursor.is_invalid() { let _ = DestroyCursor(self.rt_cursor); }
+            if let Some(c) = self.rt_cursor.take() { let _ = DestroyCursor(c); }
             if !self.blank.is_invalid() { let _ = DestroyCursor(self.blank); }
         }
     }
@@ -426,10 +434,11 @@ impl Sheets {
     }
 }
 
-/// Kiểm tra xem cửa sổ `over` (vd: UAC không làm tối màn hình, app chạy quyền Admin/Always-on-top)
-/// có đang nằm trên `overlay` theo Z-order dù đã gọi HWND_TOPMOST hay không.
+/// Kiểm tra xem cửa sổ `over` (chỉ xét cửa sổ thực sự có WS_EX_TOPMOST như UAC không làm tối màn hình
+/// hoặc app Admin Always-on-top) có đang nằm trên `overlay` theo Z-order dù đã gọi HWND_TOPMOST hay không.
 unsafe fn is_above_overlay(overlay: HWND, over: HWND) -> bool {
     if over.is_invalid() || over == overlay { return false; }
+    if GetWindowLongW(over, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 { return false; }
     let mut cur = overlay;
     for _ in 0..48 {
         let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else { break };

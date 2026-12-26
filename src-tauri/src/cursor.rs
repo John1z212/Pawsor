@@ -1,0 +1,50 @@
+//! Đổi con trỏ hệ thống. Chỉ đổi trong phiên hiện tại, không ghi registry, nên luôn trả lại được.
+use windows::Win32::{Foundation::CloseHandle, Graphics::Gdi::*, System::Threading::*, UI::WindowsAndMessaging::*};
+
+const PLAIN: [SYSTEM_CURSOR_ID; 7] = [OCR_NORMAL, OCR_WAIT, OCR_UP, OCR_NO, OCR_HAND, OCR_APPSTARTING, SYSTEM_CURSOR_ID(32651)];
+/// Chữ I, dấu cộng, kéo giãn: cần độ chính xác nên mặc định giữ nguyên.
+const PRECISE: [SYSTEM_CURSOR_ID; 7] = [OCR_IBEAM, OCR_CROSS, OCR_SIZENWSE, OCR_SIZENESW, OCR_SIZEWE, OCR_SIZENS, OCR_SIZEALL];
+
+pub fn restore() { unsafe { let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SPIF_SENDCHANGE); } }
+
+pub fn replace(with: HCURSOR, keep_shapes: bool) {
+    for id in PLAIN.iter().chain(PRECISE.iter().filter(|_| !keep_shapes)) {
+        unsafe { if let Ok(c) = CopyIcon(HICON(with.0)) { let _ = SetSystemCursor(HCURSOR(c.0), *id); } } // SetSystemCursor huỷ bản được đưa vào nên phải chép
+    }
+}
+
+/// Ảnh BGRA nhân sẵn alpha -> con trỏ.
+pub fn make(px: &[u32], n: i32, hot: (i32, i32)) -> Option<HCURSOR> {
+    unsafe {
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut bits = std::ptr::null_mut();
+        let color = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        for (i, p) in px.iter().enumerate() {
+            let [b, g, r, a] = p.to_le_bytes();
+            let un = |c: u8| if a == 0 { 0 } else { (c as u32 * 255 / a as u32).min(255) as u8 };
+            *(bits as *mut u32).add(i) = u32::from_le_bytes([un(b), un(g), un(r), a]);
+        }
+        let mask = CreateBitmap(n, n, 1, 1, Some(vec![0xffu8; ((n + 15) / 16 * 2 * n) as usize].as_ptr().cast()));
+        let c = CreateIconIndirect(&ICONINFO { fIcon: false.into(), xHotspot: hot.0 as u32, yHotspot: hot.1 as u32, hbmMask: mask, hbmColor: color });
+        let _ = DeleteObject(mask.into());
+        let _ = DeleteObject(color.into());
+        c.ok().map(|c| HCURSOR(c.0))
+    }
+}
+
+/// Điểm bấm của mũi tên hiện tại: dùng để phát hiện Windows tự nạp lại con trỏ gốc.
+pub fn arrow_hotspot() -> Option<(i32, i32)> {
+    unsafe {
+        let mut i = ICONINFO::default();
+        GetIconInfo(LoadCursorW(None, IDC_ARROW).ok()?.into(), &mut i).ok()?;
+        let _ = DeleteObject(i.hbmMask.into());
+        let _ = DeleteObject(i.hbmColor.into());
+        Some((i.xHotspot as i32, i.yHotspot as i32))
+    }
+}
+
+/// Tiến trình canh: Gau chết kiểu gì thì con trỏ gốc cũng quay về.
+pub fn watchdog(pid: u32) {
+    unsafe { if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(h, INFINITE); let _ = CloseHandle(h); } }
+    restore();
+}

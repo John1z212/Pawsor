@@ -1,0 +1,652 @@
+//! Cửa sổ cài đặt Pawsor viết bằng Rust thuần (eframe/egui) — không dùng WebView2.
+use crate::{pack::{self, Pack}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::{self, Settings}, sound, WM_RELOAD};
+use eframe::egui::{self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
+use image::{ImageReader, RgbaImage};
+use std::{collections::HashMap, fs, io::Cursor, path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime}};
+use windows::{core::*, Win32::{Foundation::*, System::Threading::CreateMutexW, UI::{Controls::Dialogs::*, WindowsAndMessaging::*}}};
+
+const PAGE: Color32 = Color32::from_rgb(0xcf, 0xd6, 0xda);
+const SHEET: Color32 = Color32::from_rgb(0xee, 0xf2, 0xf3);
+const INK: Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0e);
+const SOFT: Color32 = Color32::from_rgb(0x4d, 0x58, 0x5e);
+const LINE: Color32 = Color32::from_rgb(0xb9, 0xc3, 0xc8);
+const EYE: Color32 = Color32::from_rgb(0xbf, 0xe5, 0x9e);
+const YARN: Color32 = Color32::from_rgb(0xb3, 0x30, 0x3a);
+const TRACK_OFF: Color32 = Color32::from_rgb(0x7d, 0x8a, 0x91);
+
+const DIRS_EN: [&str; 8] = ["Front", "Front-right", "Right", "Back-right", "Back", "Back-left", "Left", "Front-left"];
+const DIRS_VI: [&str; 8] = ["Nhìn thẳng", "Phải dưới", "Phải", "Phải trên", "Quay lưng", "Trái trên", "Trái", "Trái dưới"];
+
+const MOVES_EN: [(&str, &str, &str); 26] = [
+    ("idle", "Idle", "breathe & wag tail"), ("walk", "Move cursor", "walk"), ("run", "Swipe fast", "sprint"), ("skid", "Stop suddenly", "brake skid"),
+    ("left", "Left click", "left paw tap"), ("right", "Right click", "right paw tap"), ("both", "Middle click", "both paws slam"), ("double", "Double click", "pounce"),
+    ("hold", "Hold still", "crouch & wiggle"), ("rage", "Rapid clicks", "hiss & arch"), ("drag", "Drag", "tug yarn ball"), ("file", "Drag file", "carry paper"),
+    ("roll", "Scroll wheel", "curl & roll"), ("hop", "Back / Forward", "side hop"), ("purr", "Gentle wiggle", "purr with hearts"), ("dizzy", "Hard shake", "spin & tumble"),
+    ("chase", "Move in circles", "chase tail"), ("bump", "Hit screen edge", "head bonk"), ("hand", "Hover link", "point paw"), ("no", "Disabled area", "shake head"),
+    ("loading", "System busy", "impatient tail"), ("meow", "Change volume", "meow bubble"), ("sit", "Idle 6s", "sit down"), ("lie", "Idle 25s", "lie down"),
+    ("sleep", "Idle longer", "fall asleep"), ("wake", "Move while asleep", "stretch & wake"),
+];
+
+const MOVES_VI: [(&str, &str, &str); 26] = [
+    ("idle", "Đứng yên", "thở, vẫy đuôi"), ("walk", "Di chuột chậm", "đi bộ"), ("run", "Lia chuột nhanh", "chạy"), ("skid", "Đang chạy dừng gấp", "phanh trượt"),
+    ("left", "Click trái", "đập chân trái"), ("right", "Click phải", "đập chân phải"), ("both", "Click giữa", "đập hai chân"), ("double", "Click đúp", "nhảy vồ"),
+    ("hold", "Giữ chuột trái im", "rình, lắc mông"), ("rage", "Click liên tục", "nổi điên khè"), ("drag", "Kéo chuột", "kéo cuộn len"), ("file", "Kéo file", "tha tờ giấy"),
+    ("roll", "Lăn con lăn", "cuộn tròn lăn"), ("hop", "Nút lùi / tới", "nhảy lò cò"), ("purr", "Lắc chuột nhẹ", "khoái, rừ rừ"), ("dizzy", "Lắc chuột mạnh", "chóng mặt té"),
+    ("chase", "Xoay vòng tròn", "đuổi đuôi"), ("bump", "Đẩy vào mép màn hình", "cụng đầu"), ("hand", "Rê lên link", "đưa chân chỉ"), ("no", "Chỗ không bấm được", "lắc đầu hứ"),
+    ("loading", "Máy đang tải", "ngồi đập đuôi"), ("meow", "Chỉnh âm lượng", "kêu meow"), ("sit", "Để yên 6 giây", "ngồi xuống"), ("lie", "Để yên 25 giây", "nằm xuống"),
+    ("sleep", "Để yên lâu hơn", "ngủ khò"), ("wake", "Đụng lại lúc ngủ", "vươn vai dậy"),
+];
+
+fn model_label<'a>(id: &str, name: &'a str, vi: bool) -> &'a str {
+    if !vi && id == "cam" { "Orange Cat" } else { name }
+}
+
+static ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
+
+pub fn run(dir: PathBuf, hotkey_ok: bool) {
+    // tránh mở 2 cửa sổ cài đặt song song (dùng mutex riêng, không nhầm tab trình duyệt cùng tên)
+    let _mutex = unsafe {
+        let m = CreateMutexW(None, false, w!("Local\\vn.pawsor.app.settings")).ok();
+        if GetLastError() == ERROR_ALREADY_EXISTS { return; }
+        m
+    };
+    let icon = ImageReader::new(Cursor::new(ICON_PNG)).with_guessed_format().ok()
+        .and_then(|r| r.decode().ok()).map(|im| {
+            let rgba = im.into_rgba8();
+            let (width, height) = rgba.dimensions();
+            egui::IconData { rgba: rgba.into_raw(), width, height }
+        });
+    let mut vp = egui::ViewportBuilder::default()
+        .with_title("Pawsor")
+        .with_inner_size([940.0, 700.0])
+        .with_min_inner_size([740.0, 540.0])
+        .with_drag_and_drop(true);
+    if let Some(ic) = icon { vp = vp.with_icon(Arc::new(ic)); }
+    let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
+    if let Err(e) = eframe::run_native("Pawsor", opts, Box::new(move |cc| {
+        setup_style(&cc.egui_ctx);
+        let gpu = cc.gl.clone().and_then(GpuRig::from_glow);
+        Ok(Box::new(AppUi::new(dir, hotkey_ok, gpu)))
+    })) {
+        let _ = fs::write(std::env::temp_dir().join("pawsor-loi.txt"), format!("egui error: {e}"));
+    }
+}
+
+fn setup_style(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let win_fonts = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
+    for (name, file) in [("segoe", "segoeui.ttf"), ("segoe_bold", "segoeuib.ttf"), ("arial", "arial.ttf")] {
+        if let Ok(bytes) = fs::read(win_fonts.join(file)) {
+            fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+        }
+    }
+    if fonts.font_data.contains_key("segoe") {
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
+    } else if fonts.font_data.contains_key("arial") {
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "arial".into());
+    }
+    ctx.set_fonts(fonts);
+
+    let mut v = egui::Visuals::light();
+    v.panel_fill = SHEET;
+    v.window_fill = SHEET;
+    v.override_text_color = Some(INK);
+    v.selection.bg_fill = EYE;
+    v.selection.stroke = Stroke::new(1.0_f32, INK);
+    v.widgets.inactive.bg_fill = PAGE;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    v.widgets.hovered.bg_fill = PAGE;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.5_f32, INK);
+    v.widgets.active.bg_fill = INK;
+    v.widgets.active.fg_stroke = Stroke::new(1.5_f32, EYE);
+    ctx.set_visuals(v);
+}
+
+struct AppUi {
+    dir: PathBuf,
+    settings: Settings,
+    models: Vec<Pack>,
+    hotkey_ok: bool,
+    dir_idx: usize,
+    preview_yaw: f32,
+    clip: String,
+    clip_from: Instant,
+    gpu: Option<GpuRig>,
+    blender: PoseBlender,
+    rt_buf: Vec<u32>,
+    last_frame: Instant,
+    sheet_key: (String, String),
+    sheet_img: Option<RgbaImage>,
+    frame_key: (String, String, usize, u32),
+    preview_tex: Option<TextureHandle>,
+    icons: HashMap<String, Option<TextureHandle>>,
+    confirm_del: Option<(String, Instant)>,
+    error: Option<String>,
+    last_mtime: Option<SystemTime>,
+    last_poll: Instant,
+    sfx_buf: Option<&'static [u8]>,
+}
+
+impl AppUi {
+    fn new(dir: PathBuf, hotkey_ok: bool, gpu: Option<GpuRig>) -> Self {
+        let models_dir = dir.join("models");
+        let _ = pack::install_builtin(&models_dir);
+        let settings = settings::load(&dir);
+        let models = pack::list(&models_dir);
+        let last_mtime = fs::metadata(dir.join("settings.json")).and_then(|m| m.modified()).ok();
+        AppUi {
+            dir, settings, models, hotkey_ok, dir_idx: 7, preview_yaw: 7.0 * std::f32::consts::FRAC_PI_4,
+            clip: "idle".into(), clip_from: Instant::now(), gpu, blender: PoseBlender::new(),
+            rt_buf: vec![0u32; 256 * 256], last_frame: Instant::now(),
+            sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX),
+            preview_tex: None, icons: HashMap::new(), confirm_del: None, error: None,
+            last_mtime, last_poll: Instant::now(), sfx_buf: None,
+        }
+    }
+
+    fn models_dir(&self) -> PathBuf { self.dir.join("models") }
+
+    fn current_model(&self) -> &Pack {
+        self.models.iter().find(|m| m.id == self.settings.model).unwrap_or(&self.models[0])
+    }
+
+    fn commit(&mut self) {
+        self.settings = self.settings.clone().clean();
+        if !self.models.iter().any(|m| m.id == self.settings.model) {
+            self.settings.model = pack::BUILTIN.into();
+        }
+        self.error = None;
+        if let Err(e) = settings::save(&self.dir, &self.settings) {
+            self.error = Some(format!("Không lưu được cài đặt: {e}"));
+        }
+        self.last_mtime = fs::metadata(self.dir.join("settings.json")).and_then(|m| m.modified()).ok();
+        unsafe {
+            if let Ok(hwnd) = FindWindowW(w!("PawsorDaemon"), None) {
+                if !hwnd.is_invalid() { let _ = PostMessageW(Some(hwnd), WM_RELOAD, WPARAM(0), LPARAM(0)); }
+            }
+        }
+    }
+
+    fn poll_external(&mut self) {
+        if self.last_poll.elapsed() < Duration::from_millis(200) { return; }
+        self.last_poll = Instant::now();
+        let mtime = fs::metadata(self.dir.join("settings.json")).and_then(|m| m.modified()).ok();
+        if mtime != self.last_mtime {
+            self.last_mtime = mtime;
+            self.settings = settings::load(&self.dir);
+        }
+    }
+
+    fn play(&mut self, clip: &str, with_sound: bool) {
+        self.clip = clip.into();
+        self.clip_from = Instant::now();
+        if with_sound && self.settings.sound {
+            let m = self.current_model().clone();
+            let wav = if pack::is_builtin(&m.id) {
+                pack::builtin_sound(&m.id, clip).map(|b| b.to_vec())
+            } else {
+                m.sounds.get(clip).and_then(|f| fs::read(self.models_dir().join(&m.id).join(f)).ok())
+            };
+            if let Some(wav) = wav {
+                unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); }
+                if let Some(old) = self.sfx_buf.take() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
+                let leaked: &'static [u8] = Box::leak(sound::scaled(wav, self.settings.volume).into_boxed_slice());
+                self.sfx_buf = Some(leaked);
+                sound::play(leaked);
+            }
+        }
+    }
+
+    fn import_path(&mut self, path: &std::path::Path) {
+        self.error = None;
+        let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
+        match fs::read(path).map_err(|e| format!("Không đọc được file: {e}")).and_then(|b| pack::import(&name, &b, &self.models_dir())) {
+            Ok(id) => {
+                self.icons.remove(&id);
+                self.sheet_key = (String::new(), String::new());
+                self.models = pack::list(&self.models_dir());
+                self.settings.model = id;
+                self.play("idle", false);
+                self.commit();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn remove_model(&mut self, id: &str) {
+        if pack::is_builtin(id) || !pack::plain(id) { return; }
+        if self.settings.model == id { self.settings.model = pack::BUILTIN.into(); self.play("idle", false); }
+        self.icons.remove(id);
+        self.commit();
+        if let Err(e) = fs::remove_dir_all(self.models_dir().join(id)) {
+            self.error = Some(format!("Không xoá được: {e}"));
+        }
+        self.models = pack::list(&self.models_dir());
+    }
+
+    fn icon_tex(&mut self, ctx: &egui::Context, id: &str) -> Option<TextureHandle> {
+        if let Some(t) = self.icons.get(id) { return t.clone(); }
+        let bytes = pack::builtin_icon(id).map(|b| b.to_vec()).or_else(|| fs::read(self.models_dir().join(id).join("icon.png")).ok());
+        let tex = bytes
+            .and_then(|b| ImageReader::new(Cursor::new(b)).with_guessed_format().ok())
+            .and_then(|r| r.decode().ok())
+            .map(|im| {
+                let rgba = im.into_rgba8();
+                let (w, h) = rgba.dimensions();
+                ctx.load_texture(format!("icon-{id}"), ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba), TextureOptions::LINEAR)
+            });
+        self.icons.insert(id.into(), tex.clone());
+        tex
+    }
+
+    fn update_preview(&mut self, ctx: &egui::Context) -> Duration {
+        let dt = self.last_frame.elapsed().as_secs_f32().clamp(0.001, 0.05);
+        self.last_frame = Instant::now();
+        let m = self.current_model().clone();
+        if !m.clips.contains_key(&self.clip) { self.clip = "idle".into(); self.clip_from = Instant::now(); }
+        let c = &m.clips[&self.clip];
+        let age = self.clip_from.elapsed().as_millis() as u64;
+        if self.clip != "idle" && age > if c.looped { c.ms.max(3000) } else { c.ms + 200 } {
+            self.clip = "idle".into();
+            self.clip_from = Instant::now();
+        }
+        // nhánh dựng GPU thời gian thực cho Gấu & Mèo Cam
+        if pack::is_builtin(&m.id) {
+            if let Some(gpu) = &mut self.gpu {
+                let target = self.dir_idx as f32 * std::f32::consts::FRAC_PI_4;
+                let diff = (target - self.preview_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                if diff.abs() < 0.003 { self.preview_yaw = target; } else { self.preview_yaw += diff * (1.0 - (-dt / 0.075).exp()); }
+                let clip_name = rig::ALL_CLIPS.into_iter().find(|&c| c == self.clip).unwrap_or("idle");
+                let sp = rig::clip_spec(clip_name);
+                let age = self.clip_from.elapsed().as_millis() as f32;
+                let t = if sp.looped { (age % sp.ms as f32) / sp.ms as f32 } else { (age / sp.ms as f32).min(1.0) };
+                let (pose3d, _) = self.blender.step(clip_name, t, dt);
+                let skin = match m.id.as_str() { "cam" => 1.0, "tom" => 2.0, _ => 0.0 };
+                let n = 256usize;
+                gpu.render(&pose3d, self.preview_yaw, skin, sp.fx, t, &mut self.rt_buf, n, false);
+                if self.settings.pointer != "off" {
+                    let k = n as f32 / m.frame as f32;
+                    let cx = (m.anchor[0] as f32 + m.reach[0] * self.preview_yaw.sin()) * k;
+                    let cy = (m.anchor[1] as f32 + m.reach[1] * self.preview_yaw.cos()) * k;
+                    let pk = (1.15 * self.settings.pointer_size as f32 / 100.0).min(1.45);
+                    crate::rig_gl::draw_pointer(&mut self.rt_buf, n, cx, cy, pk, &self.settings.pointer, false);
+                }
+                let bytes = unsafe { std::slice::from_raw_parts(self.rt_buf.as_ptr().cast::<u8>(), n * n * 4) };
+                let ci = ColorImage::from_rgba_premultiplied([n, n], bytes);
+                match &mut self.preview_tex {
+                    Some(tex) => tex.set(ci, TextureOptions::LINEAR),
+                    None => self.preview_tex = Some(ctx.load_texture("preview", ci, TextureOptions::LINEAR)),
+                }
+                return Duration::from_millis(16);
+            }
+        }
+        let c = &m.clips[&self.clip];
+        let skey = (m.id.clone(), c.sheet.clone());
+        if self.sheet_key != skey {
+            self.sheet_key = skey;
+            self.sheet_img = fs::read(self.models_dir().join(&m.id).join(&c.sheet)).ok()
+                .and_then(|b| ImageReader::new(Cursor::new(b)).with_guessed_format().ok())
+                .and_then(|r| r.decode().ok())
+                .map(|im| im.into_rgba8());
+            self.clip_from = Instant::now();
+        }
+        let age = self.clip_from.elapsed().as_millis() as u64;
+        let idx = if c.looped { (age % c.ms * c.frames as u64 / c.ms) as u32 } else { (age * c.frames as u64 / c.ms).min(c.frames as u64 - 1) as u32 };
+        let row = if m.directions == 8 { self.dir_idx } else { 0 };
+        let fkey = (m.id.clone(), self.clip.clone(), row, idx);
+        if self.frame_key != fkey {
+            if let Some(sheet) = &self.sheet_img {
+                let f = m.frame;
+                let (x0, y0) = (idx * f, row as u32 * f);
+                if x0 + f <= sheet.width() && y0 + f <= sheet.height() {
+                    let sub = image::imageops::crop_imm(sheet, x0, y0, f, f).to_image();
+                    let ci = ColorImage::from_rgba_unmultiplied([f as usize, f as usize], &sub);
+                    match &mut self.preview_tex {
+                        Some(t) => t.set(ci, TextureOptions::LINEAR),
+                        None => self.preview_tex = Some(ctx.load_texture("preview", ci, TextureOptions::LINEAR)),
+                    }
+                    self.frame_key = fkey;
+                }
+            }
+        }
+        Duration::from_millis((c.ms / c.frames as u64).clamp(16, 60))
+    }
+}
+
+impl Drop for AppUi {
+    fn drop(&mut self) {
+        unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); }
+        if let Some(old) = self.sfx_buf.take() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
+    }
+}
+
+impl eframe::App for AppUi {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_external();
+        let wait = self.update_preview(ctx);
+        ctx.request_repaint_after(wait);
+
+        // kéo thả file vào cửa sổ để import model
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if let Some(p) = dropped.first() { self.import_path(p); }
+        let hovering_file = ctx.input(|i| !i.raw.hovered_files.is_empty());
+
+        if self.confirm_del.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(3)) {
+            self.confirm_del = None;
+        }
+
+        let m = self.current_model().clone();
+        let vi = self.settings.lang == "vi";
+        let mname = model_label(&m.id, &m.name, vi).to_string();
+        let dirs = if vi { &DIRS_VI } else { &DIRS_EN };
+        let moves = if vi { &MOVES_VI } else { &MOVES_EN };
+
+        // ---- Cột trái: sân khấu xem thử ----
+        egui::SidePanel::left("stage")
+            .resizable(false)
+            .exact_width(360.0)
+            .frame(egui::Frame::new().fill(PAGE).inner_margin(egui::Margin::symmetric(24, 20)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Pawsor").size(15.0).strong().color(SOFT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        egui::Frame::new().fill(SHEET).stroke(Stroke::new(1.0_f32, LINE)).corner_radius(CornerRadius::same(12))
+                            .inner_margin(egui::Margin::symmetric(3, 2))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    for (code, lbl) in [("en", "EN"), ("vi", "VI")] {
+                                        let sel = self.settings.lang == code;
+                                        let b = egui::Button::new(RichText::new(lbl).size(12.0_f32).strong().color(if sel { EYE } else { SOFT }))
+                                            .fill(if sel { INK } else { Color32::TRANSPARENT })
+                                            .frame(false)
+                                            .corner_radius(CornerRadius::same(10))
+                                            .min_size(Vec2::new(28.0, 20.0));
+                                        if ui.add(b).clicked() && !sel {
+                                            self.settings.lang = code.into();
+                                            self.commit();
+                                        }
+                                    }
+                                });
+                            });
+                    });
+                });
+                ui.add_space(16.0);
+                ui.vertical_centered(|ui| {
+                    let side = 290.0;
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                    if let Some(tex) = &self.preview_tex {
+                        ui.painter().image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                    }
+                    if !pack::is_builtin(&m.id) && self.settings.pointer != "off" {
+                        let yaw = if m.directions == 8 { self.dir_idx as f32 * std::f32::consts::FRAC_PI_4 } else { 0.0 };
+                        let k = side / m.frame as f32;
+                        let rx = if m.directions == 8 { m.reach[0] * yaw.sin() } else { 0.0 };
+                        let ry = if m.directions == 8 { m.reach[1] * yaw.cos() } else { 0.0 };
+                        let center = Pos2::new(rect.left() + (m.anchor[0] as f32 + rx) * k, rect.top() + (m.anchor[1] as f32 + ry) * k);
+                        ui.painter().circle_filled(center, 6.0, INK);
+                        ui.painter().circle_filled(center, 3.8, EYE);
+                    }
+
+                    if m.directions == 8 {
+                        ui.add_space(4.0);
+                        ui.allocate_ui(Vec2::new(160.0, 30.0), |ui| {
+                            egui::Frame::new().fill(SHEET).stroke(Stroke::new(1.0_f32, LINE)).corner_radius(CornerRadius::same(16))
+                                .inner_margin(egui::Margin::symmetric(8, 3))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.set_height(22.0);
+                                        if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("◀").size(11.0_f32).color(INK)).frame(false)).clicked() {
+                                            self.dir_idx = (self.dir_idx + 7) % 8;
+                                        }
+                                        ui.add_sized([88.0, 22.0], egui::Label::new(RichText::new(dirs[self.dir_idx]).size(13.0_f32).strong().color(INK)));
+                                        if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("▶").size(11.0_f32).color(INK)).frame(false)).clicked() {
+                                            self.dir_idx = (self.dir_idx + 1) % 8;
+                                        }
+                                    });
+                                });
+                        });
+                    }
+
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(&mname).size(36.0).strong().color(INK));
+                    ui.add_space(12.0);
+
+                    let on = self.settings.enabled;
+                    let label = match (vi, on) {
+                        (true, true) => "Trả lại mũi tên gốc".into(),
+                        (true, false) => format!("Bật con trỏ {mname}"),
+                        (false, true) => "Restore default arrow".into(),
+                        (false, false) => format!("Use {mname} as cursor"),
+                    };
+                    let btn = egui::Button::new(RichText::new(label).size(17.0).strong().color(if on { INK } else { EYE }))
+                        .fill(if on { Color32::TRANSPARENT } else { INK })
+                        .stroke(Stroke::new(2.5_f32, INK))
+                        .corner_radius(CornerRadius::same(28))
+                        .min_size(Vec2::new(240.0, 48.0));
+                    if ui.add(btn).clicked() {
+                        self.settings.enabled = !self.settings.enabled;
+                        self.commit();
+                    }
+
+                    ui.add_space(12.0);
+                    let hk = match (vi, self.hotkey_ok) {
+                        (true, true) => "Bấm Ctrl + Alt + M ở bất cứ đâu để bật/tắt nhanh",
+                        (true, false) => "Phím Ctrl + Alt + M đang bị app khác dùng — bật/tắt bằng nút này hoặc biểu tượng ở khay hệ thống",
+                        (false, true) => "Press Ctrl + Alt + M anywhere to toggle",
+                        (false, false) => "Ctrl + Alt + M is used by another app — toggle here or from the system tray",
+                    };
+                    ui.label(RichText::new(hk).size(13.5).color(SOFT));
+                });
+            });
+
+        // ---- Cột phải: model, cài đặt, động tác ----
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(SHEET).inner_margin(egui::Margin::symmetric(28, 24)))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if let Some(err) = &self.error {
+                        egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(2.0_f32, YARN)).corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(14, 10))
+                            .show(ui, |ui| { ui.label(RichText::new(err).size(14.0).strong().color(YARN)); });
+                        ui.add_space(18.0);
+                    }
+
+                    // --- Model ---
+                    ui.label(RichText::new(if vi { "Model" } else { "Models" }).size(19.0).strong().color(INK));
+                    ui.add_space(10.0);
+                    let mut pick_model = None;
+                    let mut del_model = None;
+                    let mut want_add = false;
+                    let ids: Vec<(String, String)> = self.models.iter().map(|p| (p.id.clone(), model_label(&p.id, &p.name, vi).to_string())).collect();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                        for (id, name) in &ids {
+                            let active = self.settings.model == *id;
+                            let tex = self.icon_tex(ctx, id);
+                            ui.vertical(|ui| {
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(104.0, 112.0), Sense::click());
+                                let stroke = if active { Stroke::new(3.0_f32, INK) } else if resp.hovered() { Stroke::new(1.5_f32, SOFT) } else { Stroke::NONE };
+                                ui.painter().rect(rect, CornerRadius::same(14), PAGE, stroke, StrokeKind::Inside);
+                                if let Some(t) = tex {
+                                    let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 44.0), Vec2::splat(66.0));
+                                    ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                }
+                                ui.painter().text(Pos2::new(rect.center().x, rect.bottom() - 18.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(14.0), INK);
+                                if resp.clicked() { pick_model = Some(id.clone()); }
+
+                                if !pack::is_builtin(id) {
+                                    let sure = self.confirm_del.as_ref().is_some_and(|(d, _)| d == id);
+                                    let txt = if sure {
+                                        RichText::new(if vi { "Xoá hẳn?" } else { "Confirm?" }).size(13.0).strong().color(YARN)
+                                    } else {
+                                        RichText::new(if vi { "Xoá" } else { "Delete" }).size(13.0).color(SOFT).underline()
+                                    };
+                                    ui.allocate_ui_with_layout(Vec2::new(104.0, 20.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                                        if ui.add(egui::Button::new(txt).frame(false)).clicked() {
+                                            if sure { del_model = Some(id.clone()); } else { self.confirm_del = Some((id.clone(), Instant::now())); }
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                        // nút Thêm model
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(104.0, 112.0), Sense::click());
+                        let fill = if hovering_file { EYE } else if resp.hovered() { PAGE } else { Color32::TRANSPARENT };
+                        ui.painter().rect(rect, CornerRadius::same(14), fill, Stroke::new(2.0_f32, SOFT), StrokeKind::Inside);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, if vi { "+ Thêm model" } else { "+ Add model" }, FontId::proportional(13.5), INK);
+                        if resp.clicked() { want_add = true; }
+                    });
+                    if let Some(id) = pick_model { self.settings.model = id; self.play("idle", false); self.commit(); }
+                    if let Some(id) = del_model { self.confirm_del = None; self.remove_model(&id); }
+                    if want_add { if let Some(p) = pick_file() { self.import_path(&p); } }
+
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(if vi {
+                        "Hỗ trợ gói .zip hoặc một ảnh .png, .webp, .gif. Bạn cũng có thể kéo thả file thẳng vào đây."
+                    } else {
+                        "Supports .zip packs, or a single .png, .webp, .gif image. You can also drag and drop a file here."
+                    }).size(13.5).color(SOFT));
+                    ui.add_space(26.0);
+
+                    // --- Cài đặt ---
+                    ui.label(RichText::new(if vi { "Cài đặt" } else { "Settings" }).size(19.0).strong().color(INK));
+                    ui.add_space(8.0);
+                    let mut changed = false;
+
+                    setting_row(ui, if vi { "Kích thước mèo" } else { "Cursor size" }, true, |ui| {
+                        ui.spacing_mut().slider_width = 168.0;
+                        let r = ui.add(egui::Slider::new(&mut self.settings.size, 80..=288).step_by(8.0).show_value(false));
+                        ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{} px", self.settings.size)).size(14.0).color(SOFT)));
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
+                    });
+                    setting_row(ui, if vi { "Âm lượng" } else { "Sound volume" }, true, |ui| {
+                        ui.spacing_mut().slider_width = 168.0;
+                        let r = ui.add(egui::Slider::new(&mut self.settings.volume, 0..=100).step_by(5.0).show_value(false));
+                        ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.volume)).size(14.0).color(SOFT)));
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
+                    });
+                    setting_row(ui, if vi { "Bật tiếng kêu (meo, gừ, khè)" } else { "Sound effects" }, true, |ui| { if pill_toggle(ui, &mut self.settings.sound) { changed = true; } });
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).size(15.0).color(INK));
+                    ui.add_space(6.0);
+                    let ptrs: [(&str, &str, &str); 7] = [
+                        ("cat", "Cat arrow", "Tai mèo"),
+                        ("star", "Sparkle", "Sao ✦"),
+                        ("paw", "Pink paw", "Chân hồng"),
+                        ("cross", "Crosshair", "Chữ thập"),
+                        ("ring", "Ring pin", "Vòng tâm"),
+                        ("dot", "Dot", "Chấm tròn"),
+                        ("off", "Off", "Tắt"),
+                    ];
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for (id, en, vn) in ptrs {
+                            let sel = self.settings.pointer == id;
+                            let btn = egui::Button::new(RichText::new(if vi { vn } else { en }).size(13.0_f32).strong().color(if sel { EYE } else { INK }))
+                                .fill(if sel { INK } else { PAGE })
+                                .stroke(Stroke::new(1.0_f32, if sel { INK } else { LINE }))
+                                .corner_radius(CornerRadius::same(14))
+                                .min_size(Vec2::new(0.0, 26.0));
+                            if ui.add(btn).clicked() && !sel {
+                                self.settings.pointer = id.into();
+                                self.settings.dot = id != "off";
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    if self.settings.pointer != "off" {
+                        setting_row(ui, if vi { "Cỡ điểm ngắm" } else { "Pointer size" }, true, |ui| {
+                            ui.spacing_mut().slider_width = 168.0;
+                            let r = ui.add(egui::Slider::new(&mut self.settings.pointer_size, 50..=150).step_by(5.0).show_value(false));
+                            ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.pointer_size)).size(14.0).color(SOFT)));
+                            if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
+                        });
+                    } else {
+                        let r = ui.available_rect_before_wrap();
+                        ui.painter().line_segment([Pos2::new(r.left(), r.top()), Pos2::new(r.right(), r.top())], Stroke::new(1.0_f32, LINE));
+                    }
+                    setting_row(ui, if vi { "Hiện con trỏ gốc khi gõ chữ & kéo viền" } else { "Show system cursor for text & resize" }, true, |ui| { if pill_toggle(ui, &mut self.settings.keep_shapes) { changed = true; } });
+                    setting_row(ui, if vi { "Tự ẩn mèo khi mở game / video toàn màn hình" } else { "Auto-hide in fullscreen apps" }, true, |ui| { if pill_toggle(ui, &mut self.settings.pause_fullscreen) { changed = true; } });
+                    setting_row(ui, if vi { "Tự khởi động cùng Windows" } else { "Launch on Windows startup" }, false, |ui| { if pill_toggle(ui, &mut self.settings.autostart) { changed = true; } });
+                    if changed { self.commit(); }
+
+                    ui.add_space(26.0);
+
+                    // --- Động tác ---
+                    ui.label(RichText::new(if vi { "Động tác" } else { "Actions" }).size(19.0).strong().color(INK));
+                    ui.label(RichText::new(if vi { "Bấm vào từng mục để xem thử." } else { "Click any action to preview." }).size(13.5).color(SOFT));
+                    ui.add_space(8.0);
+                    let avail: Vec<_> = moves.iter().filter(|(k, _, _)| m.clips.contains_key(*k)).collect();
+                    let mut clicked_move = None;
+                    let cols = ((ui.available_width() / 195.0) as usize).clamp(2, 3);
+                    let col_w = (ui.available_width() - 14.0 * (cols - 1) as f32) / cols as f32;
+                    egui::Grid::new("moves_grid").num_columns(cols).spacing([14.0, 2.0]).show(ui, |ui| {
+                        for (i, &&(key, when, what)) in avail.iter().enumerate() {
+                            let active = self.clip == key && key != "idle";
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(col_w, 48.0), Sense::click());
+                            let bg = if active { EYE } else if resp.hovered() { PAGE } else { Color32::TRANSPARENT };
+                            if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, CornerRadius::same(4), bg); }
+                            ui.painter().line_segment([Pos2::new(rect.left(), rect.bottom()), Pos2::new(rect.right(), rect.bottom())], Stroke::new(1.0_f32, LINE));
+                            ui.painter().text(Pos2::new(rect.left() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, when, FontId::proportional(14.5), INK);
+                            ui.painter().text(Pos2::new(rect.left() + 6.0, rect.top() + 33.0), egui::Align2::LEFT_CENTER, what, FontId::proportional(13.0), SOFT);
+                            if resp.clicked() { clicked_move = Some(key); }
+                            if (i + 1) % cols == 0 { ui.end_row(); }
+                        }
+                    });
+                    if let Some(k) = clicked_move { self.play(k, true); }
+                    ui.add_space(20.0);
+                });
+            });
+
+        if hovering_file {
+            let sr = ctx.screen_rect();
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop_overlay")));
+            p.rect_filled(sr, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0xbf, 0xe5, 0x9e, 180));
+            p.text(sr.center(), egui::Align2::CENTER_CENTER, if vi { "Thả file .zip / .png / .webp / .gif để thêm model" } else { "Drop .zip / .png / .webp / .gif to add model" }, FontId::proportional(20.0), INK);
+        }
+    }
+}
+
+fn setting_row(ui: &mut egui::Ui, label: &str, divider: bool, control: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(36.0);
+        ui.label(RichText::new(label).size(15.0).color(INK));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    });
+    if divider {
+        let r = ui.available_rect_before_wrap();
+        ui.painter().line_segment([Pos2::new(r.left(), r.top()), Pos2::new(r.right(), r.top())], Stroke::new(1.0_f32, LINE));
+    }
+}
+
+fn pill_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(42.0, 24.0), Sense::click());
+    if resp.clicked() { *on = !*on; }
+    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let track = if *on { INK } else { TRACK_OFF };
+    let thumb = if *on { EYE } else { Color32::WHITE };
+    ui.painter().rect_filled(rect, CornerRadius::same(12), track);
+    let cx = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, t);
+    ui.painter().circle_filled(Pos2::new(cx, rect.center().y), 9.0, thumb);
+    resp.clicked()
+}
+
+fn pick_file() -> Option<PathBuf> {
+    let mut buf = [0u16; 1024];
+    let filter: Vec<u16> = "Model (*.zip;*.png;*.webp;*.gif)\0*.zip;*.png;*.webp;*.gif\0Tất cả (*.*)\0*.*\0\0".encode_utf16().collect();
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    unsafe { GetOpenFileNameW(&mut ofn).as_bool() }.then(|| {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        PathBuf::from(String::from_utf16_lossy(&buf[..len]))
+    })
+}

@@ -1,0 +1,9 @@
+target/
+__pycache__/
+Pawsor.exe
+*.zip
+packs/gau/*.webp
+packs/gau/pack.json
+packs/cam/*.webp
+packs/cam/*.wav
+packs/cam/pack.json

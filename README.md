@@ -12,11 +12,17 @@ Animated cat cursor for Windows, compiled into a single ~6.6 MB Rust binary.
 
 <br>
 
-<img src="docs/assets/models-showcase.png" alt="Built-in models: Gấu, Orange Cat, and Chinese Tom" width="880">
+<img src="docs/assets/demo.gif" alt="Pawsor live demo: walking, clicking, sprinting, I-beam dodge, and Chinese Tom VFX" width="760">
 
 </div>
 
 Pawsor replaces the Windows mouse cursor with a real-time 3D cat rendered directly on the GPU (`Win32` + `OpenGL 3.3` + `egui`). No Electron, no WebView2, no installer, and no external DLLs.
+
+## Built-in Models
+
+<div align="center">
+  <img src="docs/assets/models-showcase.png" alt="Built-in models: Gấu, Orange Cat, and Chinese Tom" width="840">
+</div>
 
 ## Highlights
 

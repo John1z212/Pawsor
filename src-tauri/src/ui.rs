@@ -5,14 +5,17 @@ use image::{ImageReader, RgbaImage};
 use std::{collections::HashMap, fs, io::Cursor, path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime}};
 use windows::{core::*, Win32::{Foundation::*, System::Threading::CreateMutexW, UI::{Controls::Dialogs::*, WindowsAndMessaging::*}}};
 
-const PAGE: Color32 = Color32::from_rgb(0xcf, 0xd6, 0xda);
-const SHEET: Color32 = Color32::from_rgb(0xee, 0xf2, 0xf3);
+const PAGE: Color32 = Color32::from_rgb(0xd8, 0xdf, 0xe3);
+const SHEET: Color32 = Color32::from_rgb(0xee, 0xf2, 0xf4);
+const CARD: Color32 = Color32::from_rgb(0xfb, 0xfc, 0xfd);
+const CARD_LINE: Color32 = Color32::from_rgb(0xd4, 0xdc, 0xe0);
 const INK: Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0e);
-const SOFT: Color32 = Color32::from_rgb(0x4d, 0x58, 0x5e);
-const LINE: Color32 = Color32::from_rgb(0xb9, 0xc3, 0xc8);
+const SOFT: Color32 = Color32::from_rgb(0x52, 0x5d, 0x64);
+const LINE: Color32 = Color32::from_rgb(0xdc, 0xe3, 0xe7);
 const EYE: Color32 = Color32::from_rgb(0xbf, 0xe5, 0x9e);
+const LIVE: Color32 = Color32::from_rgb(0x22, 0xc5, 0x5e);
 const YARN: Color32 = Color32::from_rgb(0xb3, 0x30, 0x3a);
-const TRACK_OFF: Color32 = Color32::from_rgb(0x7d, 0x8a, 0x91);
+const TRACK_OFF: Color32 = Color32::from_rgb(0x8a, 0x96, 0x9d);
 
 const DIRS_EN: [&str; 8] = ["Front", "Front-right", "Right", "Back-right", "Back", "Back-left", "Left", "Front-left"];
 const DIRS_VI: [&str; 8] = ["Nhìn thẳng", "Phải dưới", "Phải", "Phải trên", "Quay lưng", "Trái trên", "Trái", "Trái dưới"];
@@ -58,8 +61,8 @@ pub fn run(dir: PathBuf, hotkey_ok: bool) {
         });
     let mut vp = egui::ViewportBuilder::default()
         .with_title("Pawsor")
-        .with_inner_size([940.0, 700.0])
-        .with_min_inner_size([740.0, 540.0])
+        .with_inner_size([880.0, 620.0])
+        .with_min_inner_size([680.0, 460.0])
         .with_drag_and_drop(true);
     if let Some(ic) = icon { vp = vp.with_icon(Arc::new(ic)); }
     let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
@@ -344,13 +347,22 @@ impl eframe::App for AppUi {
         // ---- Cột trái: sân khấu xem thử ----
         egui::SidePanel::left("stage")
             .resizable(false)
-            .exact_width(360.0)
-            .frame(egui::Frame::new().fill(PAGE).inner_margin(egui::Margin::symmetric(24, 20)))
+            .exact_width(330.0)
+            .frame(egui::Frame::new().fill(PAGE).inner_margin(egui::Margin::symmetric(20, 16)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Pawsor").size(15.0).strong().color(SOFT));
+                    let on = self.settings.enabled;
+                    let (dr, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                    ui.painter().circle_filled(dr.center(), 4.5, if on { LIVE } else { TRACK_OFF });
+                    ui.label(RichText::new("Pawsor").size(15.5).strong().color(INK));
+                    ui.label(RichText::new(match (vi, on) {
+                        (true, true) => "· Đang bật",
+                        (true, false) => "· Đang tắt",
+                        (false, true) => "· Active",
+                        (false, false) => "· Paused",
+                    }).size(12.5).color(SOFT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        egui::Frame::new().fill(SHEET).stroke(Stroke::new(1.0_f32, LINE)).corner_radius(CornerRadius::same(12))
+                        egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(12))
                             .inner_margin(egui::Margin::symmetric(3, 2))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -371,9 +383,9 @@ impl eframe::App for AppUi {
                             });
                     });
                 });
-                ui.add_space(16.0);
+                ui.add_space(10.0);
                 ui.vertical_centered(|ui| {
-                    let side = 290.0;
+                    let side = 256.0;
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
                     if let Some(tex) = &self.preview_tex {
                         ui.painter().image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
@@ -466,14 +478,23 @@ impl eframe::App for AppUi {
                             let active = self.settings.model == *id;
                             let tex = self.icon_tex(ctx, id);
                             ui.vertical(|ui| {
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(104.0, 112.0), Sense::click());
-                                let stroke = if active { Stroke::new(3.0_f32, INK) } else if resp.hovered() { Stroke::new(1.5_f32, SOFT) } else { Stroke::NONE };
-                                ui.painter().rect(rect, CornerRadius::same(14), PAGE, stroke, StrokeKind::Inside);
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(108.0, 114.0), Sense::click());
+                                let tint = match id.as_str() {
+                                    "gau" => Color32::from_rgb(0xe8, 0xef, 0xe9),
+                                    "cam" => Color32::from_rgb(0xf9, 0xef, 0xe4),
+                                    "tom" => Color32::from_rgb(0xe7, 0xed, 0xf6),
+                                    _ => CARD,
+                                };
+                                let stroke = if active { Stroke::new(2.5_f32, INK) } else if resp.hovered() { Stroke::new(1.5_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
+                                ui.painter().rect(rect, CornerRadius::same(14), tint, stroke, StrokeKind::Inside);
+                                if active {
+                                    ui.painter().circle_filled(Pos2::new(rect.right() - 12.0, rect.top() + 12.0), 4.0, LIVE);
+                                }
                                 if let Some(t) = tex {
-                                    let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 44.0), Vec2::splat(66.0));
+                                    let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 45.0), Vec2::splat(66.0));
                                     ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
                                 }
-                                ui.painter().text(Pos2::new(rect.center().x, rect.bottom() - 18.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(14.0), INK);
+                                ui.painter().text(Pos2::new(rect.center().x, rect.bottom() - 17.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(13.5), INK);
                                 if resp.clicked() { pick_model = Some(id.clone()); }
 
                                 if !pack::is_builtin(id) {
@@ -510,88 +531,114 @@ impl eframe::App for AppUi {
                     }).size(13.5).color(SOFT));
                     ui.add_space(26.0);
 
-                    // --- Cài đặt ---
+                    // --- Cài đặt (nhóm theo 3 thẻ Fluent gọn mắt) ---
                     ui.label(RichText::new(if vi { "Cài đặt" } else { "Settings" }).size(19.0).strong().color(INK));
                     ui.add_space(8.0);
                     let mut changed = false;
 
-                    setting_row(ui, if vi { "Kích thước mèo" } else { "Cursor size" }, true, |ui| {
-                        ui.spacing_mut().slider_width = 168.0;
-                        let r = ui.add(egui::Slider::new(&mut self.settings.size, 80..=288).step_by(8.0).show_value(false));
-                        ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{} px", self.settings.size)).size(14.0).color(SOFT)));
-                        if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
-                    });
-                    setting_row(ui, if vi { "Âm lượng" } else { "Sound volume" }, true, |ui| {
-                        ui.spacing_mut().slider_width = 168.0;
-                        let r = ui.add(egui::Slider::new(&mut self.settings.volume, 0..=100).step_by(5.0).show_value(false));
-                        ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.volume)).size(14.0).color(SOFT)));
-                        if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
-                    });
-                    setting_row(ui, if vi { "Bật tiếng kêu (meo, gừ, khè)" } else { "Sound effects" }, true, |ui| { if pill_toggle(ui, &mut self.settings.sound) { changed = true; } });
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).size(15.0).color(INK));
-                    ui.add_space(6.0);
-                    let ptrs: [(&str, &str, &str); 7] = [
-                        ("cat", "Cat arrow", "Tai mèo"),
-                        ("star", "Sparkle", "Sao ✦"),
-                        ("paw", "Pink paw", "Chân hồng"),
-                        ("cross", "Crosshair", "Chữ thập"),
-                        ("ring", "Ring pin", "Vòng tâm"),
-                        ("dot", "Dot", "Chấm tròn"),
-                        ("off", "Off", "Tắt"),
-                    ];
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        for (id, en, vn) in ptrs {
-                            let sel = self.settings.pointer == id;
-                            let btn = egui::Button::new(RichText::new(if vi { vn } else { en }).size(13.0_f32).strong().color(if sel { EYE } else { INK }))
-                                .fill(if sel { INK } else { PAGE })
-                                .stroke(Stroke::new(1.0_f32, if sel { INK } else { LINE }))
-                                .corner_radius(CornerRadius::same(14))
-                                .min_size(Vec2::new(0.0, 26.0));
-                            if ui.add(btn).clicked() && !sel {
-                                self.settings.pointer = id.into();
-                                self.settings.dot = id != "off";
-                                changed = true;
-                            }
-                        }
-                    });
-                    ui.add_space(6.0);
-                    if self.settings.pointer != "off" {
-                        setting_row(ui, if vi { "Cỡ điểm ngắm" } else { "Pointer size" }, true, |ui| {
-                            ui.spacing_mut().slider_width = 168.0;
-                            let r = ui.add(egui::Slider::new(&mut self.settings.pointer_size, 50..=150).step_by(5.0).show_value(false));
-                            ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.pointer_size)).size(14.0).color(SOFT)));
+                    // Card 1: Kích thước & Âm thanh
+                    section_card(ui, |ui| {
+                        setting_row(ui, if vi { "Kích thước mèo" } else { "Cursor size" }, false, |ui| {
+                            ui.spacing_mut().slider_width = 160.0;
+                            let r = ui.add(egui::Slider::new(&mut self.settings.size, 80..=288).step_by(8.0).show_value(false));
+                            ui.add_sized([50.0, 20.0], egui::Label::new(RichText::new(format!("{} px", self.settings.size)).size(13.5).strong().color(SOFT)));
                             if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
                         });
-                    } else {
-                        let r = ui.available_rect_before_wrap();
-                        ui.painter().line_segment([Pos2::new(r.left(), r.top()), Pos2::new(r.right(), r.top())], Stroke::new(1.0_f32, LINE));
-                    }
-                    setting_row(ui, if vi { "Hiện con trỏ gốc khi gõ chữ & kéo viền" } else { "Show system cursor for text & resize" }, true, |ui| { if pill_toggle(ui, &mut self.settings.keep_shapes) { changed = true; } });
-                    setting_row(ui, if vi { "Tự ẩn mèo khi mở game / video toàn màn hình" } else { "Auto-hide in fullscreen apps" }, true, |ui| { if pill_toggle(ui, &mut self.settings.pause_fullscreen) { changed = true; } });
-                    setting_row(ui, if vi { "Tự khởi động cùng Windows" } else { "Launch on Windows startup" }, false, |ui| { if pill_toggle(ui, &mut self.settings.autostart) { changed = true; } });
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for preset in [80u32, 112, 144, 192] {
+                                let sel = self.settings.size == preset;
+                                let b = egui::Button::new(RichText::new(format!("{preset} px")).size(12.0).strong().color(if sel { EYE } else { SOFT }))
+                                    .fill(if sel { INK } else { SHEET })
+                                    .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
+                                    .corner_radius(CornerRadius::same(11))
+                                    .min_size(Vec2::new(52.0, 22.0));
+                                if ui.add(b).clicked() && !sel { self.settings.size = preset; changed = true; }
+                            }
+                        });
+                        ui.add_space(6.0);
+                        card_divider(ui);
+                        setting_row(ui, if vi { "Bật tiếng kêu (meo, gừ, khè)" } else { "Sound effects" }, true, |ui| { if pill_toggle(ui, &mut self.settings.sound) { changed = true; } });
+                        setting_row(ui, if vi { "Âm lượng" } else { "Sound volume" }, false, |ui| {
+                            ui.spacing_mut().slider_width = 160.0;
+                            let r = ui.add(egui::Slider::new(&mut self.settings.volume, 0..=100).step_by(5.0).show_value(false));
+                            ui.add_sized([50.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.volume)).size(13.5).strong().color(SOFT)));
+                            if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
+                        });
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Card 2: Điểm ngắm click
+                    section_card(ui, |ui| {
+                        ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).size(14.5).color(INK));
+                        ui.add_space(6.0);
+                        let ptrs: [(&str, &str, &str); 7] = [
+                            ("cat", "Cat arrow", "Tai mèo"),
+                            ("star", "Sparkle", "Sao ✦"),
+                            ("paw", "Pink paw", "Chân hồng"),
+                            ("cross", "Crosshair", "Chữ thập"),
+                            ("ring", "Ring pin", "Vòng tâm"),
+                            ("dot", "Dot", "Chấm tròn"),
+                            ("off", "Off", "Tắt"),
+                        ];
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            for (id, en, vn) in ptrs {
+                                let sel = self.settings.pointer == id;
+                                let btn = egui::Button::new(RichText::new(if vi { vn } else { en }).size(12.5_f32).strong().color(if sel { EYE } else { INK }))
+                                    .fill(if sel { INK } else { SHEET })
+                                    .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
+                                    .corner_radius(CornerRadius::same(13))
+                                    .min_size(Vec2::new(0.0, 26.0));
+                                if ui.add(btn).clicked() && !sel {
+                                    self.settings.pointer = id.into();
+                                    self.settings.dot = id != "off";
+                                    changed = true;
+                                }
+                            }
+                        });
+                        if self.settings.pointer != "off" {
+                            ui.add_space(6.0);
+                            card_divider(ui);
+                            setting_row(ui, if vi { "Cỡ điểm ngắm" } else { "Pointer size" }, false, |ui| {
+                                ui.spacing_mut().slider_width = 160.0;
+                                let r = ui.add(egui::Slider::new(&mut self.settings.pointer_size, 50..=150).step_by(5.0).show_value(false));
+                                ui.add_sized([50.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.pointer_size)).size(13.5).strong().color(SOFT)));
+                                if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
+                            });
+                        }
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Card 3: Hành vi & Hệ thống
+                    section_card(ui, |ui| {
+                        setting_row(ui, if vi { "Hiện con trỏ gốc khi gõ chữ & kéo viền" } else { "Show system cursor for text & resize" }, true, |ui| { if pill_toggle(ui, &mut self.settings.keep_shapes) { changed = true; } });
+                        setting_row(ui, if vi { "Tự ẩn mèo khi mở game / video toàn màn hình" } else { "Auto-hide in fullscreen apps" }, true, |ui| { if pill_toggle(ui, &mut self.settings.pause_fullscreen) { changed = true; } });
+                        setting_row(ui, if vi { "Tự khởi động cùng Windows" } else { "Launch on Windows startup" }, false, |ui| { if pill_toggle(ui, &mut self.settings.autostart) { changed = true; } });
+                    });
                     if changed { self.commit(); }
 
-                    ui.add_space(26.0);
+                    ui.add_space(24.0);
 
                     // --- Động tác ---
                     ui.label(RichText::new(if vi { "Động tác" } else { "Actions" }).size(19.0).strong().color(INK));
-                    ui.label(RichText::new(if vi { "Bấm vào từng mục để xem thử." } else { "Click any action to preview." }).size(13.5).color(SOFT));
+                    ui.label(RichText::new(if vi { "Bấm vào từng mục để xem thử." } else { "Click any action to preview." }).size(13.0).color(SOFT));
                     ui.add_space(8.0);
                     let avail: Vec<_> = moves.iter().filter(|(k, _, _)| m.clips.contains_key(*k)).collect();
                     let mut clicked_move = None;
                     let cols = ((ui.available_width() / 195.0) as usize).clamp(2, 3);
-                    let col_w = (ui.available_width() - 14.0 * (cols - 1) as f32) / cols as f32;
-                    egui::Grid::new("moves_grid").num_columns(cols).spacing([14.0, 2.0]).show(ui, |ui| {
+                    let col_w = (ui.available_width() - 8.0 * (cols - 1) as f32) / cols as f32;
+                    egui::Grid::new("moves_grid").num_columns(cols).spacing([8.0, 8.0]).show(ui, |ui| {
                         for (i, &&(key, when, what)) in avail.iter().enumerate() {
                             let active = self.clip == key && key != "idle";
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(col_w, 48.0), Sense::click());
-                            let bg = if active { EYE } else if resp.hovered() { PAGE } else { Color32::TRANSPARENT };
-                            if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, CornerRadius::same(4), bg); }
-                            ui.painter().line_segment([Pos2::new(rect.left(), rect.bottom()), Pos2::new(rect.right(), rect.bottom())], Stroke::new(1.0_f32, LINE));
-                            ui.painter().text(Pos2::new(rect.left() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, when, FontId::proportional(14.5), INK);
-                            ui.painter().text(Pos2::new(rect.left() + 6.0, rect.top() + 33.0), egui::Align2::LEFT_CENTER, what, FontId::proportional(13.0), SOFT);
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(col_w, 50.0), Sense::click());
+                            let bg = if active { EYE } else if resp.hovered() { PAGE } else { CARD };
+                            let st = if active { Stroke::new(1.5_f32, INK) } else { Stroke::new(1.0_f32, CARD_LINE) };
+                            ui.painter().rect(rect, CornerRadius::same(10), bg, st, StrokeKind::Inside);
+                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 16.0), egui::Align2::LEFT_CENTER, when, FontId::proportional(13.5), INK);
+                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 35.0), egui::Align2::LEFT_CENTER, what, FontId::proportional(12.0), SOFT);
                             if resp.clicked() { clicked_move = Some(key); }
                             if (i + 1) % cols == 0 { ui.end_row(); }
                         }
@@ -610,16 +657,27 @@ impl eframe::App for AppUi {
     }
 }
 
+fn section_card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0_f32, CARD_LINE))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(egui::Margin::symmetric(16, 10))
+        .show(ui, body);
+}
+
+fn card_divider(ui: &mut egui::Ui) {
+    let r = ui.available_rect_before_wrap();
+    ui.painter().line_segment([Pos2::new(r.left(), r.top()), Pos2::new(r.right(), r.top())], Stroke::new(1.0_f32, LINE));
+}
+
 fn setting_row(ui: &mut egui::Ui, label: &str, divider: bool, control: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        ui.set_min_height(36.0);
-        ui.label(RichText::new(label).size(15.0).color(INK));
+        ui.set_min_height(34.0);
+        ui.label(RichText::new(label).size(14.5).color(INK));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });
-    if divider {
-        let r = ui.available_rect_before_wrap();
-        ui.painter().line_segment([Pos2::new(r.left(), r.top()), Pos2::new(r.right(), r.top())], Stroke::new(1.0_f32, LINE));
-    }
+    if divider { card_divider(ui); }
 }
 
 fn pill_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {

@@ -48,7 +48,7 @@ struct Overlay {
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>,
     shown: Option<(*const Frame, Option<(i32, i32)>, (i32, i32))>, visible: bool, clip: &'static str,
     left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
-    yaw: f32, dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
+    yaw: f32, look_yaw: f32, trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
     band: Option<unsafe extern "system" fn(HWND, *mut u32) -> BOOL>,
 }
 
@@ -72,7 +72,7 @@ impl Overlay {
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
-            yaw: std::f32::consts::FRAC_PI_4, dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0., band })
+            yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0., band })
     }
 
     fn now(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
@@ -128,7 +128,7 @@ impl Overlay {
             if let Some(old) = self.sheets.take() { if let Some(c) = old.cursor { let _ = DestroyCursor(c); } }
             if self.gpu.is_none() { self.gpu = GpuRig::new_wgl(); }
             let skin = match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, _ => 0.0 };
-            let px = (self.s.size * self.dpi / 96).clamp(64, 320);
+            let px = (self.s.size * self.dpi / 96).clamp(64, 448);
             self.rt_skin = Some(skin);
             self.rt_px = px;
             self.canvas = Canvas::new(px as usize, ptr_pad(self.dpi));
@@ -235,6 +235,9 @@ impl Overlay {
         let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
         if GetCursorInfo(&mut ci).is_err() { self.hide(); self.look(Look::Native); return 200; } // màn hình khoá, UAC Secure Desktop
         let pos = (ci.ptScreenPos.x, ci.ptScreenPos.y);
+        let step_dx = (pos.0 - self.pos.0) as f32;
+        let step_dy = (pos.1 - self.pos.1) as f32;
+        let step_dist = step_dx.hypot(step_dy);
         if pos != self.pos { self.moved = now; }
 
         // tay vẫn đẩy mà con trỏ đứng im ở mép màn hình
@@ -252,7 +255,8 @@ impl Overlay {
         let is = |id| LoadCursorW(None, id).is_ok_and(|c| c == ci.hCursor);
         let shape = if is(IDC_WAIT) || is(IDC_APPSTARTING) { Shape::Busy } else if is(IDC_HAND) { Shape::Hand } else if is(IDC_NO) { Shape::No } else { Shape::Normal };
         let file_drag = self.left && FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool());
-        let (pose, snd) = self.brain.tick(now, &Sense { pos, shape, file_drag });
+        let lpos = (pos.0 * 96 / self.dpi.max(96) as i32, pos.1 * 96 / self.dpi.max(96) as i32);
+        let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag });
         if let Some(s) = snd { self.play(s); }
 
         let over = GetAncestor(WindowFromPoint(ci.ptScreenPos), GA_ROOT);
@@ -302,6 +306,20 @@ impl Overlay {
         let target_dodge = if real { 1.0 } else { 0.0 };
         let dodge_tau = if real { 0.055 } else { 0.030 };
         let dodging = if (target_dodge - self.dodge).abs() < 0.005 { self.dodge = target_dodge; false } else { self.dodge += (target_dodge - self.dodge) * (1. - (-dt / dodge_tau).exp()); true };
+
+        // Đầu liếc trước về hướng sắp quay (look-ahead) + thân mèo kéo trễ vật lý nhẹ (~10px max, mũi tên vẫn khóa cứng 0ms!)
+        let look_target = if now - self.moved < 220 { (diff * 0.85).clamp(-0.55, 0.55) } else { 0.0 };
+        let looking = if (look_target - self.look_yaw).abs() < 0.004 { self.look_yaw = look_target; false } else { self.look_yaw += (look_target - self.look_yaw) * (1. - (-dt / 0.042).exp()); true };
+        let max_trail = 10.0 * (self.dpi as f32 / 96.0);
+        if !real && self.dodge < 0.01 {
+            let decay = (-dt / 0.028).exp();
+            self.trail.0 = (self.trail.0 - step_dx * 0.45).clamp(-max_trail, max_trail) * decay;
+            self.trail.1 = (self.trail.1 - step_dy * 0.45).clamp(-max_trail, max_trail) * decay;
+        } else {
+            self.trail = (0.0, 0.0);
+        }
+        let trailing = self.trail.0.abs() > 0.35 || self.trail.1.abs() > 0.35;
+
         let ptr_style = if self.s.pointer != "off" && !real { Some(self.s.pointer.as_str()) } else { None };
         let ptr_k = (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
         let (ox, oy) = if self.dodge > 0.001 {
@@ -309,15 +327,22 @@ impl Overlay {
             let bx = -self.yaw.sin();
             let px = if bx.abs() < 0.25 { 34. } else { bx * 42. };
             ((px * s).round() as i32, (28. * s).round() as i32)
-        } else { (0, 0) };
+        } else {
+            (self.trail.0.round() as i32, self.trail.1.round() as i32)
+        };
 
-        // ---- Nhánh GPU thời gian thực (Gấu & Mèo Cam): đúng tần số quét màn hình + 360° + blend mượt ----
+        // ---- Nhánh GPU thời gian thực (Gấu, Mèo Cam, Chinese Tom): đúng tần số quét màn hình + 360° + bước theo quãng đường ----
         if let Some(skin) = self.rt_skin {
             let Some(gpu) = &mut self.gpu else { return 50 };
             let spec = rig::clip_spec(pose.clip);
             let phase = if spec.looped && matches!(pose.clip, "walk" | "run") {
                 if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
-                self.phase_ms = (self.phase_ms + dt * 1000. * pose.speed) % spec.ms as f32;
+                // Bước chân tiến theo quãng đường thực tế chuột đi trên sàn (không bị trượt chân)
+                let stride_u = if pose.clip == "run" { 1.15 } else { 0.62 };
+                let stride_px = (stride_u * rig::PX * (self.rt_px as f32 / rig::F)).max(22.0);
+                let dist_step = (step_dist / stride_px).clamp(0.0, 0.35) * spec.ms as f32;
+                let min_step = dt * 1000. * 0.25;
+                self.phase_ms = (self.phase_ms + dist_step.max(min_step)) % spec.ms as f32;
                 self.phase_ms
             } else {
                 self.phase_clip = pose.clip;
@@ -327,7 +352,8 @@ impl Overlay {
             };
             let mut t = (phase / spec.ms as f32).clamp(0., 1.);
             if pose.reverse { t = 1.0 - t; }
-            let (pose3d, blending) = self.blender.step(pose.clip, t, dt);
+            let (mut pose3d, blending) = self.blender.step(pose.clip, t, dt);
+            pose3d.hy = (pose3d.hy + self.look_yaw).clamp(-0.85, 0.85);
             let hot = rt_hot_at(self.rt_px, self.yaw);
             if let Some(canvas) = &mut self.canvas {
                 let pad = canvas.pad as i32;
@@ -340,7 +366,7 @@ impl Overlay {
             if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); }
             if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
             self.look(Look::Blank);
-            return if now - self.moved < 250 || turning || dodging || blending || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
+            return if now - self.moved < 250 || turning || looking || trailing || dodging || blending || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
                 else if pose.clip == "sleep" { 50 } else { 33 };
         }
 

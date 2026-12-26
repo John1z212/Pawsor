@@ -4,6 +4,8 @@
 
 # Pawsor
 
+**English** | [Tiếng Việt](README.vi.md)
+
 Animated cat cursor for Windows, compiled into a single ~6.6 MB Rust binary.
 
 [![Release](https://img.shields.io/github/v/release/John1z212/Pawsor?label=Download&style=flat-square&color=0c0c0e)](https://github.com/John1z212/Pawsor/releases/latest)

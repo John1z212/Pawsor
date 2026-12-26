@@ -398,6 +398,12 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
+/// Quintic C2 smoothstep (khớp mượt cả vị trí lẫn vận tốc khi chuyển động tác).
+fn quintic(u: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
+}
+
 /// Pha mượt giữa hai động tác khi đổi clip để không bao giờ bị cắt cứng.
 pub struct PoseBlender {
     clip: &'static str,
@@ -410,7 +416,7 @@ pub struct PoseBlender {
 impl PoseBlender {
     pub fn new() -> Self {
         let s = eval_clip("idle", 0.0);
-        PoseBlender { clip: "idle", last: s, from: s, blend: 1.0, dur: 0.12 }
+        PoseBlender { clip: "idle", last: s, from: s, blend: 1.0, dur: 0.14 }
     }
 
     pub fn step(&mut self, clip: &'static str, t: f32, dt: f32) -> (Pose3D, bool) {
@@ -419,16 +425,15 @@ impl PoseBlender {
             self.clip = clip;
             self.blend = 0.0;
             self.dur = match clip {
-                "left" | "right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.055,
-                "sit" | "lie" | "sleep" | "wake" | "idle" => 0.16,
-                _ => 0.095,
+                "left" | "right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.070,
+                "sit" | "lie" | "sleep" | "wake" | "idle" => 0.19,
+                _ => 0.115,
             };
         }
         let target = eval_clip(clip, t);
         let out = if self.blend < 1.0 {
             self.blend = (self.blend + dt / self.dur).min(1.0);
-            let k = sm(0.0, 1.0, self.blend);
-            mix(&self.from, &target, k)
+            mix(&self.from, &target, quintic(self.blend))
         } else {
             target
         };

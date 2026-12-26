@@ -5,17 +5,22 @@ use image::{ImageReader, RgbaImage};
 use std::{collections::HashMap, fs, io::Cursor, path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime}};
 use windows::{core::*, Win32::{Foundation::*, System::Threading::CreateMutexW, UI::{Controls::Dialogs::*, WindowsAndMessaging::*}}};
 
-const PAGE: Color32 = Color32::from_rgb(0xd8, 0xdf, 0xe3);
-const SHEET: Color32 = Color32::from_rgb(0xee, 0xf2, 0xf4);
-const CARD: Color32 = Color32::from_rgb(0xfb, 0xfc, 0xfd);
-const CARD_LINE: Color32 = Color32::from_rgb(0xd4, 0xdc, 0xe0);
-const INK: Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0e);
-const SOFT: Color32 = Color32::from_rgb(0x52, 0x5d, 0x64);
-const LINE: Color32 = Color32::from_rgb(0xdc, 0xe3, 0xe7);
-const EYE: Color32 = Color32::from_rgb(0xbf, 0xe5, 0x9e);
+const PAGE: Color32 = Color32::from_rgb(0xf2, 0xf4, 0xf7);
+const SHEET: Color32 = Color32::from_rgb(0xf8, 0xf9, 0xfb);
+const CARD: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+const CARD_LINE: Color32 = Color32::from_rgb(0xe3, 0xe7, 0xec);
+const PILL_BG: Color32 = Color32::from_rgb(0xf1, 0xf3, 0xf6);
+const INK: Color32 = Color32::from_rgb(0x16, 0x18, 0x1d);
+const SOFT: Color32 = Color32::from_rgb(0x64, 0x6f, 0x79);
+const LINE: Color32 = Color32::from_rgb(0xed, 0xf0, 0xf3);
+const EYE: Color32 = Color32::from_rgb(0xbe, 0xe6, 0x9b);
 const LIVE: Color32 = Color32::from_rgb(0x22, 0xc5, 0x5e);
-const YARN: Color32 = Color32::from_rgb(0xb3, 0x30, 0x3a);
-const TRACK_OFF: Color32 = Color32::from_rgb(0x8a, 0x96, 0x9d);
+const YARN: Color32 = Color32::from_rgb(0xd1, 0x3b, 0x45);
+const TRACK_OFF: Color32 = Color32::from_rgb(0xc5, 0xcd, 0xd4);
+
+fn f_bold(sz: f32) -> FontId { FontId::new(sz, FontFamily::Name("bold".into())) }
+fn f_semi(sz: f32) -> FontId { FontId::new(sz, FontFamily::Name("semi".into())) }
+fn f_reg(sz: f32) -> FontId { FontId::proportional(sz) }
 
 const DIRS_EN: [&str; 8] = ["Front", "Front-right", "Right", "Back-right", "Back", "Back-left", "Left", "Front-left"];
 const DIRS_VI: [&str; 8] = ["Nhìn thẳng", "Phải dưới", "Phải", "Phải trên", "Quay lưng", "Trái trên", "Trái", "Trái dưới"];
@@ -78,16 +83,28 @@ pub fn run(dir: PathBuf, hotkey_ok: bool) {
 fn setup_style(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let win_fonts = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
-    for (name, file) in [("segoe", "segoeui.ttf"), ("segoe_bold", "segoeuib.ttf"), ("arial", "arial.ttf")] {
+    for (name, file) in [
+        ("segoe", "segoeui.ttf"),
+        ("segoe_semi", "seguisb.ttf"),
+        ("segoe_bold", "segoeuib.ttf"),
+        ("arial", "arial.ttf"),
+    ] {
         if let Ok(bytes) = fs::read(win_fonts.join(file)) {
             fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
         }
     }
-    if fonts.font_data.contains_key("segoe") {
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
-    } else if fonts.font_data.contains_key("arial") {
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "arial".into());
+    let reg = if fonts.font_data.contains_key("segoe") { "segoe" } else if fonts.font_data.contains_key("arial") { "arial" } else { "" };
+    if !reg.is_empty() {
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, reg.into());
     }
+    let bold_list = fonts.families.entry(FontFamily::Name("bold".into())).or_default();
+    if fonts.font_data.contains_key("segoe_bold") { bold_list.push("segoe_bold".into()); }
+    if fonts.font_data.contains_key("segoe_semi") { bold_list.push("segoe_semi".into()); }
+    if !reg.is_empty() { bold_list.push(reg.into()); }
+    let semi_list = fonts.families.entry(FontFamily::Name("semi".into())).or_default();
+    if fonts.font_data.contains_key("segoe_semi") { semi_list.push("segoe_semi".into()); }
+    if fonts.font_data.contains_key("segoe_bold") { semi_list.push("segoe_bold".into()); }
+    if !reg.is_empty() { semi_list.push(reg.into()); }
     ctx.set_fonts(fonts);
 
     let mut v = egui::Visuals::light();
@@ -96,10 +113,10 @@ fn setup_style(ctx: &egui::Context) {
     v.override_text_color = Some(INK);
     v.selection.bg_fill = EYE;
     v.selection.stroke = Stroke::new(1.0_f32, INK);
-    v.widgets.inactive.bg_fill = PAGE;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
-    v.widgets.hovered.bg_fill = PAGE;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.5_f32, INK);
+    v.widgets.inactive.bg_fill = PILL_BG;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, CARD_LINE);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(0xe8, 0xec, 0xf0);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, SOFT);
     v.widgets.active.bg_fill = INK;
     v.widgets.active.fg_stroke = Stroke::new(1.5_f32, EYE);
     ctx.set_visuals(v);
@@ -347,32 +364,32 @@ impl eframe::App for AppUi {
         // ---- Cột trái: sân khấu xem thử ----
         egui::SidePanel::left("stage")
             .resizable(false)
-            .exact_width(330.0)
-            .frame(egui::Frame::new().fill(PAGE).inner_margin(egui::Margin::symmetric(20, 16)))
+            .exact_width(326.0)
+            .frame(egui::Frame::new().fill(PAGE).stroke(Stroke::new(1.0_f32, CARD_LINE)).inner_margin(egui::Margin::symmetric(20, 18)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let on = self.settings.enabled;
                     let (dr, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                    ui.painter().circle_filled(dr.center(), 4.5, if on { LIVE } else { TRACK_OFF });
-                    ui.label(RichText::new("Pawsor").size(15.5).strong().color(INK));
+                    ui.painter().circle_filled(dr.center(), 4.2, if on { LIVE } else { TRACK_OFF });
+                    ui.label(RichText::new("Pawsor").font(f_bold(15.5)).color(INK));
                     ui.label(RichText::new(match (vi, on) {
                         (true, true) => "· Đang bật",
                         (true, false) => "· Đang tắt",
                         (false, true) => "· Active",
                         (false, false) => "· Paused",
-                    }).size(12.5).color(SOFT));
+                    }).font(f_reg(12.5)).color(SOFT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(12))
+                        egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(11))
                             .inner_margin(egui::Margin::symmetric(3, 2))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     for (code, lbl) in [("en", "EN"), ("vi", "VI")] {
                                         let sel = self.settings.lang == code;
-                                        let b = egui::Button::new(RichText::new(lbl).size(12.0_f32).strong().color(if sel { EYE } else { SOFT }))
+                                        let b = egui::Button::new(RichText::new(lbl).font(f_semi(11.5)).color(if sel { EYE } else { SOFT }))
                                             .fill(if sel { INK } else { Color32::TRANSPARENT })
                                             .frame(false)
-                                            .corner_radius(CornerRadius::same(10))
+                                            .corner_radius(CornerRadius::same(8))
                                             .min_size(Vec2::new(28.0, 20.0));
                                         if ui.add(b).clicked() && !sel {
                                             self.settings.lang = code.into();
@@ -383,37 +400,42 @@ impl eframe::App for AppUi {
                             });
                     });
                 });
-                ui.add_space(10.0);
+                ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
-                    let side = 256.0;
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
-                    if let Some(tex) = &self.preview_tex {
-                        ui.painter().image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                    }
-                    if !pack::is_builtin(&m.id) && self.settings.pointer != "off" {
-                        let yaw = if m.directions == 8 { self.dir_idx as f32 * std::f32::consts::FRAC_PI_4 } else { 0.0 };
-                        let k = side / m.frame as f32;
-                        let rx = if m.directions == 8 { m.reach[0] * yaw.sin() } else { 0.0 };
-                        let ry = if m.directions == 8 { m.reach[1] * yaw.cos() } else { 0.0 };
-                        let center = Pos2::new(rect.left() + (m.anchor[0] as f32 + rx) * k, rect.top() + (m.anchor[1] as f32 + ry) * k);
-                        ui.painter().circle_filled(center, 6.0, INK);
-                        ui.painter().circle_filled(center, 3.8, EYE);
-                    }
+                    // Bục xem trước bo tròn màu trắng sạch kiểu studio
+                    egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(22))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            let side = 236.0;
+                            let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                            if let Some(tex) = &self.preview_tex {
+                                ui.painter().image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                            }
+                            if !pack::is_builtin(&m.id) && self.settings.pointer != "off" {
+                                let yaw = if m.directions == 8 { self.dir_idx as f32 * std::f32::consts::FRAC_PI_4 } else { 0.0 };
+                                let k = side / m.frame as f32;
+                                let rx = if m.directions == 8 { m.reach[0] * yaw.sin() } else { 0.0 };
+                                let ry = if m.directions == 8 { m.reach[1] * yaw.cos() } else { 0.0 };
+                                let center = Pos2::new(rect.left() + (m.anchor[0] as f32 + rx) * k, rect.top() + (m.anchor[1] as f32 + ry) * k);
+                                ui.painter().circle_filled(center, 6.0, INK);
+                                ui.painter().circle_filled(center, 3.8, EYE);
+                            }
+                        });
 
                     if m.directions == 8 {
-                        ui.add_space(4.0);
-                        ui.allocate_ui(Vec2::new(160.0, 30.0), |ui| {
-                            egui::Frame::new().fill(SHEET).stroke(Stroke::new(1.0_f32, LINE)).corner_radius(CornerRadius::same(16))
+                        ui.add_space(10.0);
+                        ui.allocate_ui(Vec2::new(158.0, 30.0), |ui| {
+                            egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(15))
                                 .inner_margin(egui::Margin::symmetric(8, 3))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
                                         ui.set_height(22.0);
-                                        if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("◀").size(11.0_f32).color(INK)).frame(false)).clicked() {
+                                        if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("‹").font(f_bold(15.0)).color(INK)).frame(false)).clicked() {
                                             self.dir_idx = (self.dir_idx + 7) % 8;
                                         }
-                                        ui.add_sized([88.0, 22.0], egui::Label::new(RichText::new(dirs[self.dir_idx]).size(13.0_f32).strong().color(INK)));
-                                        if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("▶").size(11.0_f32).color(INK)).frame(false)).clicked() {
+                                        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(dirs[self.dir_idx]).font(f_semi(12.5)).color(INK)));
+                                        if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("›").font(f_bold(15.0)).color(INK)).frame(false)).clicked() {
                                             self.dir_idx = (self.dir_idx + 1) % 8;
                                         }
                                     });
@@ -421,8 +443,8 @@ impl eframe::App for AppUi {
                         });
                     }
 
-                    ui.add_space(12.0);
-                    ui.label(RichText::new(&mname).size(36.0).strong().color(INK));
+                    ui.add_space(14.0);
+                    ui.label(RichText::new(&mname).font(f_bold(26.0)).color(INK));
                     ui.add_space(12.0);
 
                     let on = self.settings.enabled;
@@ -432,24 +454,24 @@ impl eframe::App for AppUi {
                         (false, true) => "Restore default arrow".into(),
                         (false, false) => format!("Use {mname} as cursor"),
                     };
-                    let btn = egui::Button::new(RichText::new(label).size(17.0).strong().color(if on { INK } else { EYE }))
-                        .fill(if on { Color32::TRANSPARENT } else { INK })
-                        .stroke(Stroke::new(2.5_f32, INK))
-                        .corner_radius(CornerRadius::same(28))
-                        .min_size(Vec2::new(240.0, 48.0));
+                    let btn = egui::Button::new(RichText::new(label).font(f_semi(14.5)).color(if on { INK } else { EYE }))
+                        .fill(if on { CARD } else { INK })
+                        .stroke(Stroke::new(1.5_f32, INK))
+                        .corner_radius(CornerRadius::same(22))
+                        .min_size(Vec2::new(230.0, 42.0));
                     if ui.add(btn).clicked() {
                         self.settings.enabled = !self.settings.enabled;
                         self.commit();
                     }
 
-                    ui.add_space(12.0);
+                    ui.add_space(10.0);
                     let hk = match (vi, self.hotkey_ok) {
                         (true, true) => "Bấm Ctrl + Alt + M ở bất cứ đâu để bật/tắt nhanh",
                         (true, false) => "Phím Ctrl + Alt + M đang bị app khác dùng — bật/tắt bằng nút này hoặc biểu tượng ở khay hệ thống",
                         (false, true) => "Press Ctrl + Alt + M anywhere to toggle",
                         (false, false) => "Ctrl + Alt + M is used by another app — toggle here or from the system tray",
                     };
-                    ui.label(RichText::new(hk).size(13.5).color(SOFT));
+                    ui.label(RichText::new(hk).font(f_reg(12.0)).color(SOFT));
                 });
             });
 
@@ -466,8 +488,8 @@ impl eframe::App for AppUi {
                     }
 
                     // --- Model ---
-                    ui.label(RichText::new(if vi { "Model" } else { "Models" }).size(19.0).strong().color(INK));
-                    ui.add_space(10.0);
+                    ui.label(RichText::new(if vi { "Model" } else { "Models" }).font(f_bold(16.5)).color(INK));
+                    ui.add_space(8.0);
                     let mut pick_model = None;
                     let mut del_model = None;
                     let mut want_add = false;
@@ -478,23 +500,23 @@ impl eframe::App for AppUi {
                             let active = self.settings.model == *id;
                             let tex = self.icon_tex(ctx, id);
                             ui.vertical(|ui| {
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(108.0, 114.0), Sense::click());
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(106.0, 110.0), Sense::click());
                                 let tint = match id.as_str() {
-                                    "gau" => Color32::from_rgb(0xe8, 0xef, 0xe9),
-                                    "cam" => Color32::from_rgb(0xf9, 0xef, 0xe4),
-                                    "tom" => Color32::from_rgb(0xe7, 0xed, 0xf6),
+                                    "gau" => Color32::from_rgb(0xef, 0xf5, 0xf0),
+                                    "cam" => Color32::from_rgb(0xfd, 0xf4, 0xeb),
+                                    "tom" => Color32::from_rgb(0xee, 0xf3, 0xfa),
                                     _ => CARD,
                                 };
-                                let stroke = if active { Stroke::new(2.5_f32, INK) } else if resp.hovered() { Stroke::new(1.5_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
+                                let stroke = if active { Stroke::new(1.8_f32, INK) } else if resp.hovered() { Stroke::new(1.2_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
                                 ui.painter().rect(rect, CornerRadius::same(14), tint, stroke, StrokeKind::Inside);
                                 if active {
-                                    ui.painter().circle_filled(Pos2::new(rect.right() - 12.0, rect.top() + 12.0), 4.0, LIVE);
+                                    ui.painter().circle_filled(Pos2::new(rect.right() - 11.0, rect.top() + 11.0), 3.8, LIVE);
                                 }
                                 if let Some(t) = tex {
-                                    let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 45.0), Vec2::splat(66.0));
+                                    let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 44.0), Vec2::splat(64.0));
                                     ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
                                 }
-                                ui.painter().text(Pos2::new(rect.center().x, rect.bottom() - 17.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(13.5), INK);
+                                ui.painter().text(Pos2::new(rect.center().x, rect.bottom() - 16.0), egui::Align2::CENTER_CENTER, name, f_semi(12.5), INK);
                                 if resp.clicked() { pick_model = Some(id.clone()); }
 
                                 if !pack::is_builtin(id) {
@@ -513,10 +535,10 @@ impl eframe::App for AppUi {
                             });
                         }
                         // nút Thêm model
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(104.0, 112.0), Sense::click());
-                        let fill = if hovering_file { EYE } else if resp.hovered() { PAGE } else { Color32::TRANSPARENT };
-                        ui.painter().rect(rect, CornerRadius::same(14), fill, Stroke::new(2.0_f32, SOFT), StrokeKind::Inside);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, if vi { "+ Thêm model" } else { "+ Add model" }, FontId::proportional(13.5), INK);
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(106.0, 110.0), Sense::click());
+                        let fill = if hovering_file { EYE } else if resp.hovered() { PILL_BG } else { CARD };
+                        ui.painter().rect(rect, CornerRadius::same(14), fill, Stroke::new(1.2_f32, CARD_LINE), StrokeKind::Inside);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, if vi { "+ Thêm model" } else { "+ Add model" }, f_semi(12.5), SOFT);
                         if resp.clicked() { want_add = true; }
                     });
                     if let Some(id) = pick_model { self.settings.model = id; self.play("idle", false); self.commit(); }
@@ -528,11 +550,11 @@ impl eframe::App for AppUi {
                         "Hỗ trợ gói .zip hoặc một ảnh .png, .webp, .gif. Bạn cũng có thể kéo thả file thẳng vào đây."
                     } else {
                         "Supports .zip packs, or a single .png, .webp, .gif image. You can also drag and drop a file here."
-                    }).size(13.5).color(SOFT));
-                    ui.add_space(26.0);
+                    }).font(f_reg(12.2)).color(SOFT));
+                    ui.add_space(20.0);
 
                     // --- Cài đặt (nhóm theo 3 thẻ Fluent gọn mắt) ---
-                    ui.label(RichText::new(if vi { "Cài đặt" } else { "Settings" }).size(19.0).strong().color(INK));
+                    ui.label(RichText::new(if vi { "Cài đặt" } else { "Settings" }).font(f_bold(16.5)).color(INK));
                     ui.add_space(8.0);
                     let mut changed = false;
 
@@ -541,28 +563,28 @@ impl eframe::App for AppUi {
                         setting_row(ui, if vi { "Kích thước mèo" } else { "Cursor size" }, false, |ui| {
                             ui.spacing_mut().slider_width = 160.0;
                             let r = ui.add(egui::Slider::new(&mut self.settings.size, 80..=288).step_by(8.0).show_value(false));
-                            ui.add_sized([50.0, 20.0], egui::Label::new(RichText::new(format!("{} px", self.settings.size)).size(13.5).strong().color(SOFT)));
+                            ui.add_sized([48.0, 20.0], egui::Label::new(RichText::new(format!("{} px", self.settings.size)).font(f_semi(12.5)).color(SOFT)));
                             if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
                         });
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for preset in [80u32, 112, 144, 192] {
                                 let sel = self.settings.size == preset;
-                                let b = egui::Button::new(RichText::new(format!("{preset} px")).size(12.0).strong().color(if sel { EYE } else { SOFT }))
-                                    .fill(if sel { INK } else { SHEET })
+                                let b = egui::Button::new(RichText::new(format!("{preset} px")).font(f_semi(11.5)).color(if sel { EYE } else { SOFT }))
+                                    .fill(if sel { INK } else { PILL_BG })
                                     .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
                                     .corner_radius(CornerRadius::same(11))
-                                    .min_size(Vec2::new(52.0, 22.0));
+                                    .min_size(Vec2::new(50.0, 22.0));
                                 if ui.add(b).clicked() && !sel { self.settings.size = preset; changed = true; }
                             }
                         });
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         card_divider(ui);
                         setting_row(ui, if vi { "Bật tiếng kêu (meo, gừ, khè)" } else { "Sound effects" }, true, |ui| { if pill_toggle(ui, &mut self.settings.sound) { changed = true; } });
                         setting_row(ui, if vi { "Âm lượng" } else { "Sound volume" }, false, |ui| {
                             ui.spacing_mut().slider_width = 160.0;
                             let r = ui.add(egui::Slider::new(&mut self.settings.volume, 0..=100).step_by(5.0).show_value(false));
-                            ui.add_sized([50.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.volume)).size(13.5).strong().color(SOFT)));
+                            ui.add_sized([48.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.volume)).font(f_semi(12.5)).color(SOFT)));
                             if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
                         });
                     });
@@ -571,11 +593,11 @@ impl eframe::App for AppUi {
 
                     // Card 2: Điểm ngắm click
                     section_card(ui, |ui| {
-                        ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).size(14.5).color(INK));
-                        ui.add_space(6.0);
+                        ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).font(f_semi(13.5)).color(INK));
+                        ui.add_space(7.0);
                         let ptrs: [(&str, &str, &str); 7] = [
                             ("cat", "Cat arrow", "Tai mèo"),
-                            ("star", "Sparkle", "Sao ✦"),
+                            ("star", "Sparkle", "Sao"),
                             ("paw", "Pink paw", "Chân hồng"),
                             ("cross", "Crosshair", "Chữ thập"),
                             ("ring", "Ring pin", "Vòng tâm"),
@@ -586,11 +608,11 @@ impl eframe::App for AppUi {
                             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                             for (id, en, vn) in ptrs {
                                 let sel = self.settings.pointer == id;
-                                let btn = egui::Button::new(RichText::new(if vi { vn } else { en }).size(12.5_f32).strong().color(if sel { EYE } else { INK }))
-                                    .fill(if sel { INK } else { SHEET })
+                                let btn = egui::Button::new(RichText::new(if vi { vn } else { en }).font(f_semi(12.0)).color(if sel { EYE } else { INK }))
+                                    .fill(if sel { INK } else { PILL_BG })
                                     .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
-                                    .corner_radius(CornerRadius::same(13))
-                                    .min_size(Vec2::new(0.0, 26.0));
+                                    .corner_radius(CornerRadius::same(12))
+                                    .min_size(Vec2::new(0.0, 25.0));
                                 if ui.add(btn).clicked() && !sel {
                                     self.settings.pointer = id.into();
                                     self.settings.dot = id != "off";
@@ -599,12 +621,12 @@ impl eframe::App for AppUi {
                             }
                         });
                         if self.settings.pointer != "off" {
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             card_divider(ui);
                             setting_row(ui, if vi { "Cỡ điểm ngắm" } else { "Pointer size" }, false, |ui| {
                                 ui.spacing_mut().slider_width = 160.0;
                                 let r = ui.add(egui::Slider::new(&mut self.settings.pointer_size, 50..=150).step_by(5.0).show_value(false));
-                                ui.add_sized([50.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.pointer_size)).size(13.5).strong().color(SOFT)));
+                                ui.add_sized([48.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.pointer_size)).font(f_semi(12.5)).color(SOFT)));
                                 if r.drag_stopped() || (r.changed() && !r.dragged()) { changed = true; }
                             });
                         }
@@ -620,25 +642,25 @@ impl eframe::App for AppUi {
                     });
                     if changed { self.commit(); }
 
-                    ui.add_space(24.0);
+                    ui.add_space(20.0);
 
                     // --- Động tác ---
-                    ui.label(RichText::new(if vi { "Động tác" } else { "Actions" }).size(19.0).strong().color(INK));
-                    ui.label(RichText::new(if vi { "Bấm vào từng mục để xem thử." } else { "Click any action to preview." }).size(13.0).color(SOFT));
+                    ui.label(RichText::new(if vi { "Động tác" } else { "Actions" }).font(f_bold(16.5)).color(INK));
+                    ui.label(RichText::new(if vi { "Bấm vào từng mục để xem thử." } else { "Click any action to preview." }).font(f_reg(12.2)).color(SOFT));
                     ui.add_space(8.0);
                     let avail: Vec<_> = moves.iter().filter(|(k, _, _)| m.clips.contains_key(*k)).collect();
                     let mut clicked_move = None;
-                    let cols = ((ui.available_width() / 195.0) as usize).clamp(2, 3);
+                    let cols = ((ui.available_width() / 190.0) as usize).clamp(2, 3);
                     let col_w = (ui.available_width() - 8.0 * (cols - 1) as f32) / cols as f32;
                     egui::Grid::new("moves_grid").num_columns(cols).spacing([8.0, 8.0]).show(ui, |ui| {
                         for (i, &&(key, when, what)) in avail.iter().enumerate() {
                             let active = self.clip == key && key != "idle";
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(col_w, 50.0), Sense::click());
-                            let bg = if active { EYE } else if resp.hovered() { PAGE } else { CARD };
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(col_w, 48.0), Sense::click());
+                            let bg = if active { EYE } else if resp.hovered() { PILL_BG } else { CARD };
                             let st = if active { Stroke::new(1.5_f32, INK) } else { Stroke::new(1.0_f32, CARD_LINE) };
                             ui.painter().rect(rect, CornerRadius::same(10), bg, st, StrokeKind::Inside);
-                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 16.0), egui::Align2::LEFT_CENTER, when, FontId::proportional(13.5), INK);
-                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 35.0), egui::Align2::LEFT_CENTER, what, FontId::proportional(12.0), SOFT);
+                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 16.0), egui::Align2::LEFT_CENTER, when, f_semi(12.8), INK);
+                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 34.0), egui::Align2::LEFT_CENTER, what, f_reg(11.5), SOFT);
                             if resp.clicked() { clicked_move = Some(key); }
                             if (i + 1) % cols == 0 { ui.end_row(); }
                         }
@@ -674,21 +696,21 @@ fn card_divider(ui: &mut egui::Ui) {
 fn setting_row(ui: &mut egui::Ui, label: &str, divider: bool, control: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(34.0);
-        ui.label(RichText::new(label).size(14.5).color(INK));
+        ui.label(RichText::new(label).font(f_semi(13.5)).color(INK));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });
     if divider { card_divider(ui); }
 }
 
 fn pill_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(42.0, 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(38.0, 21.0), Sense::click());
     if resp.clicked() { *on = !*on; }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let track = if *on { INK } else { TRACK_OFF };
     let thumb = if *on { EYE } else { Color32::WHITE };
-    ui.painter().rect_filled(rect, CornerRadius::same(12), track);
-    let cx = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, t);
-    ui.painter().circle_filled(Pos2::new(cx, rect.center().y), 9.0, thumb);
+    ui.painter().rect_filled(rect, CornerRadius::same(11), track);
+    let cx = egui::lerp(rect.left() + 10.5..=rect.right() - 10.5, t);
+    ui.painter().circle_filled(Pos2::new(cx, rect.center().y), 7.8, thumb);
     resp.clicked()
 }
 

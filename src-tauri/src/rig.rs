@@ -270,8 +270,10 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
         }
         "walk" => gait(t, 0.15, 0.13, [0.0, 0.5, 0.5, 0.0], 0.025, 0.02),
         "run" => {
-            let mut p = gait(t, 0.30, 0.17, [0.06, 0.0, 0.56, 0.50], 0.07, 0.10);
-            p.hp = -0.02; p.grump = 1.0; p.ear = 0.8;
+            let mut p = gait(t, 0.44, 0.23, [0.06, 0.0, 0.56, 0.50], 0.11, 0.15);
+            let stretch = (t * TAU).cos() * 0.06;
+            p.c[2] += stretch; p.h[2] += stretch; p.p[2] -= stretch;
+            p.hp = -0.04; p.grump = 1.0; p.ear = 0.85;
             for (i, q) in p.tail.iter_mut().enumerate() { q[1] -= 0.07 * i as f32; q[2] -= 0.05 * i as f32; }
             p
         }

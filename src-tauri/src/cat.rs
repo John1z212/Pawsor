@@ -337,12 +337,11 @@ impl Overlay {
             let spec = rig::clip_spec(pose.clip);
             let phase = if spec.looped && matches!(pose.clip, "walk" | "run") {
                 if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
-                // Bước chân tiến theo quãng đường thực tế chuột đi trên sàn (không bị trượt chân)
-                let stride_u = if pose.clip == "run" { 1.15 } else { 0.62 };
-                let stride_px = (stride_u * rig::PX * (self.rt_px as f32 / rig::F)).max(22.0);
-                let dist_step = (step_dist / stride_px).clamp(0.0, 0.35) * spec.ms as f32;
-                let min_step = dt * 1000. * 0.25;
-                self.phase_ms = (self.phase_ms + dist_step.max(min_step)) % spec.ms as f32;
+                // Bước chân bám quãng đường thực tế + chặn trần tần suất (walk <= 3.0, run <= 4.2 vòng/s) để chạy nhanh bật bước dài rõ nét, không rung chân nhỏ
+                let (stride_u, max_rate) = if pose.clip == "run" { (2.0, 4.2) } else { (1.05, 3.0) };
+                let stride_px = (stride_u * rig::PX * (self.rt_px as f32 / rig::F)).max(36.0);
+                let loops = (step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
+                self.phase_ms = (self.phase_ms + loops * spec.ms as f32) % spec.ms as f32;
                 self.phase_ms
             } else {
                 self.phase_clip = pose.clip;

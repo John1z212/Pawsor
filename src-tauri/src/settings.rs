@@ -30,7 +30,7 @@ impl Settings {
         self.size = self.size.clamp(80, 288);
         self.volume = self.volume.min(100);
         self.pointer_size = self.pointer_size.clamp(50, 150);
-        if !matches!(self.pointer.as_str(), "off" | "cat" | "star" | "paw" | "cross" | "ring" | "dot") {
+        if !matches!(self.pointer.as_str(), "off" | "cat" | "star" | "paw" | "cross" | "ring" | "dot" | "custom") {
             self.pointer = if self.dot { "cat".into() } else { "off".into() };
         }
         self.dot = self.pointer != "off";
@@ -82,5 +82,10 @@ mod tests {
         let d = tmp("set3");
         fs::write(d.join("settings.json"), r#"{"enabled":true,"size":99999,"volume":500,"la":1}"#).unwrap();
         let s = load(&d); assert!(s.enabled && s.dot); assert_eq!((s.size, s.volume), (288, 100));
+        let c = Settings { pointer: "custom".into(), ..Default::default() }.clean();
+        assert_eq!(c.pointer, "custom");
+        assert!(c.dot);
+        let bad = Settings { pointer: "unknown-style".into(), dot: true, ..Default::default() }.clean();
+        assert_eq!(bad.pointer, "cat");
     }
 }

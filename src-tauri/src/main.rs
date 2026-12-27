@@ -3,6 +3,7 @@ mod behavior;
 mod cat;
 mod cursor;
 mod pack;
+mod pointer;
 mod rig;
 mod rig_gl;
 mod settings;

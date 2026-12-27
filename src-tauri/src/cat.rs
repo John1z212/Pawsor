@@ -1,6 +1,6 @@
 //! Con mèo trên màn hình: một cửa sổ trong suốt nhỏ bám theo chuột, chạy trong luồng riêng.
-use crate::{behavior::{Brain, Btn, Ev, Sense, Shape}, cursor, pack::{self, Frame, Pack}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::Settings, sound};
-use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::Instant};
+use crate::{behavior::{Brain, Btn, Ev, Sense, Shape}, cursor, pack::{self, Frame, Pack}, pointer::{self, PointerCache, ScaledPointer}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::Settings, sound};
+use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::{Instant, SystemTime}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK}, Gdi::*}, System::{LibraryLoader::*, Threading::{CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
 
 pub enum Msg { Apply(Settings), Volume, Quit }
@@ -40,11 +40,13 @@ struct Sheets { pack: Pack, px: u32, clips: HashMap<String, Vec<Frame>>, cursor:
 
 type Loaded = (u64, String, Vec<Frame>);
 type Shown = (*const Frame, Option<(i32, i32)>, (i32, i32));
+type PtrKey = (String, u32, u32, Option<SystemTime>, Option<SystemTime>);
+type PtrDraw<'a> = ((i32, i32), f32, &'a str, Option<&'a ScaledPointer>);
 /// Bộ ảnh đang dùng là của model nào, cỡ nào, pack.json ghi lúc nào (import lại cùng id thì giờ ghi đổi).
-type Key = (String, u32, u32, Option<std::time::SystemTime>);
+type Key = (String, u32, u32, Option<SystemTime>);
 
 struct Overlay {
-    hwnd: HWND, models: PathBuf, start: Instant, s: Settings, key: Option<Key>, active: Arc<AtomicBool>, timer: Option<HANDLE>,
+    hwnd: HWND, data_dir: PathBuf, models: PathBuf, start: Instant, s: Settings, key: Option<Key>, ptr_key: Option<PtrKey>, ptr_cache: PointerCache, active: Arc<AtomicBool>, timer: Option<HANDLE>,
     sheets: Option<Sheets>, pending: Option<Sheets>, load_id: Arc<AtomicU64>, load_tx: Sender<Loaded>, load_rx: Receiver<Loaded>,
     gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>,
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
@@ -81,7 +83,8 @@ impl Overlay {
         let _ = GetDpiForMonitor(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
         let timer = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0x001F_0003).ok();
         let (load_tx, load_rx) = channel();
-        Ok(Overlay { hwnd, models, start: Instant::now(), s: Settings::default(), key: None, active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
+        let data_dir = models.parent().map(PathBuf::from).unwrap_or_else(|| models.clone());
+        Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
@@ -149,8 +152,93 @@ impl Overlay {
         }
         if old.keep_shapes != self.s.keep_shapes && self.look != Look::Native { let l = self.look; self.look(Look::Native); self.look(l); }
         self.shown = None;
-        if self.s.enabled { self.load(); }
+        if self.s.enabled {
+            self.sync_pointer();
+            self.load();
+        }
         if self.s.enabled && old.volume != self.s.volume { self.load_sounds(); }
+    }
+
+    fn effective_pointer(&self) -> &str {
+        if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() }
+    }
+
+    /// Đồng bộ ảnh con trỏ tuỳ chỉnh & dựng lại con trỏ phần cứng khi đổi kiểu, cỡ, ảnh hoặc điểm bấm mà không nạp lại model.
+    unsafe fn sync_pointer(&mut self) {
+        let mt = if self.s.pointer == "custom" { pointer::mtimes(&self.data_dir) } else { (None, None) };
+        let prev_mt = self.ptr_key.as_ref().map(|k| (k.3, k.4));
+        if self.s.pointer == "custom" && (prev_mt != Some(mt) || !self.ptr_cache.has()) {
+            self.ptr_cache.set(pointer::load(&self.data_dir));
+        }
+        let eff = self.effective_pointer().to_string();
+        let new_key = Some((eff, self.s.pointer_size, self.dpi, mt.0, mt.1));
+        if new_key != self.ptr_key {
+            self.ptr_key = new_key;
+            self.shown = None;
+            self.rebuild_hw_cursor();
+        }
+    }
+
+    /// Dựng lại con trỏ phần cứng Windows (<= 64 px, dùng khi đè lên Start Menu / cửa sổ Admin) cho cả model tích hợp lẫn model nhập ngoài.
+    unsafe fn rebuild_hw_cursor(&mut self) {
+        let eff = self.effective_pointer().to_string();
+        let was_cat_cursor = self.look == Look::CatCursor;
+        if let Some(skin) = self.rt_skin {
+            if was_cat_cursor { self.look(Look::Native); }
+            if let Some(c) = self.rt_cursor.take() { let _ = DestroyCursor(c); }
+            if let Some(gpu) = &mut self.gpu {
+                let px = self.rt_px;
+                let cpx = px.min(64);
+                let n = cpx as usize;
+                let mut buf = vec![0u32; n * n];
+                let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
+                let idle_pose = if skin > 2.5 { rig::eval_ferret_clip("idle", 0.0) } else { rig::eval_clip("idle", 0.0) };
+                gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
+                if eff != "off" {
+                    let pk = (cpx as f32 / px.max(1) as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
+                    let sp = if eff == "custom" { self.ptr_cache.scaled(pk.max(0.5), true) } else { None };
+                    crate::rig_gl::draw_pointer(&mut buf, n, hot.0 as f32, hot.1 as f32, pk.max(0.6), &eff, sp, true);
+                }
+                self.rt_cursor = cursor::make(&buf, cpx as i32, hot);
+            }
+            if was_cat_cursor { self.look(Look::CatCursor); }
+            return;
+        }
+        if self.sheets.as_ref().is_some_and(|s| s.clips.contains_key("idle")) {
+            if was_cat_cursor { self.look(Look::Native); }
+            let sheets = self.sheets.as_mut().unwrap();
+            if let Some(c) = sheets.cursor.take() { let _ = DestroyCursor(c); }
+            let n = sheets.px as usize;
+            let cpx = sheets.px.min(64) as usize;
+            let chot = sheets.hot_at(std::f32::consts::FRAC_PI_4);
+            let chot = ((chot.0 as usize * cpx / n.max(1)) as i32, (chot.1 as usize * cpx / n.max(1)) as i32);
+            let mut full_px = vec![0u32; n * n];
+            let idle = &sheets.clips["idle"];
+            let idx = if sheets.pack.directions == 8 { sheets.pack.clips["idle"].frames as usize } else { 0 };
+            idle[idx.min(idle.len() - 1)].draw(&mut full_px, n);
+            let mut cbuf = if cpx == n {
+                full_px
+            } else {
+                let mut dst = vec![0u32; cpx * cpx];
+                for y in 0..cpx {
+                    let sy = (y * n / cpx).min(n - 1);
+                    for x in 0..cpx {
+                        let sx = (x * n / cpx).min(n - 1);
+                        dst[y * cpx + x] = full_px[sy * n + sx];
+                    }
+                }
+                dst
+            };
+            if eff != "off" {
+                let pk = (cpx as f32 / n.max(1) as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
+                let sp = if eff == "custom" { self.ptr_cache.scaled(pk.max(0.5), true) } else { None };
+                crate::rig_gl::draw_pointer(&mut cbuf, cpx, chot.0 as f32, chot.1 as f32, pk.max(0.6), &eff, sp, true);
+            }
+            if let Some(sheets) = &mut self.sheets {
+                sheets.cursor = cursor::make(&cbuf, cpx as i32, chot);
+            }
+            if was_cat_cursor { self.look(Look::CatCursor); }
+        }
     }
 
     unsafe fn load(&mut self) {
@@ -186,22 +274,7 @@ impl Overlay {
             self.rt_px = px;
             self.canvas = Canvas::new(px as usize, ptr_pad(self.dpi));
             self.shown = None;
-            if self.look == Look::CatCursor { self.look(Look::Native); }
-            if let Some(c) = self.rt_cursor.take() { let _ = DestroyCursor(c); }
-            if let Some(gpu) = &mut self.gpu {
-                // Con trỏ phần cứng Windows (khi đè lên Start Menu / cửa sổ Admin) luôn dựng ở cỡ <= 64px để mọi driver GPU hiển thị ổn định, không bao giờ rơi về con trỏ ẩn
-                let cpx = px.min(64);
-                let n = cpx as usize;
-                let mut buf = vec![0u32; n * n];
-                let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
-                let idle_pose = if skin > 2.5 { rig::eval_ferret_clip("idle", 0.0) } else { rig::eval_clip("idle", 0.0) };
-                gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
-                if self.s.pointer != "off" {
-                    let pk = (cpx as f32 / px as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
-                    crate::rig_gl::draw_pointer(&mut buf, n, hot.0 as f32, hot.1 as f32, pk.max(0.6), &self.s.pointer, true);
-                }
-                self.rt_cursor = cursor::make(&buf, cpx as i32, hot);
-            }
+            self.rebuild_hw_cursor();
             self.brain.set_durations(|c| rig::clip_spec(c).ms);
             return;
         }
@@ -231,39 +304,14 @@ impl Overlay {
         if let Some(p) = &mut self.pending { p.clips.insert(clip, frames); } else if let Some(s) = &mut self.sheets { s.clips.insert(clip, frames); }
         if !self.pending.as_ref().is_some_and(|p| p.clips.contains_key("idle")) { return; }
         // bộ mới đã có dáng đứng: thay bộ cũ
-        let mut new = self.pending.take().unwrap();
+        let new = self.pending.take().unwrap();
         let n = new.px as usize;
-        // Con trỏ phần cứng Windows (khi đè lên Start Menu / cửa sổ Admin) luôn dựng ở cỡ <= 64px kèm điểm ngắm y chang model tích hợp
-        let cpx = new.px.min(64) as usize;
-        let chot = new.hot_at(std::f32::consts::FRAC_PI_4);
-        let chot = ((chot.0 as usize * cpx / n.max(1)) as i32, (chot.1 as usize * cpx / n.max(1)) as i32);
-        let mut full_px = vec![0u32; n * n];
-        let idle = &new.clips["idle"];
-        let idx = if new.pack.directions == 8 { new.pack.clips["idle"].frames as usize } else { 0 };
-        idle[idx.min(idle.len() - 1)].draw(&mut full_px, n);
-        let mut cbuf = if cpx == n {
-            full_px
-        } else {
-            let mut dst = vec![0u32; cpx * cpx];
-            for y in 0..cpx {
-                let sy = (y * n / cpx).min(n - 1);
-                for x in 0..cpx {
-                    let sx = (x * n / cpx).min(n - 1);
-                    dst[y * cpx + x] = full_px[sy * n + sx];
-                }
-            }
-            dst
-        };
-        if self.s.pointer != "off" {
-            let pk = (cpx as f32 / n.max(1) as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
-            crate::rig_gl::draw_pointer(&mut cbuf, cpx, chot.0 as f32, chot.1 as f32, pk.max(0.6), &self.s.pointer, true);
-        }
-        new.cursor = cursor::make(&cbuf, cpx as i32, chot);
         self.canvas = Canvas::new(n, ptr_pad(self.dpi));
         self.shown = None;
         if self.look == Look::CatCursor { self.look(Look::Native); }
         let same_model = self.sheets.as_ref().is_some_and(|old| old.pack.id == new.pack.id);
         if let Some(old) = self.sheets.replace(new) { if let Some(c) = old.cursor { let _ = DestroyCursor(c); } }
+        self.rebuild_hw_cursor();
         let ms: HashMap<String, u64> = self.sheets.as_ref().unwrap().pack.clips.iter().map(|(k, c)| (k.clone(), c.ms)).collect();
         if same_model { self.brain.set_durations(move |c| ms.get(c).copied().unwrap_or(480)); }
         else { self.brain = Brain::new(self.now(), move |c| ms.get(c).copied().unwrap_or(480)); self.yaw = std::f32::consts::FRAC_PI_4; }
@@ -423,7 +471,7 @@ impl Overlay {
             if self.look != Look::Native && cursor::arrow_hotspot() != self.hot { let l = self.look; self.look = Look::Native; self.look(l); }
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(MonitorFromPoint(ci.ptScreenPos, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            if dx != self.dpi { self.dpi = dx; self.load(); } // shortcut: qua màn hình khác tỉ lệ thì nạp lại ảnh (mất vài giây), nên nhớ đệm nếu có người dùng 2 màn hình lệch tỉ lệ
+            if dx != self.dpi { self.dpi = dx; self.sync_pointer(); self.load(); } // shortcut: qua màn hình khác tỉ lệ thì nạp lại ảnh (mất vài giây), nên nhớ đệm nếu có người dùng 2 màn hình lệch tỉ lệ
         }
 
         // xoay mượt góc điểm bấm quanh chấm chuột theo hướng mặt (360° liên tục cho GPU, 8 hướng cho sprite)
@@ -448,8 +496,9 @@ impl Overlay {
             self.raise_over = HWND::default();
             self.raise_tries = 0;
         }
+        let eff_ptr = if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() };
+        let use_native_ptr = eff_ptr == "off";
         let covered = band_above || above;
-        let want = if self.fullscreen { Look::Native } else if covered { Look::CatCursor } else { Look::Blank };
         // Chữ I, kéo giãn (khi bật keep_shapes) VÀ mọi con trỏ riêng của app ngoài (bàn tay Maps/Figma, cọ vẽ...) đều là con trỏ thật: tắt mũi tên mèo và lùi ra xa
         let replaced_sys = [IDC_ARROW, IDC_WAIT, IDC_UPARROW, IDC_NO, IDC_HAND, IDC_APPSTARTING, PCWSTR(32651 as _)].into_iter().any(is);
         let precise_sys = [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
@@ -464,8 +513,9 @@ impl Overlay {
             self.hidden_since = None;
             false
         };
-        if want != Look::Blank || hide_for_cursor || ci.flags.0 & CURSOR_SUPPRESSED.0 != 0 {
+        if self.fullscreen || covered || hide_for_cursor || ci.flags.0 & CURSOR_SUPPRESSED.0 != 0 {
             self.hide();
+            let want = if self.fullscreen || use_native_ptr { Look::Native } else if covered { Look::CatCursor } else { Look::Blank };
             self.look(want);
             return if now - self.moved < 250 { 0 } else { 50 };
         }
@@ -487,8 +537,12 @@ impl Overlay {
         }
         let trailing = self.trail.0.abs() > 0.35 || self.trail.1.abs() > 0.35;
 
-        let ptr_style = if self.s.pointer != "off" && !real { Some(self.s.pointer.as_str()) } else { None };
+        let ptr_style = if !use_native_ptr && !real { Some(eff_ptr) } else { None };
         let ptr_k = (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
+        // Lấy sẵn ảnh con trỏ đã thu nhỏ từ bộ đệm (không giải mã hay thu nhỏ lại ở mỗi khung hình)
+        let custom_sp: Option<ScaledPointer> = if ptr_style == Some("custom") {
+            self.ptr_cache.scaled(ptr_k, true).cloned()
+        } else { None };
         let (ox, oy) = if self.dodge > 0.001 {
             let s = self.dpi as f32 / 96. * self.dodge;
             let bx = -self.yaw.sin();
@@ -535,11 +589,11 @@ impl Overlay {
                 let ptr_hot = (hot.0 - ox, hot.1 - oy);
                 let cat_n = canvas.cat_n;
                 gpu.render(&pose3d, self.yaw, skin, spec.fx, t, &mut canvas.rt_buf, cat_n, true);
-                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st)));
+                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref())));
             }
             if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); }
             if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
-            self.look(Look::Blank);
+            self.look(if use_native_ptr { Look::Native } else { Look::Blank });
             return if now - self.moved < 250 || turning || looking || trailing || dodging || blending || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
                 else if pose.clip == "sleep" { 50 } else { 33 };
         }
@@ -598,20 +652,20 @@ impl Overlay {
                 canvas.rt_buf.fill(0);
                 frame.draw(&mut canvas.rt_buf, cat_n);
                 crate::rig_gl::draw_fx_custom(&mut canvas.rt_buf, cat_n, spec.fx, fx_t, self.yaw, true);
-                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st)));
+                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref())));
                 self.shown = None;
             } else {
                 match self.shown {
                     Some(s) if s == next => {}
                     Some((f, d, _)) if (f, d) == (next.0, next.1) => { let _ = UpdateLayeredWindow(self.hwnd, None, Some(&at), None, None, None, COLORREF(0), None, ULW_ALPHA); }
-                    _ => canvas.present(self.hwnd, frame, at, ptr_style.map(|st| (ptr_hot, ptr_k, st))),
+                    _ => canvas.present(self.hwnd, frame, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref()))),
                 }
                 self.shown = Some(next);
             }
         }
         if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); } // để tests/desktop.py đọc được
         if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
-        self.look(Look::Blank); // mèo hiện rồi mới giấu mũi tên
+        self.look(if use_native_ptr { Look::Native } else { Look::Blank }); // giữ mũi tên gốc khi tắt điểm ngắm
         if now - self.moved < 250 || turning || trailing || dodging || has_fx || fallback_motion && matches!(pose.clip, "walk" | "run" | "hop" | "double" | "both") || step <= 40 { 0 } else { rest }
     }
 
@@ -759,7 +813,7 @@ impl Canvas {
         Some(Canvas { dc, bmp, old, bits: bits.cast(), n, cat_n, pad, rt_buf: vec![0u32; cat_n * cat_n] })
     }
 
-    unsafe fn present(&mut self, hwnd: HWND, f: &Frame, at: POINT, ptr: Option<((i32, i32), f32, &str)>) {
+    unsafe fn present(&mut self, hwnd: HWND, f: &Frame, at: POINT, ptr: Option<PtrDraw<'_>>) {
         let _ = GdiFlush();
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
         px.fill(0);
@@ -767,7 +821,7 @@ impl Canvas {
         self.present_raw(hwnd, at, ptr);
     }
 
-    unsafe fn present_gpu(&mut self, hwnd: HWND, at: POINT, ptr: Option<((i32, i32), f32, &str)>) {
+    unsafe fn present_gpu(&mut self, hwnd: HWND, at: POINT, ptr: Option<PtrDraw<'_>>) {
         let _ = GdiFlush();
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
         px.fill(0);
@@ -779,10 +833,10 @@ impl Canvas {
         self.present_raw(hwnd, at, ptr);
     }
 
-    unsafe fn present_raw(&mut self, hwnd: HWND, at: POINT, ptr: Option<((i32, i32), f32, &str)>) {
+    unsafe fn present_raw(&mut self, hwnd: HWND, at: POINT, ptr: Option<PtrDraw<'_>>) {
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
-        if let Some(((cx, cy), k, style)) = ptr {
-            crate::rig_gl::draw_pointer(px, self.n, (cx + self.pad as i32) as f32, (cy + self.pad as i32) as f32, k, style, true);
+        if let Some(((cx, cy), k, style, custom)) = ptr {
+            crate::rig_gl::draw_pointer(px, self.n, (cx + self.pad as i32) as f32, (cy + self.pad as i32) as f32, k, style, custom, true);
         }
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
         let size = SIZE { cx: self.n as i32, cy: self.n as i32 };

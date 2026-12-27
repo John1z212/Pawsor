@@ -1,8 +1,8 @@
 //! Cửa sổ cài đặt Pawsor viết bằng Rust thuần (eframe/egui) — không dùng WebView2.
-use crate::{pack::{self, Pack}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::{self, Settings}, sound, WM_RELOAD};
+use crate::{pack::{self, Pack}, pointer::{self, PointerCache}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::{self, Settings}, sound, WM_RELOAD};
 use eframe::egui::{self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 use image::{ImageReader, RgbaImage};
-use std::{collections::HashMap, fs, io::Cursor, path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime}};
+use std::{collections::HashMap, fs, io::Cursor, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime}};
 use windows::{core::*, Win32::{Foundation::*, System::Threading::CreateMutexW, UI::{Controls::Dialogs::*, WindowsAndMessaging::*}}};
 
 const PAGE: Color32 = Color32::from_rgb(0xf2, 0xf4, 0xf7);
@@ -137,8 +137,12 @@ struct AppUi {
     last_frame: Instant,
     sheet_key: (String, String),
     sheet_img: Option<RgbaImage>,
-    frame_key: (String, String, usize, u32),
+    frame_key: (String, String, usize, u32, String, u32, u64),
     preview_tex: Option<TextureHandle>,
+    ptr_cache: PointerCache,
+    ptr_ver: u64,
+    ptr_tex: Option<TextureHandle>,
+    ptr_tex_ver: u64,
     icons: HashMap<String, Option<TextureHandle>>,
     confirm_del: Option<(String, Instant)>,
     error: Option<String>,
@@ -152,15 +156,21 @@ impl AppUi {
     fn new(dir: PathBuf, hotkey_ok: bool, gpu: Option<GpuRig>) -> Self {
         let models_dir = dir.join("models");
         let _ = pack::install_builtin(&models_dir);
-        let settings = settings::load(&dir);
+        let mut settings = settings::load(&dir);
         let models = pack::list(&models_dir);
         let last_mtime = fs::metadata(dir.join("settings.json")).and_then(|m| m.modified()).ok();
+        let mut ptr_cache = PointerCache::default();
+        let loaded_ptr = pointer::load(&dir);
+        if settings.pointer == "custom" && loaded_ptr.is_none() {
+            settings.pointer = "cat".into();
+        }
+        ptr_cache.set(loaded_ptr);
         AppUi {
             dir, settings, models, hotkey_ok, dir_idx: 7, preview_yaw: 7.0 * std::f32::consts::FRAC_PI_4,
             clip: "idle".into(), clip_from: Instant::now(), gpu, blender: PoseBlender::new(),
             rt_buf: vec![0u32; 256 * 256], last_frame: Instant::now(),
-            sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX),
-            preview_tex: None, icons: HashMap::new(), confirm_del: None, error: None,
+            sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX, String::new(), 0, 0),
+            preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), confirm_del: None, error: None,
             last_mtime, last_poll: Instant::now(), last_preview: Instant::now() - Duration::from_secs(1), sfx_buf: None,
         }
     }
@@ -234,6 +244,50 @@ impl AppUi {
         }
     }
 
+    fn import_pointer_path(&mut self, path: &Path) {
+        match pointer::import_file(path) {
+            Ok(ptr) => match pointer::save(&self.dir, &ptr) {
+                Ok(()) => {
+                    self.ptr_cache.set(Some(ptr));
+                    self.ptr_ver = self.ptr_ver.wrapping_add(1);
+                    self.settings.pointer = "custom".into();
+                    self.settings.dot = true;
+                    self.error = None;
+                    self.commit();
+                }
+                Err(e) => self.error = Some(e),
+            },
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn remove_custom_pointer(&mut self) {
+        pointer::remove(&self.dir);
+        self.ptr_cache.set(None);
+        self.ptr_ver = self.ptr_ver.wrapping_add(1);
+        self.ptr_tex = None;
+        self.settings.pointer = "cat".into();
+        self.settings.dot = true;
+        self.error = None;
+        self.commit();
+    }
+
+    fn set_custom_hotspot(&mut self, hx: u32, hy: u32) {
+        let Some(mut ptr) = self.ptr_cache.get().cloned() else { return };
+        let hx = hx.min(ptr.w.saturating_sub(1));
+        let hy = hy.min(ptr.h.saturating_sub(1));
+        if ptr.hot_x == hx && ptr.hot_y == hy { return; }
+        ptr.hot_x = hx;
+        ptr.hot_y = hy;
+        if let Err(e) = pointer::save_hotspot(&self.dir, hx, hy) {
+            self.error = Some(e);
+            return;
+        }
+        self.ptr_cache.set(Some(ptr));
+        self.ptr_ver = self.ptr_ver.wrapping_add(1);
+        self.commit();
+    }
+
     fn remove_model(&mut self, id: &str) {
         if pack::is_builtin(id) || !pack::plain(id) { return; }
         if self.settings.model == id { self.settings.model = pack::BUILTIN.into(); self.play("idle", false); }
@@ -290,12 +344,14 @@ impl AppUi {
                 let (pose3d, _) = self.blender.step_for(skin, clip_name, t, dt);
                 let n = 256usize;
                 gpu.render(&pose3d, self.preview_yaw, skin, sp.fx, t, &mut self.rt_buf, n, false);
-                if self.settings.pointer != "off" {
+                let eff_ptr = if self.settings.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.settings.pointer.as_str() };
+                if eff_ptr != "off" {
                     let k = n as f32 / m.frame as f32;
                     let cx = (m.anchor[0] as f32 + m.reach[0] * self.preview_yaw.sin()) * k;
                     let cy = (m.anchor[1] as f32 + m.reach[1] * self.preview_yaw.cos()) * k;
-                    let pk = (1.15 * self.settings.pointer_size as f32 / 100.0).min(1.45);
-                    crate::rig_gl::draw_pointer(&mut self.rt_buf, n, cx, cy, pk, &self.settings.pointer, false);
+                    let pk = (1.15 * self.settings.pointer_size as f32 / 100.0).min(1.50);
+                    let custom_sp = if eff_ptr == "custom" { self.ptr_cache.scaled(pk, false) } else { None };
+                    crate::rig_gl::draw_pointer(&mut self.rt_buf, n, cx, cy, pk, eff_ptr, custom_sp, false);
                 }
                 let bytes = unsafe { std::slice::from_raw_parts(self.rt_buf.as_ptr().cast::<u8>(), n * n * 4) };
                 let ci = ColorImage::from_rgba_premultiplied([n, n], bytes);
@@ -319,14 +375,35 @@ impl AppUi {
         let age = self.clip_from.elapsed().as_millis() as u64;
         let idx = if c.looped { (age % c.ms * c.frames as u64 / c.ms) as u32 } else { (age * c.frames as u64 / c.ms).min(c.frames as u64 - 1) as u32 };
         let row = if m.directions == 8 { self.dir_idx } else { 0 };
-        let fkey = (m.id.clone(), self.clip.clone(), row, idx);
+        let eff_ptr = if self.settings.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.settings.pointer.as_str() };
+        let fkey = (m.id.clone(), self.clip.clone(), row, idx, eff_ptr.to_string(), self.settings.pointer_size, self.ptr_ver);
         if self.frame_key != fkey {
             if let Some(sheet) = &self.sheet_img {
                 let f = m.frame;
                 let (x0, y0) = (idx * f, row as u32 * f);
                 if x0 + f <= sheet.width() && y0 + f <= sheet.height() {
                     let sub = image::imageops::crop_imm(sheet, x0, y0, f, f).to_image();
-                    let ci = ColorImage::from_rgba_unmultiplied([f as usize, f as usize], &sub);
+                    let n = f as usize;
+                    let mut buf = vec![0u32; n * n];
+                    for (i, p) in sub.pixels().enumerate() {
+                        let [r, g, b, a] = p.0;
+                        let pr = (r as u32 * a as u32 + 127) / 255;
+                        let pg = (g as u32 * a as u32 + 127) / 255;
+                        let pb = (b as u32 * a as u32 + 127) / 255;
+                        buf[i] = u32::from_le_bytes([pr as u8, pg as u8, pb as u8, a]);
+                    }
+                    if eff_ptr != "off" {
+                        let yaw = if m.directions == 8 { row as f32 * std::f32::consts::FRAC_PI_4 } else { 0.0 };
+                        let rx = if m.directions == 8 { m.reach[0] * yaw.sin() } else { 0.0 };
+                        let ry = if m.directions == 8 { m.reach[1] * yaw.cos() } else { 0.0 };
+                        let cx = m.anchor[0] as f32 + rx;
+                        let cy = m.anchor[1] as f32 + ry;
+                        let pk = (n as f32 / 256.0 * 1.15 * self.settings.pointer_size as f32 / 100.0).clamp(0.45, 2.0);
+                        let custom_sp = if eff_ptr == "custom" { self.ptr_cache.scaled(pk, false) } else { None };
+                        crate::rig_gl::draw_pointer(&mut buf, n, cx, cy, pk, eff_ptr, custom_sp, false);
+                    }
+                    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n * n * 4) };
+                    let ci = ColorImage::from_rgba_premultiplied([n, n], bytes);
                     match &mut self.preview_tex {
                         Some(t) => t.set(ci, TextureOptions::LINEAR),
                         None => self.preview_tex = Some(ctx.load_texture("preview", ci, TextureOptions::LINEAR)),
@@ -357,9 +434,11 @@ impl eframe::App for AppUi {
         let wait = self.update_preview(ctx);
         ctx.request_repaint_after(wait);
 
-        // kéo thả file vào cửa sổ để import model
+        // kéo thả file vào cửa sổ: .cur / .ani nhập thành con trỏ, các định dạng khác vẫn nhập thành model
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        if let Some(p) = dropped.first() { self.import_path(p); }
+        if let Some(p) = dropped.first() {
+            if pointer::is_cursor_ext(p) { self.import_pointer_path(p); } else { self.import_path(p); }
+        }
         let hovering_file = ctx.input(|i| !i.raw.hovered_files.is_empty());
 
         if self.confirm_del.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(3)) {
@@ -421,15 +500,6 @@ impl eframe::App for AppUi {
                             let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
                             if let Some(tex) = &self.preview_tex {
                                 ui.painter().image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                            }
-                            if !pack::is_builtin(&m.id) && self.settings.pointer != "off" {
-                                let yaw = if m.directions == 8 { self.dir_idx as f32 * std::f32::consts::FRAC_PI_4 } else { 0.0 };
-                                let k = side / m.frame as f32;
-                                let rx = if m.directions == 8 { m.reach[0] * yaw.sin() } else { 0.0 };
-                                let ry = if m.directions == 8 { m.reach[1] * yaw.cos() } else { 0.0 };
-                                let center = Pos2::new(rect.left() + (m.anchor[0] as f32 + rx) * k, rect.top() + (m.anchor[1] as f32 + ry) * k);
-                                ui.painter().circle_filled(center, 6.0, INK);
-                                ui.painter().circle_filled(center, 3.8, EYE);
                             }
                         });
 
@@ -613,16 +683,20 @@ impl eframe::App for AppUi {
                     ui.add_space(10.0);
 
                     // Card 2: Điểm ngắm click
+                    let mut pick_custom_ptr = false;
+                    let mut remove_custom_ptr = false;
+                    let mut new_hotspot: Option<(u32, u32)> = None;
                     section_card(ui, |ui| {
                         ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).font(f_semi(13.5)).color(INK));
                         ui.add_space(7.0);
-                        let ptrs: [(&str, &str, &str); 7] = [
+                        let ptrs: [(&str, &str, &str); 8] = [
                             ("cat", "Cat arrow", "Tai mèo"),
                             ("star", "Sparkle", "Sao"),
                             ("paw", "Pink paw", "Chân hồng"),
                             ("cross", "Crosshair", "Chữ thập"),
                             ("ring", "Ring pin", "Vòng tâm"),
                             ("dot", "Dot", "Chấm tròn"),
+                            ("custom", "Add more pointer", "Thêm con trỏ"),
                             ("off", "Off", "Tắt"),
                         ];
                         ui.horizontal_wrapped(|ui| {
@@ -634,13 +708,83 @@ impl eframe::App for AppUi {
                                     .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
                                     .corner_radius(CornerRadius::same(12))
                                     .min_size(Vec2::new(0.0, 25.0));
-                                if ui.add(btn).clicked() && !sel {
-                                    self.settings.pointer = id.into();
-                                    self.settings.dot = id != "off";
-                                    changed = true;
+                                if ui.add(btn).clicked() {
+                                    if id == "custom" && !self.ptr_cache.has() {
+                                        pick_custom_ptr = true;
+                                    } else if !sel {
+                                        self.settings.pointer = id.into();
+                                        self.settings.dot = id != "off";
+                                        changed = true;
+                                    }
                                 }
                             }
                         });
+                        if self.settings.pointer == "custom" {
+                            if let Some(cp) = self.ptr_cache.get().cloned() {
+                                if self.ptr_tex_ver != self.ptr_ver || self.ptr_tex.is_none() {
+                                    let ci = ColorImage::from_rgba_unmultiplied([cp.w as usize, cp.h as usize], &cp.rgba);
+                                    match &mut self.ptr_tex {
+                                        Some(t) => t.set(ci, TextureOptions::NEAREST),
+                                        None => self.ptr_tex = Some(ctx.load_texture("custom-ptr", ci, TextureOptions::NEAREST)),
+                                    }
+                                    self.ptr_tex_ver = self.ptr_ver;
+                                }
+                                ui.add_space(10.0);
+                                card_divider(ui);
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 12.0;
+                                    // Ô xem trước phóng to + chỉnh điểm bấm trực tiếp
+                                    let box_sz = 96.0_f32;
+                                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_sz), Sense::click_and_drag());
+                                    ui.painter().rect(rect, CornerRadius::same(10), PILL_BG, Stroke::new(1.0_f32, CARD_LINE), StrokeKind::Inside);
+                                    let pad = 6.0_f32;
+                                    let inner = rect.shrink(pad);
+                                    let scale = (inner.width() / cp.w as f32).min(inner.height() / cp.h as f32);
+                                    let dw = cp.w as f32 * scale;
+                                    let dh = cp.h as f32 * scale;
+                                    let img_rect = Rect::from_center_size(inner.center(), Vec2::new(dw, dh));
+                                    if let Some(tex) = &self.ptr_tex {
+                                        ui.painter().image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                    }
+                                    // Dấu chữ thập nhỏ tại điểm bấm hiện tại
+                                    let hx_px = img_rect.left() + (cp.hot_x as f32 + 0.5) * scale;
+                                    let hy_px = img_rect.top() + (cp.hot_y as f32 + 0.5) * scale;
+                                    let hc = Pos2::new(hx_px, hy_px);
+                                    ui.painter().line_segment([Pos2::new(hc.x - 6.0, hc.y), Pos2::new(hc.x + 6.0, hc.y)], Stroke::new(2.6_f32, Color32::WHITE));
+                                    ui.painter().line_segment([Pos2::new(hc.x, hc.y - 6.0), Pos2::new(hc.x, hc.y + 6.0)], Stroke::new(2.6_f32, Color32::WHITE));
+                                    ui.painter().line_segment([Pos2::new(hc.x - 5.0, hc.y), Pos2::new(hc.x + 5.0, hc.y)], Stroke::new(1.4_f32, YARN));
+                                    ui.painter().line_segment([Pos2::new(hc.x, hc.y - 5.0), Pos2::new(hc.x, hc.y + 5.0)], Stroke::new(1.4_f32, YARN));
+                                    if (resp.clicked() || resp.dragged()) && img_rect.width() > 0.0 && img_rect.height() > 0.0 {
+                                        if let Some(pos) = resp.interact_pointer_pos() {
+                                            let nx = (((pos.x - img_rect.left()) / scale).floor() as i32).clamp(0, cp.w as i32 - 1) as u32;
+                                            let ny = (((pos.y - img_rect.top()) / scale).floor() as i32).clamp(0, cp.h as i32 - 1) as u32;
+                                            new_hotspot = Some((nx, ny));
+                                        }
+                                    }
+
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 6.0;
+                                        ui.label(RichText::new(if vi { "Bấm lên ảnh để dời điểm bấm" } else { "Click image to move hotspot" }).font(f_semi(12.2)).color(INK));
+                                        ui.label(RichText::new(if vi {
+                                            "File động (.ani, .gif, .webp) chỉ lấy hình đầu tiên."
+                                        } else {
+                                            "Animated files (.ani, .gif, .webp) use the first frame only."
+                                        }).font(f_reg(11.3)).color(SOFT));
+                                        ui.add_space(2.0);
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let chg = egui::Button::new(RichText::new(if vi { "Đổi ảnh" } else { "Change image" }).font(f_semi(12.0)).color(INK))
+                                                .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 26.0));
+                                            if ui.add(chg).clicked() { pick_custom_ptr = true; }
+                                            let del = egui::Button::new(RichText::new(if vi { "Xoá" } else { "Remove" }).font(f_semi(12.0)).color(YARN))
+                                                .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 26.0));
+                                            if ui.add(del).clicked() { remove_custom_ptr = true; }
+                                        });
+                                    });
+                                });
+                            }
+                        }
                         if self.settings.pointer != "off" {
                             ui.add_space(8.0);
                             card_divider(ui);
@@ -652,6 +796,11 @@ impl eframe::App for AppUi {
                             });
                         }
                     });
+                    if let Some((hx, hy)) = new_hotspot { self.set_custom_hotspot(hx, hy); }
+                    if pick_custom_ptr {
+                        if let Some(p) = pick_pointer_file() { self.import_pointer_path(&p); }
+                    }
+                    if remove_custom_ptr { self.remove_custom_pointer(); }
 
                     ui.add_space(10.0);
 
@@ -767,8 +916,16 @@ fn settings_window_visible(ctx: &egui::Context) -> bool {
 }
 
 fn pick_file() -> Option<PathBuf> {
+    pick_with_filter("Model (*.zip;*.png;*.webp;*.gif)\0*.zip;*.png;*.webp;*.gif\0Tất cả (*.*)\0*.*\0\0")
+}
+
+fn pick_pointer_file() -> Option<PathBuf> {
+    pick_with_filter("Cursor / Image (*.cur;*.ani;*.png;*.webp;*.gif)\0*.cur;*.ani;*.png;*.webp;*.gif\0All (*.*)\0*.*\0\0")
+}
+
+fn pick_with_filter(filter_str: &str) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
-    let filter: Vec<u16> = "Model (*.zip;*.png;*.webp;*.gif)\0*.zip;*.png;*.webp;*.gif\0Tất cả (*.*)\0*.*\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = filter_str.encode_utf16().collect();
     let mut ofn = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         lpstrFilter: PCWSTR(filter.as_ptr()),

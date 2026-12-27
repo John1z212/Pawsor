@@ -1338,13 +1338,20 @@ pub fn draw_fx_custom(px: &mut [u32], n: usize, fx: &str, t: f32, yaw: f32, bgra
     draw_fx(&mut paint, fx, t, &pl, &pose, 0.0);
 }
 
-/// Vẽ điểm ngắm (mũi tên tai mèo, sao lấp lánh, dấu chân hồng, chữ thập, vòng tâm, chấm tròn) tại đúng điểm bấm (cx, cy).
-pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &str, bgra: bool) {
+/// Vẽ điểm ngắm (mũi tên tai mèo, sao lấp lánh, dấu chân hồng, chữ thập, vòng tâm, chấm tròn, hoặc ảnh tuỳ chỉnh) tại đúng điểm bấm (cx, cy).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &str, custom: Option<&crate::pointer::ScaledPointer>, bgra: bool) {
     if style == "off" { return; }
+    if style == "custom" {
+        if let Some(sp) = custom {
+            crate::pointer::blit_scaled(px, n, cx, cy, sp);
+            return;
+        }
+    }
     let mut p = Painter { px, n, scale: k, bgra, behind: false };
     let (ink, wht, eye, pnk, gld) = ([12, 12, 14], [255, 255, 255], [191, 229, 158], [244, 154, 162], [255, 217, 102]);
     match style {
-        "cat" => {
+        "cat" | "custom" => {
             // Mũi tên tai mèo cute (#2): mũi nhọn đặt đúng 1px tại (cx, cy)
             let pts = [
                 [cx, cy],

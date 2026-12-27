@@ -33,6 +33,9 @@ impl Cat {
     pub fn quit(self) { self.send(Msg::Quit); let _ = self.join.join(); }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BlankKind { Visible, PawsorBlank, AppBlank }
+
 #[derive(Clone, Copy, PartialEq)]
 enum Look { Native, Blank, CatCursor }
 
@@ -50,7 +53,7 @@ struct Overlay {
     sheets: Option<Sheets>, pending: Option<Sheets>, load_id: Arc<AtomicU64>, load_tx: Sender<Loaded>, load_rx: Receiver<Loaded>,
     gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>,
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
-    look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_blank: bool,
+    look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind,
     shown: Option<Shown>, visible: bool, clip: &'static str,
     left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
     yaw: f32, look_yaw: f32, trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
@@ -86,7 +89,7 @@ impl Overlay {
         let data_dir = models.parent().map(PathBuf::from).unwrap_or_else(|| models.clone());
         Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
-            brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_blank: false, shown: None, visible: false, clip: "",
+            brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
             hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
@@ -499,19 +502,20 @@ impl Overlay {
         let eff_ptr = if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() };
         let use_native_ptr = eff_ptr == "off";
         let covered = band_above || above;
-        // Nhận diện bản sao của con trỏ trống Pawsor (vd. Chrome/Electron tạo HCURSOR riêng nhưng vẫn mang hotspot BLANK_HOT)
+        // Phân loại con trỏ trống: của Pawsor (hotspot đúng tỉ lệ 7:23) vs app cố ý giấu chuột bằng con trỏ trong suốt
         if ci.hCursor != self.last_hcur {
             self.last_hcur = ci.hCursor;
-            self.last_hcur_blank = is_blank_cursor(ci.hCursor);
+            self.last_hcur_kind = classify_blank_cursor(ci.hCursor);
         }
-        // Chữ I, kéo giãn (khi bật keep_shapes) VÀ mọi con trỏ riêng của app ngoài (bàn tay Maps/Figma, cọ vẽ...) đều là con trỏ thật: tắt mũi tên mèo và lùi ra xa
-        let replaced_sys = self.last_hcur_blank
+        let app_blank = self.last_hcur_kind == BlankKind::AppBlank;
+        // Chữ I, kéo giãn (khi bật keep_shapes) VÀ mọi con trỏ riêng có hình của app ngoài (bàn tay Maps/Figma, cọ vẽ...) đều là con trỏ thật
+        let replaced_sys = self.last_hcur_kind == BlankKind::PawsorBlank
             || [IDC_ARROW, IDC_WAIT, IDC_UPARROW, IDC_NO, IDC_HAND, IDC_APPSTARTING, PCWSTR(32651 as _)].into_iter().any(is);
         let precise_sys = [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
-        let real = is_real_cursor(!ci.hCursor.is_invalid(), replaced_sys, precise_sys, self.s.keep_shapes);
-        // Windows tạm giấu con trỏ theo từng phím gõ (Hide pointer while typing, vd. thanh search Chrome):
-        // chỉ ẩn mèo khi con trỏ thực sự bị ẩn liên tục >= 450ms (xem video/game) và không đang đứng ở ô chữ I.
-        let cursor_hidden = ci.flags.0 & CURSOR_SHOWING.0 == 0 && !real;
+        let real = !app_blank && is_real_cursor(!ci.hCursor.is_invalid(), replaced_sys, precise_sys, self.s.keep_shapes);
+        // Windows tạm giấu con trỏ theo từng phím gõ hoặc app đặt con trỏ trong suốt:
+        // ẩn cả mèo lẫn mũi tên khi bị ẩn liên tục >= 450ms (xem video/game) và không đang đứng ở ô chữ I.
+        let cursor_hidden = (ci.flags.0 & CURSOR_SHOWING.0 == 0 || app_blank) && !real;
         let hide_for_cursor = if cursor_hidden {
             let since = *self.hidden_since.get_or_insert(now);
             now.saturating_sub(since) >= 450
@@ -852,12 +856,17 @@ impl Canvas {
 
 impl Drop for Canvas { fn drop(&mut self) { unsafe { SelectObject(self.dc, self.old); let _ = DeleteObject(self.bmp.into()); let _ = DeleteDC(self.dc); } } }
 
-/// Kiểm tra `hcur` có phải là con trỏ trong suốt hoàn toàn (con trỏ trống của Pawsor hoặc bản sao DPI/Accessibility-scaled từ mọi app) hay không.
-/// Kiểm tra trực tiếp pixel mặt nạ AND/XOR (đơn sắc) VÀ kênh alpha (32-bit ARGB), chính xác ở mọi mức DPI (100–250%) và mọi cỡ con trỏ Windows.
-unsafe fn is_blank_cursor(hcur: HCURSOR) -> bool {
-    if hcur.is_invalid() { return false; }
+fn is_pawsor_blank_hot(x: i32, y: i32) -> bool {
+    x >= 1 && y >= 2 * x && (x * BLANK_HOT.1 - y * BLANK_HOT.0).abs() <= 30
+}
+
+/// Phân loại `hcur`: có hình (`Visible`), con trỏ trống của Pawsor (`PawsorBlank`: trong suốt + hotspot đúng tỉ lệ 7:23),
+/// hay con trỏ trong suốt do app khác tự đặt để giấu chuột (`AppBlank`).
+unsafe fn classify_blank_cursor(hcur: HCURSOR) -> BlankKind {
+    if hcur.is_invalid() { return BlankKind::Visible; }
     let mut info = ICONINFO::default();
-    if GetIconInfo(HICON(hcur.0), &mut info).is_err() { return false; }
+    if GetIconInfo(HICON(hcur.0), &mut info).is_err() { return BlankKind::Visible; }
+    let hot = (info.xHotspot as i32, info.yHotspot as i32);
     let mut blank = false;
     if info.hbmColor.is_invalid() && !info.hbmMask.is_invalid() {
         let mut bm = BITMAP::default();
@@ -901,7 +910,9 @@ unsafe fn is_blank_cursor(hcur: HCURSOR) -> bool {
     }
     if !info.hbmMask.is_invalid() { let _ = DeleteObject(info.hbmMask.into()); }
     if !info.hbmColor.is_invalid() { let _ = DeleteObject(info.hbmColor.into()); }
-    blank
+    if !blank { BlankKind::Visible }
+    else if is_pawsor_blank_hot(hot.0, hot.1) { BlankKind::PawsorBlank }
+    else { BlankKind::AppBlank }
 }
 
 /// Con trỏ thật cần giữ nguyên (không vẽ chồng mũi tên mèo): gồm con trỏ chính xác (chữ I/kéo giãn khi bật keep_shapes)
@@ -933,39 +944,48 @@ mod tests {
     #[test]
     fn blank_cursor_copy_is_recognized_without_gdi_leak() {
         use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS};
+        for (x, y) in [(7, 23), (5, 15), (11, 35), (14, 46)] {
+            assert!(is_pawsor_blank_hot(x, y), "({x},{y}) phải là hotspot của Pawsor");
+        }
+        for (x, y) in [(0, 0), (1, 1), (16, 16)] {
+            assert!(!is_pawsor_blank_hot(x, y), "({x},{y}) không phải hotspot của Pawsor");
+        }
         unsafe {
             let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
             let blank = CreateCursor(Some(inst), BLANK_HOT.0, BLANK_HOT.1, 32, 32, [0xffu8; 128].as_ptr().cast(), [0u8; 128].as_ptr().cast()).unwrap();
             let copy = HCURSOR(CopyIcon(HICON(blank.0)).unwrap().0);
-            // Giả lập bản sao con trỏ trống bị Windows scale hotspot ở 150% DPI -> (5, 15)
             let scaled_blank = CreateCursor(Some(inst), 5, 15, 32, 32, [0xffu8; 128].as_ptr().cast(), [0u8; 128].as_ptr().cast()).unwrap();
-            // Con trỏ đơn sắc thật có 1 pixel đen (AND=0, XOR=0 tại góc trên trái)
+            let app_hidden = CreateCursor(Some(inst), 0, 0, 32, 32, [0xffu8; 128].as_ptr().cast(), [0u8; 128].as_ptr().cast()).unwrap();
             let mut vis_and = [0xffu8; 128];
             vis_and[0] = 0x7f;
             let visible_mono = CreateCursor(Some(inst), 16, 16, 32, 32, vis_and.as_ptr().cast(), [0u8; 128].as_ptr().cast()).unwrap();
-            assert!(is_blank_cursor(blank), "con trỏ trống gốc phải được nhận diện");
-            assert!(is_blank_cursor(copy), "bản sao HCURSOR khác handle phải được nhận diện");
-            assert!(is_blank_cursor(scaled_blank), "con trỏ trống bị scale hotspot ở 150% DPI vẫn phải được nhận diện");
-            assert!(!is_blank_cursor(visible_mono), "con trỏ đơn sắc có pixel hiển thị không được nhận nhầm là trống");
-            // Con trỏ màu 32-bit trong suốt hoàn toàn (vd. Accessibility Pointer Size > 1) cũng phải được nhận diện là trống
+            assert_eq!(classify_blank_cursor(blank), BlankKind::PawsorBlank);
+            assert_eq!(classify_blank_cursor(copy), BlankKind::PawsorBlank);
+            assert_eq!(classify_blank_cursor(scaled_blank), BlankKind::PawsorBlank);
+            assert_eq!(classify_blank_cursor(app_hidden), BlankKind::AppBlank);
+            assert_eq!(classify_blank_cursor(visible_mono), BlankKind::Visible);
             let blank_32 = cursor::make(&vec![0u32; 32 * 32], 32, (5, 15)).unwrap();
+            let blank_32_app = cursor::make(&vec![0u32; 32 * 32], 32, (0, 0)).unwrap();
             let mut color_vis = vec![0u32; 32 * 32];
             color_vis[0] = u32::from_le_bytes([0, 0, 255, 255]);
             let vis_32 = cursor::make(&color_vis, 32, (0, 0)).unwrap();
-            assert!(is_blank_cursor(blank_32), "con trỏ 32-bit toàn alpha=0 phải được nhận diện là trống");
-            assert!(!is_blank_cursor(vis_32), "con trỏ màu 32-bit có pixel hiển thị phải được nhường cho app ngoài");
-            assert!(!is_real_cursor(true, is_blank_cursor(scaled_blank), false, true), "bản sao trống ở 150% DPI phải luôn vẽ pointer của Pawsor");
-            assert!(is_real_cursor(true, is_blank_cursor(visible_mono), false, true), "con trỏ lạ thực sự phải nhường cho app ngoài");
+            assert_eq!(classify_blank_cursor(blank_32), BlankKind::PawsorBlank);
+            assert_eq!(classify_blank_cursor(blank_32_app), BlankKind::AppBlank);
+            assert_eq!(classify_blank_cursor(vis_32), BlankKind::Visible);
+            assert!(!is_real_cursor(true, classify_blank_cursor(scaled_blank) == BlankKind::PawsorBlank, false, true));
+            assert!(is_real_cursor(true, classify_blank_cursor(visible_mono) == BlankKind::PawsorBlank, false, true));
             let proc = GetCurrentProcess();
             let g0 = GetGuiResources(proc, GR_GDIOBJECTS);
-            for _ in 0..200 { assert!(is_blank_cursor(scaled_blank)); }
+            for _ in 0..200 { assert_eq!(classify_blank_cursor(scaled_blank), BlankKind::PawsorBlank); }
             let g1 = GetGuiResources(proc, GR_GDIOBJECTS);
-            assert!(g1 <= g0 + 2, "is_blank_cursor không được rò rỉ GDI: {g0} -> {g1}");
+            assert!(g1 <= g0 + 2, "classify_blank_cursor không được rò rỉ GDI: {g0} -> {g1}");
             let _ = DestroyCursor(blank);
             let _ = DestroyCursor(copy);
             let _ = DestroyCursor(scaled_blank);
+            let _ = DestroyCursor(app_hidden);
             let _ = DestroyCursor(visible_mono);
             let _ = DestroyCursor(blank_32);
+            let _ = DestroyCursor(blank_32_app);
             let _ = DestroyCursor(vis_32);
         }
     }

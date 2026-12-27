@@ -272,20 +272,24 @@ impl AppUi {
         self.commit();
     }
 
-    fn set_custom_hotspot(&mut self, hx: u32, hy: u32) {
+    fn set_custom_hotspot(&mut self, hx: u32, hy: u32, persist: bool) {
         let Some(mut ptr) = self.ptr_cache.get().cloned() else { return };
         let hx = hx.min(ptr.w.saturating_sub(1));
         let hy = hy.min(ptr.h.saturating_sub(1));
-        if ptr.hot_x == hx && ptr.hot_y == hy { return; }
-        ptr.hot_x = hx;
-        ptr.hot_y = hy;
-        if let Err(e) = pointer::save_hotspot(&self.dir, hx, hy) {
-            self.error = Some(e);
-            return;
+        let moved = ptr.hot_x != hx || ptr.hot_y != hy;
+        if moved {
+            ptr.hot_x = hx;
+            ptr.hot_y = hy;
+            self.ptr_cache.set(Some(ptr));
+            self.ptr_ver = self.ptr_ver.wrapping_add(1);
         }
-        self.ptr_cache.set(Some(ptr));
-        self.ptr_ver = self.ptr_ver.wrapping_add(1);
-        self.commit();
+        if persist {
+            if let Err(e) = pointer::save_hotspot(&self.dir, hx, hy) {
+                self.error = Some(e);
+                return;
+            }
+            self.commit();
+        }
     }
 
     fn remove_model(&mut self, id: &str) {
@@ -685,7 +689,7 @@ impl eframe::App for AppUi {
                     // Card 2: Điểm ngắm click
                     let mut pick_custom_ptr = false;
                     let mut remove_custom_ptr = false;
-                    let mut new_hotspot: Option<(u32, u32)> = None;
+                    let mut new_hotspot: Option<(u32, u32, bool)> = None;
                     section_card(ui, |ui| {
                         ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).font(f_semi(13.5)).color(INK));
                         ui.add_space(7.0);
@@ -755,11 +759,14 @@ impl eframe::App for AppUi {
                                     ui.painter().line_segment([Pos2::new(hc.x, hc.y - 6.0), Pos2::new(hc.x, hc.y + 6.0)], Stroke::new(2.6_f32, Color32::WHITE));
                                     ui.painter().line_segment([Pos2::new(hc.x - 5.0, hc.y), Pos2::new(hc.x + 5.0, hc.y)], Stroke::new(1.4_f32, YARN));
                                     ui.painter().line_segment([Pos2::new(hc.x, hc.y - 5.0), Pos2::new(hc.x, hc.y + 5.0)], Stroke::new(1.4_f32, YARN));
-                                    if (resp.clicked() || resp.dragged()) && img_rect.width() > 0.0 && img_rect.height() > 0.0 {
+                                    if (resp.clicked() || resp.dragged() || resp.drag_stopped()) && img_rect.width() > 0.0 && img_rect.height() > 0.0 {
+                                        let persist = resp.clicked() || resp.drag_stopped();
                                         if let Some(pos) = resp.interact_pointer_pos() {
                                             let nx = (((pos.x - img_rect.left()) / scale).floor() as i32).clamp(0, cp.w as i32 - 1) as u32;
                                             let ny = (((pos.y - img_rect.top()) / scale).floor() as i32).clamp(0, cp.h as i32 - 1) as u32;
-                                            new_hotspot = Some((nx, ny));
+                                            new_hotspot = Some((nx, ny, persist));
+                                        } else if persist {
+                                            new_hotspot = Some((cp.hot_x, cp.hot_y, true));
                                         }
                                     }
 
@@ -796,7 +803,7 @@ impl eframe::App for AppUi {
                             });
                         }
                     });
-                    if let Some((hx, hy)) = new_hotspot { self.set_custom_hotspot(hx, hy); }
+                    if let Some((hx, hy, persist)) = new_hotspot { self.set_custom_hotspot(hx, hy, persist); }
                     if pick_custom_ptr {
                         if let Some(p) = pick_pointer_file() { self.import_pointer_path(&p); }
                     }

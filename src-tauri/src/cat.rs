@@ -1,12 +1,15 @@
 //! Con mèo trên màn hình: một cửa sổ trong suốt nhỏ bám theo chuột, chạy trong luồng riêng.
 use crate::{behavior::{Brain, Btn, Ev, Sense, Shape}, cursor, pack::{self, Frame, Pack}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::Settings, sound};
-use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::Instant};
+use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::Instant};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::DwmFlush, Gdi::*}, System::{LibraryLoader::*, Threading::{CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
 
 pub enum Msg { Apply(Settings), Volume, Quit }
 
 pub static HOTKEY_OK: AtomicBool = AtomicBool::new(true);
 static RELOADED: AtomicBool = AtomicBool::new(false); // Windows vừa đổi theme/màn hình, có thể đã nạp lại con trỏ
+static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // nhận cuộn chuột từ mọi nguồn (touchpad, smooth-scroll, chuột rời, mọi app)
+static WHEEL_TID: AtomicU32 = AtomicU32::new(0);
+static WHEEL_HOOK_TID: AtomicU32 = AtomicU32::new(0);
 const BLANK_HOT: (i32, i32) = (7, 23); // điểm bấm lạ để nhận ra con trỏ trống của mình
 
 pub struct Cat { tx: Sender<Msg>, thread: u32, join: std::thread::JoinHandle<()> }
@@ -49,6 +52,8 @@ struct Overlay {
     shown: Option<(*const Frame, Option<(i32, i32)>, (i32, i32))>, visible: bool, clip: &'static str,
     left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
     yaw: f32, look_yaw: f32, trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
+    hid_buf: Vec<u8>, hid_ppd: HashMap<isize, Vec<u8>>, tp_last: Option<(u64, i32, i32)>,
+    hid_get_val: Option<unsafe extern "system" fn(i32, u16, u16, u16, *mut u32, *const u8, *const u8, u32) -> i32>,
     band: Option<unsafe extern "system" fn(HWND, *mut u32) -> BOOL>,
 }
 
@@ -62,6 +67,9 @@ impl Overlay {
         let blank = CreateCursor(Some(inst), BLANK_HOT.0, BLANK_HOT.1, 32, 32, [0xffu8; 128].as_ptr().cast(), [0u8; 128].as_ptr().cast())?;
         // hàm không có trong tài liệu: cho biết cửa sổ nằm ở tầng nào (menu Start ở tầng cao hơn mọi app thường)
         let band = GetProcAddress(GetModuleHandleW(w!("user32.dll"))?, s!("GetWindowBand")).map(|f| std::mem::transmute(f));
+        let hid_get_val = LoadLibraryW(w!("hid.dll")).ok()
+            .and_then(|m| GetProcAddress(m, s!("HidP_GetUsageValue")))
+            .map(|f| std::mem::transmute(f));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let (mut dpi, mut dy) = (96, 96);
@@ -72,18 +80,22 @@ impl Overlay {
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
-            yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0., band })
+            yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
+            hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, hid_get_val, band })
     }
 
     fn now(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
 
     unsafe fn run(mut self, rx: Receiver<Msg>, on_hotkey: impl Fn()) {
+        WHEEL_TID.store(GetCurrentThreadId(), Relaxed);
         loop {
             let mut m = MSG::default();
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
                 match m.message { WM_INPUT => self.input(m.lParam), WM_HOTKEY => on_hotkey(), _ => {} }
                 DispatchMessageW(&m);
             }
+            let wd = WHEEL_DELTA.swap(0, Relaxed);
+            if wd != 0 && self.s.enabled { self.event(Ev::Wheel(wd)); }
             while let Ok(m) = rx.try_recv() {
                 match m {
                     Msg::Apply(s) => self.apply(s),
@@ -107,9 +119,21 @@ impl Overlay {
         let old = std::mem::replace(&mut self.s, s);
         if old.enabled != self.s.enabled {
             self.active.store(self.s.enabled, Relaxed);
-            let dev = |flags, hwnd| RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: flags, hwndTarget: hwnd };
-            let _ = RegisterRawInputDevices(&[if self.s.enabled { dev(RIDEV_INPUTSINK, self.hwnd) } else { dev(RIDEV_REMOVE, HWND::default()) }], size_of::<RAWINPUTDEVICE>() as u32);
-            if !self.s.enabled { self.hide(); self.look(Look::Native); }
+            let dev = |page, usage, flags, hwnd| RAWINPUTDEVICE { usUsagePage: page, usUsage: usage, dwFlags: flags, hwndTarget: hwnd };
+            let devs = if self.s.enabled {
+                // Đăng ký cả Chuột (0x01/0x02) lẫn Precision Touchpad (0x0D/0x05) để bắt cuộn 2 ngón trong Chrome/Facebook/Zalo (Direct Manipulation)
+                [dev(0x01, 0x02, RIDEV_INPUTSINK, self.hwnd), dev(0x0D, 0x05, RIDEV_INPUTSINK, self.hwnd)]
+            } else {
+                [dev(0x01, 0x02, RIDEV_REMOVE, HWND::default()), dev(0x0D, 0x05, RIDEV_REMOVE, HWND::default())]
+            };
+            let _ = RegisterRawInputDevices(&devs, size_of::<RAWINPUTDEVICE>() as u32);
+            if self.s.enabled {
+                start_wheel_hook();
+            } else {
+                stop_wheel_hook();
+                self.tp_last = None;
+                self.hide(); self.look(Look::Native);
+            }
         }
         if old.keep_shapes != self.s.keep_shapes && self.look != Look::Native { let l = self.look; self.look(Look::Native); self.look(l); }
         self.shown = None;
@@ -180,12 +204,32 @@ impl Overlay {
         // bộ mới đã có dáng đứng: thay bộ cũ
         let mut new = self.pending.take().unwrap();
         let n = new.px as usize;
-        let hot = new.hot_at(std::f32::consts::FRAC_PI_4);
-        let mut px = vec![0; n * n];
+        // Con trỏ phần cứng Windows (khi đè lên Start Menu / cửa sổ Admin) luôn dựng ở cỡ <= 64px kèm điểm ngắm y chang model tích hợp
+        let cpx = new.px.min(64) as usize;
+        let chot = new.hot_at(std::f32::consts::FRAC_PI_4);
+        let chot = ((chot.0 as usize * cpx / n.max(1)) as i32, (chot.1 as usize * cpx / n.max(1)) as i32);
+        let mut full_px = vec![0u32; n * n];
         let idle = &new.clips["idle"];
         let idx = if new.pack.directions == 8 { new.pack.clips["idle"].frames as usize } else { 0 };
-        idle[idx.min(idle.len() - 1)].draw(&mut px, n);
-        new.cursor = cursor::make(&px, n as i32, hot);
+        idle[idx.min(idle.len() - 1)].draw(&mut full_px, n);
+        let mut cbuf = if cpx == n {
+            full_px
+        } else {
+            let mut dst = vec![0u32; cpx * cpx];
+            for y in 0..cpx {
+                let sy = (y * n / cpx).min(n - 1);
+                for x in 0..cpx {
+                    let sx = (x * n / cpx).min(n - 1);
+                    dst[y * cpx + x] = full_px[sy * n + sx];
+                }
+            }
+            dst
+        };
+        if self.s.pointer != "off" {
+            let pk = (cpx as f32 / n.max(1) as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
+            crate::rig_gl::draw_pointer(&mut cbuf, cpx, chot.0 as f32, chot.1 as f32, pk.max(0.6), &self.s.pointer, true);
+        }
+        new.cursor = cursor::make(&cbuf, cpx as i32, chot);
         self.canvas = Canvas::new(n, ptr_pad(self.dpi));
         self.shown = None;
         if self.look == Look::CatCursor { self.look(Look::Native); }
@@ -210,24 +254,96 @@ impl Overlay {
         let dir = self.models.join(&self.s.model);
         let Ok(p) = Pack::open(&dir) else { return };
         for (k, f) in p.sounds { if let Ok(w) = std::fs::read(dir.join(f)) { self.sounds.insert(k, Box::leak(sound::scaled(w, self.s.volume).into_boxed_slice())); } }
+        // Nếu gói tự import (vd. ảnh PNG/GIF đơn) chưa kèm âm thanh riêng thì dùng bộ âm mặc định để phản hồi đầy đủ như model tích hợp
+        if self.sounds.is_empty() {
+            for k in ["meow", "rage", "purr"] {
+                if let Some(w) = pack::builtin_sound(pack::BUILTIN, k) {
+                    self.sounds.insert(k.into(), Box::leak(sound::scaled(w.to_vec(), self.s.volume).into_boxed_slice()));
+                }
+            }
+        }
     }
 
     fn event(&mut self, e: Ev) { let now = self.now(); if let Some(s) = self.brain.on(e, now) { self.play(s); } }
     fn play(&self, s: &str) { if self.s.sound { if let Some(w) = self.sounds.get(s) { sound::play(w); } } }
 
     unsafe fn input(&mut self, l: LPARAM) {
-        let mut r = RAWINPUT::default();
-        let mut size = size_of::<RAWINPUT>() as u32;
-        if GetRawInputData(HRAWINPUT(l.0 as _), RID_INPUT, Some((&raw mut r).cast()), &mut size, size_of::<RAWINPUTHEADER>() as u32) == u32::MAX { return; }
-        let m = r.data.mouse;
-        if m.usFlags.0 & 1 == 0 { self.raw.0 += m.lLastX; self.raw.1 += m.lLastY; }
-        let (flags, data) = (m.Anonymous.Anonymous.usButtonFlags, m.Anonymous.Anonymous.usButtonData);
-        let (l, r) = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { (Btn::Right, Btn::Left) } else { (Btn::Left, Btn::Right) };
-        for (i, b) in [l, r, Btn::Middle, Btn::Back, Btn::Forward].into_iter().enumerate() {
-            if flags >> (i * 2) & 1 == 1 { if b == Btn::Left { self.left = true; } self.event(Ev::Down(b)); }
-            if flags >> (i * 2) & 2 == 2 { if b == Btn::Left { self.left = false; } self.event(Ev::Up(b)); }
+        let mut size = 0u32;
+        if GetRawInputData(HRAWINPUT(l.0 as _), RID_INPUT, None, &mut size, size_of::<RAWINPUTHEADER>() as u32) != 0 || size == 0 { return; }
+        let need = size as usize;
+        if self.hid_buf.len() < need { self.hid_buf.resize(need, 0); }
+        if GetRawInputData(HRAWINPUT(l.0 as _), RID_INPUT, Some(self.hid_buf.as_mut_ptr().cast()), &mut size, size_of::<RAWINPUTHEADER>() as u32) == u32::MAX { return; }
+        let hdr = &*(self.hid_buf.as_ptr() as *const RAWINPUTHEADER);
+        if hdr.dwType == RIM_TYPEMOUSE.0 {
+            let r = &*(self.hid_buf.as_ptr() as *const RAWINPUT);
+            let m = r.data.mouse;
+            if m.usFlags.0 & 1 == 0 { self.raw.0 += m.lLastX; self.raw.1 += m.lLastY; }
+            let (flags, data) = (m.Anonymous.Anonymous.usButtonFlags, m.Anonymous.Anonymous.usButtonData);
+            let (l, r) = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { (Btn::Right, Btn::Left) } else { (Btn::Left, Btn::Right) };
+            for (i, b) in [l, r, Btn::Middle, Btn::Back, Btn::Forward].into_iter().enumerate() {
+                if flags >> (i * 2) & 1 == 1 { if b == Btn::Left { self.left = true; } self.event(Ev::Down(b)); }
+                if flags >> (i * 2) & 2 == 2 { if b == Btn::Left { self.left = false; } self.event(Ev::Up(b)); }
+            }
+            if flags & (0x0400 | 0x0800) != 0 {
+                let d = data as i16 as i32;
+                if d != 0 { self.event(Ev::Wheel(d)); }
+            }
+        } else if hdr.dwType == RIM_TYPEHID.0 {
+            let hdev = hdr.hDevice;
+            let raw_off = size_of::<RAWINPUTHEADER>() + 8; // dwSizeHid (4) + dwCount (4)
+            if need >= raw_off {
+                let sz_hid = u32::from_ne_bytes(self.hid_buf[size_of::<RAWINPUTHEADER>()..size_of::<RAWINPUTHEADER>() + 4].try_into().unwrap()) as usize;
+                let cnt = u32::from_ne_bytes(self.hid_buf[size_of::<RAWINPUTHEADER>() + 4..raw_off].try_into().unwrap()) as usize;
+                self.touchpad_hid(hdev, raw_off, sz_hid, cnt);
+            }
         }
-        if flags & 0x0400 != 0 { self.event(Ev::Wheel(data as i16 as i32)); }
+    }
+
+    /// Đọc báo cáo HID trực tiếp từ Windows Precision Touchpad (UsagePage 0x0D / Usage 0x05):
+    /// bắt chính xác cử chỉ cuộn 2 ngón ngay cả trên Chrome, Facebook, Zalo, Antigravity (Direct Manipulation).
+    unsafe fn touchpad_hid(&mut self, hdev: HANDLE, off: usize, sz: usize, cnt: usize) {
+        let Some(get_val) = self.hid_get_val else { return };
+        if sz == 0 || cnt == 0 || off + sz * cnt > self.hid_buf.len() { return; }
+        let key = hdev.0 as isize;
+        let ppd = self.hid_ppd.entry(key).or_insert_with(|| {
+            let mut n = 0u32;
+            let _ = GetRawInputDeviceInfoW(Some(hdev), RIDI_PREPARSEDDATA, None, &mut n);
+            let mut v = vec![0u8; n as usize];
+            if n > 0 && GetRawInputDeviceInfoW(Some(hdev), RIDI_PREPARSEDDATA, Some(v.as_mut_ptr().cast()), &mut n) != u32::MAX { v } else { Vec::new() }
+        });
+        if ppd.is_empty() { return; }
+        let ppd_ptr = ppd.as_ptr();
+        let now = self.now();
+        let mut emit_delta = 0i32;
+        for i in 0..cnt {
+            let rep = self.hid_buf.as_ptr().add(off + i * sz);
+            let mut fingers = 0u32;
+            // HidP_Input = 0, Digitizer = 0x0D, ContactCount = 0x54
+            // Theo chuẩn Microsoft Precision Touchpad (Hybrid mode): fingers == 0 là gói nối tiếp của ngón thứ 2 trong cùng khung hình -> KHÔNG xóa tp_last!
+            let ok_cnt = get_val(0, 0x0D, 0, 0x54, &mut fingers, ppd_ptr, rep, sz as u32) >= 0;
+            if !ok_cnt || fingers == 0 { continue; }
+            if fingers < 2 {
+                self.tp_last = None;
+                continue;
+            }
+            let (mut x, mut y) = (0u32, 0u32);
+            // Đọc tọa độ ngón thứ 1 (LinkCollection = 1, fallback 0): GenericDesktop 0x01, X=0x30, Y=0x31
+            let ok_y = get_val(0, 0x01, 1, 0x31, &mut y, ppd_ptr, rep, sz as u32) >= 0
+                || get_val(0, 0x01, 0, 0x31, &mut y, ppd_ptr, rep, sz as u32) >= 0;
+            let ok_x = get_val(0, 0x01, 1, 0x30, &mut x, ppd_ptr, rep, sz as u32) >= 0
+                || get_val(0, 0x01, 0, 0x30, &mut x, ppd_ptr, rep, sz as u32) >= 0;
+            if !ok_y && !ok_x { continue; }
+            let (xi, yi) = (x as i32, y as i32);
+            if let Some((lt, lx, ly)) = self.tp_last {
+                if now.saturating_sub(lt) <= 180 {
+                    let (dx, dy) = (xi - lx, yi - ly);
+                    let best = if dy.abs() >= dx.abs() { dy } else { dx };
+                    if best.abs() >= 3 { emit_delta = best; }
+                }
+            }
+            self.tp_last = Some((now, xi, yi));
+        }
+        if emit_delta != 0 { self.event(Ev::Wheel(emit_delta)); }
     }
 
     /// Một nhịp. Trả về số ms được nghỉ; 0 = chờ nhịp màn hình kế tiếp.
@@ -370,44 +486,75 @@ impl Overlay {
                 else if pose.clip == "sleep" { 50 } else { 33 };
         }
 
-        // ---- Nhánh sprite (model người dùng tự import .zip/.png/.webp/.gif) ----
+        // ---- Nhánh sprite (model người dùng tự import .zip/.png/.webp/.gif): đầy đủ hiệu ứng comic, bước chân theo quãng đường & độ nảy như model tích hợp ----
         let Some(sheets) = &self.sheets else { return 50 };
         let turning = turning && sheets.pack.directions == 8 && sheets.pack.reach != [0., 0.];
         let name = sheets.pack.nearest(pose.clip);
+        let fallback_motion = name != pose.clip;
         let (name, frames) = sheets.clips.get_key_value(name).unwrap_or_else(|| sheets.clips.get_key_value("idle").unwrap());
         let c = &sheets.pack.clips[name];
+        let spec = rig::clip_spec(pose.clip);
         let t = if c.looped && matches!(pose.clip, "walk" | "run") {
             if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
-            self.phase_ms = (self.phase_ms + dt * 1000. * pose.speed) % c.ms as f32;
+            let (stride_u, max_rate) = if pose.clip == "run" { (2.0, 4.2) } else { (1.05, 3.0) };
+            let stride_px = (stride_u * rig::PX * (sheets.px as f32 / rig::F)).max(36.0);
+            let loops = (step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
+            self.phase_ms = (self.phase_ms + loops * c.ms as f32) % c.ms as f32;
             self.phase_ms as u64
         } else {
             self.phase_clip = pose.clip;
-            self.phase_ms = (now - pose.since) as f32;
+            let raw = (now - pose.since) as f32;
+            self.phase_ms = if spec.looped { raw % spec.ms.max(1) as f32 } else { raw.min(spec.ms as f32) };
             now - pose.since
         };
-        let mut i = if c.looped { t % c.ms * c.frames as u64 / c.ms } else { (t * c.frames as u64 / c.ms).min(c.frames as u64 - 1) } as u32;
+        let mut i = if c.looped { t % c.ms.max(1) * c.frames as u64 / c.ms.max(1) } else { (t * c.frames as u64 / c.ms.max(1)).min(c.frames as u64 - 1) } as u32;
         if pose.reverse { i = c.frames - 1 - i; }
         let frame = &frames[(i + if sheets.pack.directions == 8 { pose.dir as u32 * c.frames } else { 0 }) as usize];
+        let mut fx_t = (self.phase_ms / spec.ms.max(1) as f32).clamp(0.0, 1.0);
+        if pose.reverse { fx_t = 1.0 - fx_t; }
+        let has_fx = !spec.fx.is_empty() && !matches!(spec.fx, "idle" | "walk" | "sit");
+        // Tạo độ nảy/nhún tự nhiên cho gói ảnh đơn (PNG/GIF) khi nhảy, chạy, bấm chuột, lăn hoặc chóng mặt
+        let (bx, by) = if fallback_motion {
+            let k = sheets.px as f32 / 144.0;
+            let a = fx_t * std::f32::consts::TAU;
+            match pose.clip {
+                "hop" | "double" | "both" => (0, (-18.0 * a.sin().abs() * k).round() as i32),
+                "run" => (0, (-10.0 * a.sin().abs() * k).round() as i32),
+                "walk" => (0, (-5.0 * a.sin().abs() * k).round() as i32),
+                "left" | "right" => (0, (5.0 * a.sin().max(0.0) * k).round() as i32),
+                "roll" | "dizzy" | "rage" => ((5.0 * (a * 2.0).sin() * k).round() as i32, (-6.0 * a.sin().abs() * k).round() as i32),
+                _ => (0, 0),
+            }
+        } else { (0, 0) };
         let hot = sheets.hot_at(self.yaw);
         let pad = self.canvas.as_ref().map_or(0, |c| c.pad as i32);
-        let at = POINT { x: pos.0 - (hot.0 + pad) + ox, y: pos.1 - (hot.1 + pad) + oy };
-        let ptr_hot = (hot.0 - ox, hot.1 - oy);
-        let step = c.ms as u32 / c.frames;
+        let at = POINT { x: pos.0 - (hot.0 + pad) + ox + bx, y: pos.1 - (hot.1 + pad) + oy + by };
+        let ptr_hot = (hot.0 - ox - bx, hot.1 - oy - by);
+        let step = c.ms as u32 / c.frames.max(1);
         let rest = (step - (t % step.max(1) as u64) as u32).clamp(4, if pose.clip == "sleep" { 100 } else { 50 });
         let dot_hot = ptr_style.map(|_| ptr_hot);
         let next = (frame as *const Frame, dot_hot, (at.x, at.y));
         if let Some(canvas) = &mut self.canvas {
-            match self.shown {
-                Some(s) if s == next => {}
-                Some((f, d, _)) if (f, d) == (next.0, next.1) => { let _ = UpdateLayeredWindow(self.hwnd, None, Some(&at), None, None, None, COLORREF(0), None, ULW_ALPHA); }
-                _ => canvas.present(self.hwnd, frame, at, ptr_style.map(|st| (ptr_hot, ptr_k, st))),
+            if has_fx {
+                let cat_n = canvas.cat_n;
+                canvas.rt_buf.fill(0);
+                frame.draw(&mut canvas.rt_buf, cat_n);
+                crate::rig_gl::draw_fx_custom(&mut canvas.rt_buf, cat_n, spec.fx, fx_t, self.yaw, true);
+                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st)));
+                self.shown = None;
+            } else {
+                match self.shown {
+                    Some(s) if s == next => {}
+                    Some((f, d, _)) if (f, d) == (next.0, next.1) => { let _ = UpdateLayeredWindow(self.hwnd, None, Some(&at), None, None, None, COLORREF(0), None, ULW_ALPHA); }
+                    _ => canvas.present(self.hwnd, frame, at, ptr_style.map(|st| (ptr_hot, ptr_k, st))),
+                }
+                self.shown = Some(next);
             }
         }
-        self.shown = Some(next);
         if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); } // để tests/desktop.py đọc được
         if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
         self.look(Look::Blank); // mèo hiện rồi mới giấu mũi tên
-        if now - self.moved < 250 || turning || dodging || step <= 40 { 0 } else { rest }
+        if now - self.moved < 250 || turning || trailing || dodging || has_fx || fallback_motion && matches!(pose.clip, "walk" | "run" | "hop" | "double" | "both") || step <= 40 { 0 } else { rest }
     }
 
     unsafe fn hide(&mut self) { if self.visible { let _ = ShowWindow(self.hwnd, SW_HIDE); self.visible = false; self.shown = None; } }
@@ -434,6 +581,7 @@ impl Overlay {
 impl Drop for Overlay {
     fn drop(&mut self) {
         unsafe {
+            stop_wheel_hook();
             let _ = UnregisterHotKey(None, 1);
             if !self.hwnd.is_invalid() { let _ = DestroyWindow(self.hwnd); }
             if let Some(h) = self.timer.take() { let _ = CloseHandle(h); }
@@ -491,6 +639,47 @@ unsafe fn fullscreen_at(p: POINT) -> bool {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if matches!(m, WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_DPICHANGED) { RELOADED.store(true, Relaxed); }
     unsafe { DefWindowProcW(h, m, w, l) }
+}
+
+/// Luồng riêng siêu nhẹ chỉ bơm GetMessageW cho WH_MOUSE_LL: không bao giờ bị chặn bởi OpenGL/DwmFlush
+/// nên Windows LowLevelHooksTimeout không bao giờ gỡ hook ngầm.
+fn start_wheel_hook() {
+    if WHEEL_HOOK_TID.load(Relaxed) != 0 { return; }
+    let _ = std::thread::Builder::new().name("wheel-hook".into()).spawn(|| unsafe {
+        let tid = GetCurrentThreadId();
+        WHEEL_HOOK_TID.store(tid, Relaxed);
+        let hmod = GetModuleHandleW(None).ok().map(Into::into);
+        let Ok(hk) = SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_hook_proc), hmod, 0) else {
+            WHEEL_HOOK_TID.store(0, Relaxed);
+            return;
+        };
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            DispatchMessageW(&msg);
+        }
+        let _ = UnhookWindowsHookEx(hk);
+        WHEEL_HOOK_TID.store(0, Relaxed);
+    });
+}
+
+fn stop_wheel_hook() {
+    let tid = WHEEL_HOOK_TID.swap(0, Relaxed);
+    if tid != 0 { unsafe { let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)); } }
+}
+
+/// Hook mức thấp cực nhẹ (~50ns, không lock/cấp phát): chỉ bắt cuộn chuột dọc & ngang từ mọi nguồn
+/// (chuột rời, touchpad 2 ngón, driver cuộn mượt Logitech/Razer, Chrome/Zalo/Facebook) mà RAWINPUT có thể bỏ sót.
+extern "system" fn wheel_hook_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(w.0 as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+        let info = unsafe { &*(l.0 as *const MSLLHOOKSTRUCT) };
+        let delta = ((info.mouseData >> 16) as i16) as i32;
+        if delta != 0 {
+            WHEEL_DELTA.store(delta, Relaxed);
+            let tid = WHEEL_TID.load(Relaxed);
+            if tid != 0 { unsafe { let _ = PostThreadMessageW(tid, WM_NULL, WPARAM(0), LPARAM(0)); } }
+        }
+    }
+    unsafe { CallNextHookEx(None, code, w, l) }
 }
 
 fn ptr_pad(dpi: u32) -> usize { (48.0 * dpi as f32 / 96.0).ceil() as usize }

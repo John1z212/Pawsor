@@ -1317,6 +1317,17 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
     }
 }
 
+/// Vẽ hiệu ứng comic/phép thuật 2D quanh model người dùng tự import (PNG/GIF/ZIP) y chang model tích hợp.
+pub fn draw_fx_custom(px: &mut [u32], n: usize, fx: &str, t: f32, yaw: f32, bgra: bool) {
+    if fx.is_empty() || matches!(fx, "idle" | "walk" | "sit") { return; }
+    let pose = rig::eval_clip(match fx { "dust" => "skid", "tap" => "left", "impact" => "double", "yarn" => "drag", _ => fx }, t);
+    let pl = Placement::new(&pose, yaw);
+    let scale = n as f32 / F;
+    let behind = matches!(fx, "file" | "yarn" | "dust" | "impact" | "tap" | "bump" | "run") && yaw.cos() < -0.1;
+    let mut paint = Painter { px, n, scale, bgra, behind };
+    draw_fx(&mut paint, fx, t, &pl, &pose, 0.0);
+}
+
 /// Vẽ điểm ngắm (mũi tên tai mèo, sao lấp lánh, dấu chân hồng, chữ thập, vòng tâm, chấm tròn) tại đúng điểm bấm (cx, cy).
 pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &str, bgra: bool) {
     if style == "off" { return; }

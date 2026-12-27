@@ -71,7 +71,11 @@ impl Brain {
             }
             Ev::Up(Btn::Left) => { self.down = None; self.dragging = false; }
             Ev::Up(_) => {}
-            Ev::Wheel(d) => self.wheel = Some((now, d)),
+            Ev::Wheel(d) if d != 0 => {
+                self.wheel = Some((now, d));
+                if self.act.is_some_and(|(c, ..)| !matches!(c, "rage" | "dizzy")) { self.act = None; }
+            }
+            Ev::Wheel(_) => {}
             Ev::Volume => {
                 if self.dragging || self.busy_with(&["rage", "dizzy"]) { return None; }
                 if self.busy_with(&["meow"]) { return None; }
@@ -95,7 +99,8 @@ impl Brain {
         self.motion(now, s.pos, &mut sound);
         let moving = self.moved > 0 && now - self.moved < STILL;
         if let Some((_, p)) = self.down { if dist(p, s.pos) > 8. { self.dragging = true; } }
-        if was_asleep && self.active == now && self.act.is_none() { self.start("wake", now); }
+        let wheel_now = self.wheel.is_some_and(|(t, _)| now - t < 520);
+        if was_asleep && self.active == now && self.act.is_none() && !wheel_now { self.start("wake", now); }
         if self.act.is_some_and(|(c, t, end)| now >= end || (moving && (c == "skid" || c == "bump" || (c == "wake" && now - t > 500)))) { self.act = None; }
 
         let quiet = now - self.active;
@@ -103,7 +108,7 @@ impl Brain {
             Some((c @ ("rage" | "dizzy"), ..)) => c,
             _ if self.dragging => if s.file_drag { "file" } else { "drag" },
             Some((c, ..)) => c,
-            None if self.wheel.is_some_and(|(t, _)| now - t < 420) => "roll",
+            None if wheel_now => "roll",
             None if now < self.purr_until => "purr",
             None if now < self.chase_until => "chase",
             None if moving => if self.run_since.is_some() { "run" } else { "walk" },
@@ -256,6 +261,11 @@ mod tests {
     #[test] fn wheel_rolls_both_ways() {
         let mut s = Sim::new(); s.ev(Ev::Wheel(1)); let p = s.step(); assert_eq!((p.clip, p.reverse), ("roll", true));
         s.ev(Ev::Wheel(-1)); assert!(!s.step().reverse); assert_eq!(s.wait(600).clip, "idle");
+        // Lăn ngay sau khi vừa click hoặc lúc đang ngủ vẫn phải lăn ngay, không bị kẹt bởi left/wake
+        s.click(Btn::Left); assert_eq!(s.step().clip, "left");
+        s.ev(Ev::Wheel(-120)); assert_eq!(s.step().clip, "roll");
+        s.wait(30_000); assert_eq!(s.step().clip, "sleep");
+        s.ev(Ev::Wheel(120)); assert_eq!(s.step().clip, "roll");
     }
     #[test] fn volume_meows_once_per_meow() {
         let mut s = Sim::new(); for _ in 0..4 { s.ev(Ev::Volume); s.wait(50); }

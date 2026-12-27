@@ -828,8 +828,11 @@ mod tests {
             }
             let (blended, _) = b.step(c, 0.25, 0.03);
             assert!(blended.h[1].is_finite());
-            // Kiểm tra toàn bộ 26 động tác Draco Ferret không bao giờ đứt đuôi hay lệch khớp chân
+            // Kiểm tra toàn bộ 26 động tác của cả 3 model mèo & Draco Ferret không bao giờ đứt đuôi hay lệch khớp chân
             for i in 0..=4 {
+                let cp = eval_clip(c, i as f32 / 4.0);
+                let ctd = ((cp.tail[0][0] - cp.p[0]).powi(2) + (cp.tail[0][1] - cp.p[1]).powi(2) + (cp.tail[0][2] - cp.p[2]).powi(2)).sqrt();
+                assert!(ctd < 0.42, "cat {c}@{i} tail detached: {ctd}");
                 let fp = eval_ferret_clip(c, i as f32 / 4.0);
                 let td = ((fp.tail[0][0] - fp.p[0]).powi(2) + (fp.tail[0][1] - fp.p[1]).powi(2) + (fp.tail[0][2] - (fp.p[2] - 0.08)).powi(2)).sqrt();
                 assert!(td < 0.25, "ferret {c}@{i} tail detached: {td}");
@@ -841,6 +844,10 @@ mod tests {
                     let ld = ((fp.legs[j][0][1] - fp.p[1]).powi(2) + (fp.legs[j][0][2] - fp.p[2]).powi(2)).sqrt();
                     assert!(ld < 0.35, "ferret {c}@{i} back leg {j} detached: {ld}");
                 }
+            }
+            for skin in [0.0f32, 1.0, 2.0, 3.0] {
+                let (bl, _) = b.step_for(skin, c, 0.35, 0.016);
+                assert!(bl.h[1].is_finite() && bl.r[0] > 0.0, "blend skin={skin} {c}");
             }
         }
     }

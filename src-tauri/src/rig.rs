@@ -514,7 +514,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
         p
     };
 
-    match name {
+    let mut p = match name {
         "idle" => {
             // Dáng chồn sương tò mò: cổ vươn cong đánh hơi, mũi nhấp nhẹ, đuôi lắc mềm
             let mut p = F_STAND;
@@ -611,20 +611,23 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             let mut st = F_STAND;
             st.p = [0.0, 0.44, -0.58]; st.c = [0.0, 0.22, 0.34]; st.h = [0.0, 0.42, 0.64];
             st.open = 0.85; st.eye = 1.0; st.hp = -0.22;
-            st.legs[0][1] = [-0.14, 0.07, 0.66]; st.legs[1][1] = [0.14, 0.07, 0.66];
+            st.legs[0] = [[-0.12, 0.20, 0.34], [-0.14, 0.06, 0.66]];
+            st.legs[1] = [[0.12, 0.20, 0.34], [0.14, 0.06, 0.66]];
+            st.legs[2][0] = [-0.13, 0.40, -0.56]; st.legs[3][0] = [0.13, 0.40, -0.56];
+            for q in &mut st.tail { q[1] += 0.22; }
             keys(t, &[(0.0, sleep_p()), (0.35, st), (0.70, st), (1.0, F_STAND)])
         }
         "left" | "right" => {
             // Boop nhanh đầy năng lượng bằng chân trước
             let side = if name == "left" { 1.0 } else { -1.0 };
             let i = if side < 0.0 { 0 } else { 1 };
-            let x = 0.13 * side;
+            let x = 0.12 * side;
             let mut up = F_STAND;
-            up.legs[i] = [[x, 0.42, 0.30], [x * 2.1, 0.72, 0.46]];
-            up.c[1] += 0.08; up.h[1] += 0.08; up.hr = -0.14 * side; up.blush = 0.75;
+            up.c[1] += 0.10; up.h[1] += 0.10; up.hr = -0.14 * side; up.blush = 0.75;
+            up.legs[i] = [[x, up.c[1] - 0.02, 0.28], [x * 2.0, 0.66, 0.46]];
             let mut hit = F_STAND;
-            hit.legs[i] = [[x, 0.32, 0.38], [0.04 * side, 0.07, 0.76]];
             hit.c[2] += 0.10; hit.h[2] += 0.14; hit.hp = 0.18; hit.hr = 0.10 * side; hit.open = 0.4;
+            hit.legs[i] = [[x, hit.c[1] - 0.02, 0.36], [0.04 * side, 0.06, 0.74]];
             keys(t, &[(0.0, F_STAND), (0.28, up), (0.48, hit), (0.68, hit), (1.0, F_STAND)])
         }
         "both" | "double" => {
@@ -667,9 +670,17 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Lăn tròn kiểu sợi mì dẻo (barrel-roll)
+            // Lăn tròn kiểu sợi mì dẻo (barrel-roll): thu gọn 4 chân + cuộn đuôi liền khít theo mông
             let mut p = F_STAND;
-            p.p = [0.0, 0.34, -0.22]; p.c = [0.0, 0.34, 0.18]; p.h = [0.0, 0.46, 0.36];
+            p.p = [0.0, 0.34, -0.30]; p.c = [0.0, 0.34, 0.20]; p.h = [0.0, 0.48, 0.44];
+            p.legs = [
+                [[-0.12, 0.30, 0.22], [-0.14, 0.16, 0.32]], [[0.12, 0.30, 0.22], [0.14, 0.16, 0.32]],
+                [[-0.13, 0.30, -0.30], [-0.14, 0.16, -0.36]], [[0.13, 0.30, -0.30], [0.14, 0.16, -0.36]],
+            ];
+            p.tail = [
+                [0.0, 0.34, -0.38], [0.06, 0.30, -0.54], [0.14, 0.28, -0.68],
+                [0.20, 0.34, -0.78], [0.18, 0.44, -0.82], [0.10, 0.54, -0.78], [0.02, 0.60, -0.70],
+            ];
             p.rz = a; p.piv = 0.34; p.eye = 2.0; p.blush = 0.85;
             p
         }
@@ -732,7 +743,15 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, F_STAND), (0.25, bn), (0.65, bn), (1.0, F_STAND)])
         }
         _ => F_STAND,
+    };
+    // Khóa gốc đuôi bám sát mông p.p trong mọi động tác (không bao giờ bị đứt đuôi khi lăn/chạy/vươn vai!)
+    let dx = p.p[0] - p.tail[0][0];
+    let dy = p.p[1] - p.tail[0][1];
+    let dz = (p.p[2] - 0.08) - p.tail[0][2];
+    if dx * dx + dy * dy + dz * dz > 0.015 {
+        for q in &mut p.tail { q[0] += dx; q[1] += dy; q[2] += dz; }
     }
+    p
 }
 
 pub type Mat3 = [[f32; 3]; 3];
@@ -809,6 +828,20 @@ mod tests {
             }
             let (blended, _) = b.step(c, 0.25, 0.03);
             assert!(blended.h[1].is_finite());
+            // Kiểm tra toàn bộ 26 động tác Draco Ferret không bao giờ đứt đuôi hay lệch khớp chân
+            for i in 0..=4 {
+                let fp = eval_ferret_clip(c, i as f32 / 4.0);
+                let td = ((fp.tail[0][0] - fp.p[0]).powi(2) + (fp.tail[0][1] - fp.p[1]).powi(2) + (fp.tail[0][2] - (fp.p[2] - 0.08)).powi(2)).sqrt();
+                assert!(td < 0.25, "ferret {c}@{i} tail detached: {td}");
+                for j in [0, 1] {
+                    let ld = ((fp.legs[j][0][1] - fp.c[1]).powi(2) + (fp.legs[j][0][2] - fp.c[2]).powi(2)).sqrt();
+                    assert!(ld < 0.35, "ferret {c}@{i} front leg {j} detached: {ld}");
+                }
+                for j in [2, 3] {
+                    let ld = ((fp.legs[j][0][1] - fp.p[1]).powi(2) + (fp.legs[j][0][2] - fp.p[2]).powi(2)).sqrt();
+                    assert!(ld < 0.35, "ferret {c}@{i} back leg {j} detached: {ld}");
+                }
+            }
         }
     }
 }

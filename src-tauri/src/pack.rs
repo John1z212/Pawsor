@@ -12,13 +12,19 @@ static DRACO_ICON: &[u8] = include_bytes!("../../packs/draco/icon.png");
 static MEOW_WAV: &[u8] = include_bytes!("../../packs/gau/meow.wav");
 static HISS_WAV: &[u8] = include_bytes!("../../packs/gau/hiss.wav");
 static PURR_WAV: &[u8] = include_bytes!("../../packs/gau/purr.wav");
+static DRACO_DOOK_WAV: &[u8] = include_bytes!("../../packs/draco/dook.wav");
+static DRACO_HISS_WAV: &[u8] = include_bytes!("../../packs/draco/hiss.wav");
+static DRACO_CHUCKLE_WAV: &[u8] = include_bytes!("../../packs/draco/chuckle.wav");
 const MAX_FILE: u64 = 64 << 20;
 
 pub fn is_builtin(id: &str) -> bool { BUILTINS.contains(&id) }
 pub fn builtin_icon(id: &str) -> Option<&'static [u8]> {
     match id { "gau" => Some(GAU_ICON), "cam" => Some(CAM_ICON), "tom" => Some(TOM_ICON), "draco" => Some(DRACO_ICON), _ => None }
 }
-pub fn builtin_sound(_model: &str, name: &str) -> Option<&'static [u8]> {
+pub fn builtin_sound(model: &str, name: &str) -> Option<&'static [u8]> {
+    if model == "draco" {
+        return match name { "meow" => Some(DRACO_DOOK_WAV), "rage" => Some(DRACO_HISS_WAV), "purr" => Some(DRACO_CHUCKLE_WAV), _ => None };
+    }
     match name { "meow" => Some(MEOW_WAV), "rage" => Some(HISS_WAV), "purr" => Some(PURR_WAV), _ => None }
 }
 

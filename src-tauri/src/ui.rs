@@ -280,8 +280,8 @@ impl AppUi {
                 let sp = rig::clip_spec(clip_name);
                 let age = self.clip_from.elapsed().as_millis() as f32;
                 let t = if sp.looped { (age % sp.ms as f32) / sp.ms as f32 } else { (age / sp.ms as f32).min(1.0) };
-                let (pose3d, _) = self.blender.step(clip_name, t, dt);
-                let skin = match m.id.as_str() { "cam" => 1.0, "tom" => 2.0, _ => 0.0 };
+                let skin = match m.id.as_str() { "cam" => 1.0, "tom" => 2.0, "draco" => 3.0, _ => 0.0 };
+                let (pose3d, _) = self.blender.step_for(skin, clip_name, t, dt);
                 let n = 256usize;
                 gpu.render(&pose3d, self.preview_yaw, skin, sp.fx, t, &mut self.rt_buf, n, false);
                 if self.settings.pointer != "off" {
@@ -487,60 +487,70 @@ impl eframe::App for AppUi {
                         ui.add_space(18.0);
                     }
 
-                    // --- Model ---
-                    ui.label(RichText::new(if vi { "Model" } else { "Models" }).font(f_bold(16.5)).color(INK));
-                    ui.add_space(8.0);
+                    // --- Model (cuộn ngang mượt khi có nhiều model, không làm tràn/đẩy phần Cài đặt) ---
                     let mut pick_model = None;
                     let mut del_model = None;
                     let mut want_add = false;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if vi { "Model" } else { "Models" }).font(f_bold(16.5)).color(INK));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let add_btn = egui::Button::new(RichText::new(if vi { "+ Thêm model" } else { "+ Add model" }).font(f_semi(12.0)).color(INK))
+                                .fill(if hovering_file { EYE } else { CARD })
+                                .stroke(Stroke::new(1.0_f32, CARD_LINE))
+                                .corner_radius(CornerRadius::same(11))
+                                .min_size(Vec2::new(0.0, 26.0));
+                            if ui.add(add_btn).clicked() { want_add = true; }
+                        });
+                    });
+                    ui.add_space(8.0);
                     let ids: Vec<(String, String)> = self.models.iter().map(|p| (p.id.clone(), model_label(&p.id, &p.name, vi).to_string())).collect();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
-                        for (id, name) in &ids {
-                            let active = self.settings.model == *id;
-                            let tex = self.icon_tex(ctx, id);
-                            ui.vertical(|ui| {
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(106.0, 110.0), Sense::click());
-                                let tint = match id.as_str() {
-                                    "gau" => Color32::from_rgb(0xef, 0xf5, 0xf0),
-                                    "cam" => Color32::from_rgb(0xfd, 0xf4, 0xeb),
-                                    "tom" => Color32::from_rgb(0xee, 0xf3, 0xfa),
-                                    _ => CARD,
-                                };
-                                let stroke = if active { Stroke::new(1.8_f32, INK) } else if resp.hovered() { Stroke::new(1.2_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
-                                ui.painter().rect(rect, CornerRadius::same(14), tint, stroke, StrokeKind::Inside);
-                                if active {
-                                    ui.painter().circle_filled(Pos2::new(rect.right() - 11.0, rect.top() + 11.0), 3.8, LIVE);
-                                }
-                                if let Some(t) = tex {
-                                    let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 44.0), Vec2::splat(64.0));
-                                    ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                                }
-                                ui.painter().text(Pos2::new(rect.center().x, rect.bottom() - 16.0), egui::Align2::CENTER_CENTER, name, f_semi(12.5), INK);
-                                if resp.clicked() { pick_model = Some(id.clone()); }
+                    egui::ScrollArea::horizontal()
+                        .id_salt("models_hscroll")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                for (id, name) in &ids {
+                                    let active = self.settings.model == *id;
+                                    let tex = self.icon_tex(ctx, id);
+                                    ui.vertical(|ui| {
+                                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(106.0, 110.0), Sense::click());
+                                        let tint = match id.as_str() {
+                                            "gau" => Color32::from_rgb(0xef, 0xf5, 0xf0),
+                                            "cam" => Color32::from_rgb(0xfd, 0xf4, 0xeb),
+                                            "tom" => Color32::from_rgb(0xee, 0xf3, 0xfa),
+                                            "draco" => Color32::from_rgb(0xeb, 0xf6, 0xed),
+                                            _ => CARD,
+                                        };
+                                        let stroke = if active { Stroke::new(1.8_f32, INK) } else if resp.hovered() { Stroke::new(1.2_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
+                                        ui.painter().rect(rect, CornerRadius::same(14), tint, stroke, StrokeKind::Inside);
+                                        if active {
+                                            ui.painter().circle_filled(Pos2::new(rect.right() - 11.0, rect.top() + 11.0), 3.8, LIVE);
+                                        }
+                                        if let Some(t) = tex {
+                                            let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 44.0), Vec2::splat(64.0));
+                                            ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                        }
+                                        ui.painter().text(Pos2::new(rect.center().x, rect.bottom() - 16.0), egui::Align2::CENTER_CENTER, name, f_semi(12.5), INK);
+                                        if resp.clicked() { pick_model = Some(id.clone()); }
 
-                                if !pack::is_builtin(id) {
-                                    let sure = self.confirm_del.as_ref().is_some_and(|(d, _)| d == id);
-                                    let txt = if sure {
-                                        RichText::new(if vi { "Xoá hẳn?" } else { "Confirm?" }).size(13.0).strong().color(YARN)
-                                    } else {
-                                        RichText::new(if vi { "Xoá" } else { "Delete" }).size(13.0).color(SOFT).underline()
-                                    };
-                                    ui.allocate_ui_with_layout(Vec2::new(104.0, 20.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                                        if ui.add(egui::Button::new(txt).frame(false)).clicked() {
-                                            if sure { del_model = Some(id.clone()); } else { self.confirm_del = Some((id.clone(), Instant::now())); }
+                                        if !pack::is_builtin(id) {
+                                            let sure = self.confirm_del.as_ref().is_some_and(|(d, _)| d == id);
+                                            let txt = if sure {
+                                                RichText::new(if vi { "Xoá hẳn?" } else { "Confirm?" }).size(12.5).strong().color(YARN)
+                                            } else {
+                                                RichText::new(if vi { "Xoá" } else { "Delete" }).size(12.5).color(SOFT).underline()
+                                            };
+                                            ui.allocate_ui_with_layout(Vec2::new(106.0, 20.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                                                if ui.add(egui::Button::new(txt).frame(false)).clicked() {
+                                                    if sure { del_model = Some(id.clone()); } else { self.confirm_del = Some((id.clone(), Instant::now())); }
+                                                }
+                                            });
                                         }
                                     });
                                 }
                             });
-                        }
-                        // nút Thêm model
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(106.0, 110.0), Sense::click());
-                        let fill = if hovering_file { EYE } else if resp.hovered() { PILL_BG } else { CARD };
-                        ui.painter().rect(rect, CornerRadius::same(14), fill, Stroke::new(1.2_f32, CARD_LINE), StrokeKind::Inside);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, if vi { "+ Thêm model" } else { "+ Add model" }, f_semi(12.5), SOFT);
-                        if resp.clicked() { want_add = true; }
-                    });
+                        });
                     if let Some(id) = pick_model { self.settings.model = id; self.play("idle", false); self.commit(); }
                     if let Some(id) = del_model { self.confirm_del = None; self.remove_model(&id); }
                     if want_add { if let Some(p) = pick_file() { self.import_path(&p); } }

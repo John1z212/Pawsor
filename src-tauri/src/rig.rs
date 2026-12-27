@@ -409,6 +409,7 @@ fn quintic(u: f32) -> f32 {
 /// Pha mượt giữa hai động tác khi đổi clip để không bao giờ bị cắt cứng.
 pub struct PoseBlender {
     clip: &'static str,
+    skin_key: u8,
     last: Pose3D,
     from: Pose3D,
     blend: f32,
@@ -418,13 +419,20 @@ pub struct PoseBlender {
 impl PoseBlender {
     pub fn new() -> Self {
         let s = eval_clip("idle", 0.0);
-        PoseBlender { clip: "idle", last: s, from: s, blend: 1.0, dur: 0.14 }
+        PoseBlender { clip: "idle", skin_key: 0, last: s, from: s, blend: 1.0, dur: 0.14 }
     }
 
+    #[cfg(test)]
     pub fn step(&mut self, clip: &'static str, t: f32, dt: f32) -> (Pose3D, bool) {
-        if clip != self.clip {
+        self.step_for(0.0, clip, t, dt)
+    }
+
+    pub fn step_for(&mut self, skin: f32, clip: &'static str, t: f32, dt: f32) -> (Pose3D, bool) {
+        let sk = if skin > 2.5 { 1 } else { 0 };
+        if clip != self.clip || sk != self.skin_key {
             self.from = self.last;
             self.clip = clip;
+            self.skin_key = sk;
             self.blend = 0.0;
             self.dur = match clip {
                 "left" | "right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.070,
@@ -432,7 +440,7 @@ impl PoseBlender {
                 _ => 0.115,
             };
         }
-        let target = eval_clip(clip, t);
+        let target = if sk == 1 { eval_ferret_clip(clip, t) } else { eval_clip(clip, t) };
         let out = if self.blend < 1.0 {
             self.blend = (self.blend + dt / self.dur).min(1.0);
             mix(&self.from, &target, quintic(self.blend))
@@ -441,6 +449,261 @@ impl PoseBlender {
         };
         self.last = out;
         (out, self.blend < 1.0)
+    }
+}
+
+/// Bộ 26 hoạt ảnh thiết kế riêng cho Draco Ferret (chồn sương trắng thân dài, không bê của mèo).
+pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
+    let t = t.clamp(0.0, 1.0);
+    let a = t * TAU;
+    const F_TAIL: [[f32; 3]; 7] = [
+        [0.0, 0.34, -0.56], [0.0, 0.30, -0.74], [0.0, 0.28, -0.92],
+        [0.02, 0.32, -1.06], [0.05, 0.40, -1.14], [0.08, 0.50, -1.16], [0.10, 0.58, -1.12],
+    ];
+    const F_STAND: Pose3D = Pose3D {
+        p: [0.0, 0.34, -0.44], c: [0.0, 0.38, 0.24], r: [0.215, 0.205], h: [0.0, 0.66, 0.50],
+        hy: 0.0, hp: 0.04, hr: 0.0,
+        legs: [
+            [[-0.13, 0.30, 0.28], [-0.13, 0.07, 0.34]], [[0.13, 0.30, 0.28], [0.13, 0.07, 0.34]],
+            [[-0.14, 0.28, -0.46], [-0.14, 0.07, -0.50]], [[0.14, 0.28, -0.46], [0.14, 0.07, -0.50]],
+        ],
+        rl: [0.105, 0.105, 0.125, 0.125], tail: F_TAIL, grump: 0.0, blink: 0.0, eye: 0.0,
+        open: 0.0, blush: 0.45, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.32, lift: 0.0, shadow: 1.0,
+    };
+    let periscope = |phase: f32| -> Pose3D {
+        let mut p = F_STAND;
+        let b = (phase * TAU * 2.0).sin() * 0.022;
+        p.p = [0.0, 0.28, -0.14]; p.c = [0.0, 0.96 + b, 0.02]; p.r = [0.265, 0.20];
+        p.h = [0.0, 1.32 + b, 0.18]; p.hp = 0.05 + 0.05 * (phase * TAU * 2.0).sin();
+        p.hy = 0.30 * (phase * TAU).sin();
+        p.legs = [
+            [[-0.12, 0.84 + b, 0.12], [-0.09, 0.66 + b + 0.035 * (phase * TAU * 2.0).sin(), 0.28]],
+            [[0.12, 0.84 + b, 0.12], [0.09, 0.66 + b - 0.035 * (phase * TAU * 2.0).sin(), 0.28]],
+            [[-0.18, 0.24, -0.14], [-0.20, 0.07, 0.12]],
+            [[0.18, 0.24, -0.14], [0.20, 0.07, 0.12]],
+        ];
+        p.tail = [[0.0, 0.16, -0.34], [0.18, 0.10, -0.54], [0.44, 0.09, -0.58], [0.68, 0.12, -0.52], [0.86, 0.20, -0.40], [0.94, 0.30, -0.28], [0.92, 0.40, -0.22]];
+        p
+    };
+    let sleep_p = || -> Pose3D {
+        let mut p = F_STAND;
+        p.p = [0.0, 0.20, -0.34]; p.c = [0.0, 0.22, 0.18]; p.h = [0.12, 0.28, 0.42];
+        p.hp = 0.20; p.hr = -0.18; p.hy = 0.32; p.eye = 1.0;
+        p.legs[0][1] = [-0.14, 0.06, 0.44]; p.legs[1][1] = [0.14, 0.06, 0.44];
+        p.legs[2][1] = [-0.22, 0.06, -0.20]; p.legs[3][1] = [0.22, 0.06, -0.20];
+        p.tail = [[0.0, 0.16, -0.48], [0.22, 0.10, -0.58], [0.42, 0.09, -0.44], [0.50, 0.09, -0.20], [0.48, 0.09, 0.04], [0.38, 0.10, 0.22], [0.24, 0.12, 0.32]];
+        p
+    };
+    let war_hop = |phase: f32, high: f32| -> Pose3D {
+        let mut p = F_STAND;
+        let hop = (phase * TAU * 2.0).sin().abs();
+        let side = (phase * TAU).sin();
+        p.p = [0.0, 0.52, -0.30]; p.c = [0.0, 0.56, 0.18]; p.h = [0.0, 0.78, 0.44];
+        p.lift = high * hop; p.rz = 0.20 * side; p.hr = -0.16 * side; p.hy = 0.22 * side;
+        p.open = 0.65; p.blush = 0.95; p.shadow = 1.0 - 0.42 * hop;
+        p.legs[0][1] = [-0.18, 0.10 + 0.16 * hop, 0.42]; p.legs[1][1] = [0.18, 0.10 + 0.16 * hop, 0.36];
+        p.legs[2][1] = [-0.18, 0.10 + 0.14 * hop, -0.38]; p.legs[3][1] = [0.18, 0.10 + 0.14 * hop, -0.44];
+        p.tail = [[0.0, 0.54, -0.40], [0.06 * side, 0.72, -0.56], [0.14 * side, 0.92, -0.62], [0.18 * side, 1.10, -0.58], [0.14 * side, 1.24, -0.48], [0.08 * side, 1.32, -0.38], [0.0, 1.38, -0.32]];
+        p
+    };
+
+    match name {
+        "idle" => {
+            let mut p = F_STAND;
+            breathe(&mut p, t, 0.009);
+            // Đánh hơi tò mò trái phải kiểu chồn sương
+            p.hy = 0.18 * (a * 1.0).sin();
+            p.hp = 0.04 + 0.06 * (a * 3.0).sin() * bump(0.15, 0.55, t);
+            p.blink = bump(0.62, 0.72, t);
+            p.ear = 0.35 * bump(0.28, 0.38, t);
+            wag(&mut p, 0.08, t, 1.0);
+            p
+        }
+        "walk" => {
+            // Đi uốn lưng hình vòm sâu đo đặc trưng chồn sương
+            let mut p = F_STAND;
+            let arch = 0.5 + 0.5 * a.sin();
+            p.p[1] += 0.10 * arch; p.c[1] += 0.11 * arch;
+            p.p[2] += 0.11 * arch; p.c[2] -= 0.05 * arch;
+            p.h[2] += 0.05 * (1.0 - arch); p.h[1] += 0.03 * (a - 0.5).sin();
+            let phs = [0.0f32, PI, PI * 0.85, PI * 1.85];
+            for i in 0..4 {
+                let ph = a + phs[i];
+                p.legs[i][1][2] += ph.cos() * 0.19;
+                p.legs[i][1][1] += (-ph.sin()).max(0.0) * 0.12;
+            }
+            for (i, q) in p.tail.iter_mut().enumerate() {
+                q[0] += (a - i as f32 * 0.5).sin() * 0.05 * (i as f32 / 6.0);
+                q[1] += 0.06 * arch;
+            }
+            p
+        }
+        "run" => {
+            // Ferret Zoomie: bật vọt uốn lưng cực dẻo
+            let mut p = F_STAND;
+            let arch = 0.5 + 0.5 * a.sin();
+            let air = (-a.cos()).max(0.0);
+            p.p[1] += 0.14 * arch; p.c[1] += 0.16 * arch;
+            p.p[2] += 0.18 * arch; p.c[2] -= 0.08 * arch;
+            p.h[2] += 0.12 * (1.0 - arch); p.lift = 0.16 * air; p.shadow = 1.0 - 0.35 * air;
+            p.open = 0.35; p.blush = 0.7;
+            let phs = [0.06f32, 0.0, PI + 0.06, PI];
+            for i in 0..4 {
+                let ph = a + phs[i];
+                p.legs[i][1][2] += ph.cos() * 0.34;
+                p.legs[i][1][1] += (-ph.sin()).max(0.0) * 0.18;
+            }
+            wag(&mut p, 0.12, t, 2.0);
+            p
+        }
+        "sit" => {
+            let mut p = periscope(t);
+            p.blink = bump(0.60, 0.70, t);
+            p.ear = 0.35 * bump(0.35, 0.48, t);
+            p
+        }
+        "loading" => {
+            let mut p = periscope(t);
+            p.hy = 0.25 * (a * 2.0).sin();
+            p.hr = 0.10 * (a * 2.0).cos();
+            p
+        }
+        "lie" => {
+            let mut flat = sleep_p(); flat.eye = 0.0; flat.hy = 0.0; flat.hr = 0.0;
+            keys(t, &[(0.0, periscope(0.0)), (0.55, flat), (1.0, flat)])
+        }
+        "sleep" => {
+            let mut p = sleep_p();
+            breathe(&mut p, t, 0.015);
+            p.ear = 0.3 * bump(0.70, 0.80, t);
+            p
+        }
+        "wake" => {
+            // Duỗi thân sợi mì siêu dài vươn vai
+            let mut st = F_STAND;
+            st.p = [0.0, 0.44, -0.58]; st.c = [0.0, 0.22, 0.34]; st.h = [0.0, 0.42, 0.64];
+            st.open = 0.85; st.eye = 1.0; st.hp = -0.22;
+            st.legs[0][1] = [-0.14, 0.07, 0.66]; st.legs[1][1] = [0.14, 0.07, 0.66];
+            keys(t, &[(0.0, sleep_p()), (0.35, st), (0.70, st), (1.0, F_STAND)])
+        }
+        "left" | "right" => {
+            // Boop nhanh đầy năng lượng bằng chân trước
+            let side = if name == "left" { 1.0 } else { -1.0 };
+            let i = if side < 0.0 { 0 } else { 1 };
+            let x = 0.13 * side;
+            let mut up = F_STAND;
+            up.legs[i] = [[x, 0.42, 0.30], [x * 2.1, 0.72, 0.46]];
+            up.c[1] += 0.08; up.h[1] += 0.08; up.hr = -0.14 * side; up.blush = 0.75;
+            let mut hit = F_STAND;
+            hit.legs[i] = [[x, 0.32, 0.38], [0.04 * side, 0.07, 0.76]];
+            hit.c[2] += 0.10; hit.h[2] += 0.14; hit.hp = 0.18; hit.hr = 0.10 * side; hit.open = 0.4;
+            keys(t, &[(0.0, F_STAND), (0.28, up), (0.48, hit), (0.68, hit), (1.0, F_STAND)])
+        }
+        "both" | "double" => {
+            // Malfoy Bounce! Tưng cao lên không trung vẫy chân như trong Harry Potter!
+            let mut p = F_STAND;
+            let hgt = (a * if name == "double" { 2.0 } else { 1.0 }).sin().abs();
+            p.lift = 0.44 * hgt;
+            p.rx = -0.24 * (a * 2.0).sin();
+            p.rz = 0.14 * (a * 2.0).cos();
+            p.open = if hgt > 0.25 { 0.75 } else { 0.15 };
+            p.blush = 0.85;
+            p.shadow = 1.0 - 0.52 * hgt;
+            let w = 0.12 * (a * 6.0).sin();
+            p.legs[0][1] = [-0.20, 0.14 + w, 0.48]; p.legs[1][1] = [0.20, 0.14 - w, 0.48];
+            p.legs[2][1] = [-0.20, 0.10 - w, -0.50]; p.legs[3][1] = [0.20, 0.10 + w, -0.50];
+            p
+        }
+        "hold" => {
+            // Ép thân sợi mì sát sàn rình mồi, ngoáy mông
+            let mut p = F_STAND;
+            p.p[1] = 0.24; p.c[1] = 0.22; p.h[1] = 0.46; p.h[2] = 0.58;
+            let k = (a * 2.0).sin() * 0.08;
+            p.p[0] += k; p.legs[2][0][0] += k; p.legs[3][0][0] += k;
+            for (i, q) in p.tail.iter_mut().enumerate() { q[0] += k * (1.0 + i as f32 * 0.5); }
+            p
+        }
+        "drag" | "file" => {
+            // Chồn sương ăn trộm kéo đồ lấp lánh (Golden Snitch / Thư Hogwarts)
+            let mut p = F_STAND;
+            p.p = [0.0, 0.30, -0.50]; p.c = [0.0, 0.26, 0.10]; p.h = [0.0, 0.48, 0.38];
+            p.hr = 0.10 * a.sin();
+            p.legs[0] = [[-0.14, 0.24, 0.16], [-0.10, 0.14 + 0.05 * a.sin(), 0.50]];
+            p.legs[1] = [[0.14, 0.24, 0.16], [0.10, 0.14 - 0.05 * a.sin(), 0.50]];
+            for i in [2, 3] {
+                let ph = a + (i - 2) as f32 * PI;
+                p.legs[i][1][2] = -0.54 + ph.cos() * 0.14;
+                p.legs[i][1][1] = 0.07 + ph.sin().max(0.0) * 0.10;
+            }
+            wag(&mut p, 0.12, t, 1.0);
+            p
+        }
+        "roll" => {
+            // Lăn tròn kiểu sợi mì dẻo (barrel-roll)
+            let mut p = F_STAND;
+            p.p = [0.0, 0.34, -0.22]; p.c = [0.0, 0.34, 0.18]; p.h = [0.0, 0.46, 0.36];
+            p.rz = a; p.piv = 0.34; p.eye = 2.0; p.blush = 0.85;
+            p
+        }
+        "meow" => {
+            // Kêu DOOK! ngẩng đầu cười rạng rỡ
+            let mut m = periscope(0.0);
+            m.open = 0.9; m.hp = -0.22; m.blush = 0.9; m.eye = 2.0;
+            keys(t, &[(0.0, F_STAND), (0.18, m), (0.72, m), (1.0, F_STAND)])
+        }
+        "purr" => {
+            let mut p = war_hop(t, 0.22);
+            p.eye = 2.0;
+            p
+        }
+        "rage" => {
+            // Weasel War Dance xù lông đuôi giận dỗi siêu cưng
+            let mut p = war_hop(t * 1.5, 0.26);
+            p.open = 0.9; p.ear = 0.8; p.blush = 0.9;
+            p
+        }
+        "dizzy" => {
+            let mut back = F_STAND;
+            back.rz = 1.57; back.piv = 0.26; back.eye = 3.0; back.open = 0.5; back.lift = 0.04;
+            if t < 0.30 {
+                let mut p = F_STAND; p.eye = 3.0; p.ry = sm(0.0, 1.0, t / 0.30) * TAU * 2.0; return p;
+            }
+            let mut p = keys(t, &[(0.30, F_STAND), (0.44, back), (0.86, back), (1.0, F_STAND)]);
+            if t > 0.44 && t < 0.86 { for (i, l) in p.legs.iter_mut().enumerate() { l[1][1] += 0.05 * (t * 70.0 + i as f32 * 2.0).sin(); } }
+            p
+        }
+        "hop" => war_hop(t * 0.5, 0.32),
+        "chase" => {
+            let mut p = F_STAND;
+            p.hy = 0.72; p.h[0] += 0.14; p.ry = a;
+            for (i, q) in p.tail.iter_mut().enumerate() { q[0] += 0.12 * i as f32; q[1] = 0.36 + 0.02 * i as f32; q[2] += 0.14 * i as f32; }
+            p
+        }
+        "hand" => {
+            let mut p = periscope(t);
+            p.legs[1][1] = [0.10, 0.78 + 0.08 * (a * 2.0).sin(), 0.46];
+            p.hy = 0.0;
+            p
+        }
+        "no" => {
+            let mut p = F_STAND;
+            p.p[1] = 0.26; p.c[1] = 0.28; p.h[1] = 0.52;
+            p.hy = 0.42 * (a * 3.0).sin(); p.hr = 0.16 * (a * 3.0).cos();
+            p
+        }
+        "skid" => {
+            let mut sk = F_STAND;
+            sk.p[1] = 0.22; sk.c[1] = 0.32; sk.h[1] = 0.54; sk.h[2] = 0.34; sk.hp = -0.18;
+            sk.legs[0][1] = [-0.15, 0.07, 0.62]; sk.legs[1][1] = [0.15, 0.07, 0.62];
+            for (i, q) in sk.tail.iter_mut().enumerate() { q[1] += 0.14 * i as f32; }
+            keys(t, &[(0.0, sk), (0.60, sk), (1.0, F_STAND)])
+        }
+        "bump" => {
+            let mut bn = F_STAND;
+            bn.c[2] -= 0.14; bn.h[2] -= 0.18; bn.h[1] += 0.08; bn.eye = 3.0; bn.open = 0.6;
+            keys(t, &[(0.0, F_STAND), (0.25, bn), (0.65, bn), (1.0, F_STAND)])
+        }
+        _ => F_STAND,
     }
 }
 

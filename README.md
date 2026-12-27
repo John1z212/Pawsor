@@ -28,7 +28,7 @@ Pawsor replaces the Windows mouse cursor with a real-time 3D cat rendered direct
 
 ## Highlights
 
-- **3 built-in GPU models:** Gấu, Orange Cat, and Chinese Tom, rendered via GLSL SDF raymarching with continuous 360° turning and smooth pose blending. Syncs to your monitor refresh rate while moving and drops to 20-30 FPS when idle or asleep.
+- **4 built-in GPU models:** Gấu, Orange Cat, Chinese Tom, and Draco Ferret (with its own 26 real-life ferret animations and spring-physics Slytherin scarf), rendered via GLSL SDF raymarching with continuous 360° turning and Quintic C2 pose blending. Syncs to your monitor refresh rate while moving and drops to 20-30 FPS when idle or asleep.
 - **26 mouse and system reactions:** walks, sprints on fast swipes, skids on sudden stops, taps on left/right click, pounces on double click, rolls a yarn ball (or silk ball for Tom) while dragging, carries a document on file drag, curls up on scroll wheel, purrs, gets dizzy, bonks screen edges, sits, lies down, and sleeps.
 - **6 aiming pointer styles:** Cat arrow, Sparkle, Pink paw, Crosshair, Ring pin, and Dot with a 50%-150% size slider. The pointer tip stays locked to the exact OS click pixel.
 - **Desktop friendly:** dodges aside when hovering text inputs (`I-beam`) or resize handles, switches to a hardware `HCURSOR` over Start Menu / UAC / elevated Admin windows so the cursor never vanishes, and can auto-hide in fullscreen apps.

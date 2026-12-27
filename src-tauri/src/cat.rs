@@ -127,7 +127,7 @@ impl Overlay {
             self.pending = None;
             if let Some(old) = self.sheets.take() { if let Some(c) = old.cursor { let _ = DestroyCursor(c); } }
             if self.gpu.is_none() { self.gpu = GpuRig::new_wgl(); }
-            let skin = match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, _ => 0.0 };
+            let skin = match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, "draco" => 3.0, _ => 0.0 };
             let px = (self.s.size * self.dpi / 96).clamp(64, 448);
             self.rt_skin = Some(skin);
             self.rt_px = px;
@@ -141,7 +141,8 @@ impl Overlay {
                 let n = cpx as usize;
                 let mut buf = vec![0u32; n * n];
                 let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
-                gpu.render(&rig::eval_clip("idle", 0.0), std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
+                let idle_pose = if skin > 2.5 { rig::eval_ferret_clip("idle", 0.0) } else { rig::eval_clip("idle", 0.0) };
+                gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
                 if self.s.pointer != "off" {
                     let pk = (cpx as f32 / px as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
                     crate::rig_gl::draw_pointer(&mut buf, n, hot.0 as f32, hot.1 as f32, pk.max(0.6), &self.s.pointer, true);
@@ -351,7 +352,7 @@ impl Overlay {
             };
             let mut t = (phase / spec.ms as f32).clamp(0., 1.);
             if pose.reverse { t = 1.0 - t; }
-            let (mut pose3d, blending) = self.blender.step(pose.clip, t, dt);
+            let (mut pose3d, blending) = self.blender.step_for(skin, pose.clip, t, dt);
             pose3d.hy = (pose3d.hy + self.look_yaw).clamp(-0.85, 0.85);
             let hot = rt_hot_at(self.rt_px, self.yaw);
             if let Some(canvas) = &mut self.canvas {

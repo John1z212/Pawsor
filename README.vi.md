@@ -20,15 +20,15 @@ Con trỏ chuột mèo 3D cho Windows, đóng gói trong 1 file `.exe` Rust duy 
 
 Pawsor thay con trỏ chuột Windows bằng mèo 3D dựng trực tiếp trên GPU (`Win32` + `OpenGL 3.3` + `egui`). Không dùng Electron, không cần WebView2, không cần cài đặt hay DLL ngoài.
 
-## 3 model có sẵn
+## 4 model có sẵn
 
 <div align="center">
-  <img src="docs/assets/models-showcase.png" alt="3 model có sẵn: Gấu, Mèo Cam và Chinese Tom" width="840">
+  <img src="docs/assets/models-showcase.png" alt="4 model có sẵn: Gấu, Mèo Cam, Chinese Tom và Draco Ferret" width="880">
 </div>
 
 ## Điểm nổi bật
 
-- **Dựng 3D thời gian thực trên GPU:** Gấu, Mèo Cam và Chinese Tom chạy bằng GLSL SDF raymarching, xoay mượt 360°, bước chân bám theo quãng đường di chuột thực tế, liếc đầu đón hướng và chuyển dáng mượt Quintic C2. Khớp tần số quét màn hình lúc di chuyển và tự hạ xuống 20-30 FPS khi đứng yên hoặc ngủ.
+- **Dựng 3D thời gian thực trên GPU:** Gấu, Mèo Cam, Chinese Tom và **Draco Ferret** (chồn sương trắng có bộ 26 hoạt ảnh chồn sương riêng + khăn len Slytherin vật lý lò xo) chạy bằng GLSL SDF raymarching, xoay mượt 360°, bước chân bám quãng đường, liếc đầu đón hướng và chuyển dáng mượt Quintic C2. Khớp tần số quét màn hình lúc di chuyển và tự hạ xuống 20-30 FPS khi đứng yên hoặc ngủ.
 - **26 phản ứng theo thao tác chuột & hệ thống:** đi bộ, chạy nhanh khi lia chuột, phanh trượt khi dừng gấp, đập chân trái/phải khi click, nhảy vồ khi double click, lăn cuộn len (hoặc cầu tú cho Tom) khi kéo chuột, tha tài liệu khi kéo file, cuộn tròn lăn theo con lăn, rừ rừ, chóng mặt, cụng mép màn hình, ngồi, nằm và ngủ.
 - **6 kiểu điểm ngắm click:** Tai mèo, Sao, Chân hồng, Chữ thập, Vòng tâm và Chấm tròn kèm thanh chỉnh cỡ 50%-150%. Mũi ngắm luôn khóa cứng vào đúng pixel click thật của Windows.
 - **Không cản trở lúc làm việc:** tự lùi né khi rê vào ô gõ chữ (`I-beam`) hoặc viền kéo giãn, tự chuyển sang con trỏ phần cứng `HCURSOR` khi đè lên Start Menu / UAC / cửa sổ Admin nên không bao giờ mất chuột, và có tùy chọn tự ẩn khi mở app toàn màn hình.

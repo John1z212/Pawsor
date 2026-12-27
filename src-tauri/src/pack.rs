@@ -4,23 +4,26 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::{Cursor, Read}, path::Path};
 
 pub const BUILTIN: &str = "gau";
-pub const BUILTINS: [&str; 3] = ["gau", "cam", "tom"];
+pub const BUILTINS: [&str; 4] = ["gau", "cam", "tom", "draco"];
 static GAU_ICON: &[u8] = include_bytes!("../../packs/gau/icon.png");
 static CAM_ICON: &[u8] = include_bytes!("../../packs/cam/icon.png");
 static TOM_ICON: &[u8] = include_bytes!("../../packs/tom/icon.png");
+static DRACO_ICON: &[u8] = include_bytes!("../../packs/draco/icon.png");
 static MEOW_WAV: &[u8] = include_bytes!("../../packs/gau/meow.wav");
 static HISS_WAV: &[u8] = include_bytes!("../../packs/gau/hiss.wav");
 static PURR_WAV: &[u8] = include_bytes!("../../packs/gau/purr.wav");
 const MAX_FILE: u64 = 64 << 20;
 
 pub fn is_builtin(id: &str) -> bool { BUILTINS.contains(&id) }
-pub fn builtin_icon(id: &str) -> Option<&'static [u8]> { match id { "gau" => Some(GAU_ICON), "cam" => Some(CAM_ICON), "tom" => Some(TOM_ICON), _ => None } }
+pub fn builtin_icon(id: &str) -> Option<&'static [u8]> {
+    match id { "gau" => Some(GAU_ICON), "cam" => Some(CAM_ICON), "tom" => Some(TOM_ICON), "draco" => Some(DRACO_ICON), _ => None }
+}
 pub fn builtin_sound(_model: &str, name: &str) -> Option<&'static [u8]> {
     match name { "meow" => Some(MEOW_WAV), "rage" => Some(HISS_WAV), "purr" => Some(PURR_WAV), _ => None }
 }
 
 pub fn builtin_pack(id: &str) -> Option<Pack> {
-    let name = match id { "gau" => "Gấu", "cam" => "Mèo Cam", "tom" => "Chinese Tom", _ => return None };
+    let name = match id { "gau" => "Gấu", "cam" => "Mèo Cam", "tom" => "Chinese Tom", "draco" => "Draco Ferret", _ => return None };
     let clips = crate::rig::ALL_CLIPS.into_iter().map(|c| {
         let sp = crate::rig::clip_spec(c);
         (c.to_string(), Clip { sheet: format!("{c}.rt"), frames: 60, ms: sp.ms, looped: sp.looped })
@@ -305,7 +308,8 @@ pub mod tests {
         assert!(p.reach[0] > 0. && p.reach[1] > 0.);
         assert_eq!(builtin_pack("cam").unwrap().name, "Mèo Cam");
         assert_eq!(builtin_pack("tom").unwrap().name, "Chinese Tom");
-        assert!(builtin_icon("gau").is_some() && builtin_icon("cam").is_some() && builtin_icon("tom").is_some());
+        assert_eq!(builtin_pack("draco").unwrap().name, "Draco Ferret");
+        assert!(builtin_icon("gau").is_some() && builtin_icon("cam").is_some() && builtin_icon("tom").is_some() && builtin_icon("draco").is_some());
         for m in BUILTINS {
             assert!(builtin_sound(m, "meow").is_some() && builtin_sound(m, "rage").is_some() && builtin_sound(m, "purr").is_some());
         }
@@ -326,7 +330,7 @@ pub mod tests {
         let d = tmp("zip"); let s = png(64, 32);
         assert_eq!(import("a.zip", &zip_of(&[("pack.json", &json("i.png", 2)), ("i.png", &s)]), &d).unwrap(), "meo-cam");
         import("a.zip", &zip_of(&[("x/pack.json", &json("i.png", 2)), ("x/i.png", &s)]), &d).unwrap();
-        let l = list(&d); assert_eq!(l.len(), 4); assert_eq!((l[3].name.as_str(), l[3].nearest("sleep")), ("Mèo Cam", "idle"));
+        let l = list(&d); assert_eq!(l.len(), 5); assert_eq!((l[4].name.as_str(), l[4].nearest("sleep")), ("Mèo Cam", "idle"));
     }
     #[test] fn imports_single_image_and_gif() {
         let d = tmp("img");

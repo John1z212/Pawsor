@@ -539,7 +539,16 @@ impl GpuRig {
         self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
     }
 
+    /// Kiểm tra ngữ cảnh OpenGL còn sống (không bị mất sau khi máy ngủ hoặc driver GPU khởi động lại).
+    pub fn ensure_current(&self) -> bool {
+        if let Some(w) = &self._wgl {
+            if unsafe { wglMakeCurrent(w.dc, w.rc) }.is_err() { return false; }
+        }
+        unsafe { self.gl.get_error() != 0x0507 } // GL_CONTEXT_LOST
+    }
+
     /// Dựng 1 khung hình vào bộ đệm `out` (BGRA premultiplied nếu `bgra == true`, ngược lại RGBA).
+    #[allow(clippy::too_many_arguments)]
     pub fn render(&mut self, pose: &Pose3D, yaw: f32, skin: f32, fx: &str, t: f32, out: &mut [u32], n: usize, bgra: bool) {
         let mut p = *pose;
         if yaw.cos() > -0.1 && p.ry.abs() < 0.001 { p.hy -= 0.42 * yaw.sin(); }
@@ -874,6 +883,7 @@ impl<'a> Painter<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn arc(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, w: f32, rgb: [u8; 3]) {
         let segs = 12;
         let mut prev = [cx + a0.cos() * rx, cy + a0.sin() * ry];
@@ -1350,10 +1360,10 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
             // Sao 4 cánh lấp lánh ✦ (#3)
             let (ro, ri) = (10.0 * k, 3.1 * k);
             let mut pts = [[0.0f32; 2]; 8];
-            for i in 0..8 {
+            for (i, pt) in pts.iter_mut().enumerate() {
                 let a = i as f32 * std::f32::consts::FRAC_PI_4;
                 let r = if i % 2 == 0 { ro } else { ri };
-                pts[i] = [cx + a.cos() * r, cy + a.sin() * r];
+                *pt = [cx + a.cos() * r, cy + a.sin() * r];
             }
             draw_poly_outlined(&mut p, &pts, gld, ink, wht, 1.9 * k, 3.8 * k);
             p.circle(cx, cy, (1.8 * k).max(1.0), wht, 1.0);

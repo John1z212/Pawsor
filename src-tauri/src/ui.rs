@@ -144,6 +144,7 @@ struct AppUi {
     error: Option<String>,
     last_mtime: Option<SystemTime>,
     last_poll: Instant,
+    last_preview: Instant,
     sfx_buf: Option<&'static [u8]>,
 }
 
@@ -160,7 +161,7 @@ impl AppUi {
             rt_buf: vec![0u32; 256 * 256], last_frame: Instant::now(),
             sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX),
             preview_tex: None, icons: HashMap::new(), confirm_del: None, error: None,
-            last_mtime, last_poll: Instant::now(), sfx_buf: None,
+            last_mtime, last_poll: Instant::now(), last_preview: Instant::now() - Duration::from_secs(1), sfx_buf: None,
         }
     }
 
@@ -270,9 +271,14 @@ impl AppUi {
             self.clip = "idle".into();
             self.clip_from = Instant::now();
         }
-        // nhánh dựng GPU thời gian thực cho Gấu & Mèo Cam
+        // nhánh dựng GPU thời gian thực cho 4 model tích hợp (giới hạn ~30 FPS để tiết kiệm CPU/GPU)
         if pack::is_builtin(&m.id) {
             if let Some(gpu) = &mut self.gpu {
+                let target_iv = Duration::from_millis(33);
+                if self.preview_tex.is_some() && self.last_preview.elapsed() < target_iv {
+                    return target_iv.saturating_sub(self.last_preview.elapsed()).max(Duration::from_millis(8));
+                }
+                self.last_preview = Instant::now();
                 let target = self.dir_idx as f32 * std::f32::consts::FRAC_PI_4;
                 let diff = (target - self.preview_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 if diff.abs() < 0.003 { self.preview_yaw = target; } else { self.preview_yaw += diff * (1.0 - (-dt / 0.075).exp()); }
@@ -297,7 +303,7 @@ impl AppUi {
                     Some(tex) => tex.set(ci, TextureOptions::LINEAR),
                     None => self.preview_tex = Some(ctx.load_texture("preview", ci, TextureOptions::LINEAR)),
                 }
-                return Duration::from_millis(16);
+                return target_iv;
             }
         }
         let c = &m.clips[&self.clip];
@@ -343,6 +349,11 @@ impl Drop for AppUi {
 impl eframe::App for AppUi {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_external();
+        // Ngừng dựng preview GPU khi cửa sổ đang thu nhỏ hoặc bị cửa sổ khác che kín hoàn toàn (~0% CPU/GPU)
+        if !settings_window_visible(ctx) {
+            ctx.request_repaint_after(Duration::from_millis(500));
+            return;
+        }
         let wait = self.update_preview(ctx);
         ctx.request_repaint_after(wait);
 
@@ -722,6 +733,37 @@ fn pill_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {
     let cx = egui::lerp(rect.left() + 10.5..=rect.right() - 10.5, t);
     ui.painter().circle_filled(Pos2::new(cx, rect.center().y), 7.8, thumb);
     resp.clicked()
+}
+
+fn settings_window_visible(ctx: &egui::Context) -> bool {
+    if ctx.input(|i| i.viewport().minimized == Some(true)) { return false; }
+    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+    unsafe {
+        let mut found = HWND::default();
+        extern "system" fn find_cb(h: HWND, l: LPARAM) -> BOOL {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+            if pid == std::process::id() && unsafe { IsWindowVisible(h).as_bool() } {
+                unsafe { *(l.0 as *mut HWND) = h; }
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let _ = EnumWindows(Some(find_cb), LPARAM(&raw mut found as isize));
+        if found.is_invalid() { return true; }
+        if IsIconic(found).as_bool() || !IsWindowVisible(found).as_bool() { return false; }
+        if focused { return true; }
+        let mut r = RECT::default();
+        if GetWindowRect(found, &mut r).is_err() || r.right - r.left < 40 || r.bottom - r.top < 40 { return true; }
+        let pts = [
+            POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 },
+            POINT { x: r.left + 24, y: r.top + 48 },
+            POINT { x: r.right - 24, y: r.top + 48 },
+            POINT { x: r.left + 24, y: r.bottom - 24 },
+            POINT { x: r.right - 24, y: r.bottom - 24 },
+        ];
+        pts.into_iter().any(|pt| GetAncestor(WindowFromPoint(pt), GA_ROOT) == found)
+    }
 }
 
 fn pick_file() -> Option<PathBuf> {

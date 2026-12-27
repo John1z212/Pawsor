@@ -103,6 +103,16 @@ Gói `.zip` đầy đủ: nén kèm `pack.json`, các tấm sprite và file âm 
 
 </details>
 
+## Cảnh báo Windows SmartScreen
+
+Do `Pawsor.exe` là file độc lập chưa ký chứng chỉ số (code-signing), lần mở đầu tiên Windows có thể hiện bảng "Windows protected your PC". Chọn **More info** rồi bấm **Run anyway** (hoặc tự build trực tiếp từ mã nguồn bên dưới).
+
+## Gỡ cài đặt sạch
+
+1. Mở Cài đặt Pawsor, tắt mục **Tự khởi động cùng Windows**, sau đó chuột phải icon ở khay hệ thống chọn **Thoát**.
+2. Xóa file `Pawsor.exe`.
+3. Nếu muốn xóa luôn cấu hình và model đã import, xóa thư mục `%APPDATA%\vn.pawsor.app` (và kiểm tra mục Startup apps trong Task Manager để chắc chắn không còn `Pawsor`).
+
 ## Tự build từ mã nguồn
 
 Cần Rust (`x86_64-pc-windows-gnu` hoặc `x86_64-pc-windows-msvc`) trên Windows:

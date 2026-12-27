@@ -104,6 +104,16 @@ For a full multi-animation `.zip` pack, include `pack.json` with your sprite she
 
 </details>
 
+## Windows SmartScreen
+
+Because `Pawsor.exe` is an unsigned indie binary, Windows Defender SmartScreen may show "Windows protected your PC" on first launch. Click **More info** and then **Run anyway** (or build directly from this repository using the steps below).
+
+## Uninstall
+
+1. Right-click the Pawsor icon in the system tray and choose **Quit** (or turn off **Start with Windows** in Settings first).
+2. Delete `Pawsor.exe`.
+3. Optionally remove saved settings and imported models at `%APPDATA%\vn.pawsor.app`, and verify `Pawsor` is removed from Task Manager -> Startup apps (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+
 ## Build from Source
 
 Requires Rust (`x86_64-pc-windows-gnu` or `x86_64-pc-windows-msvc`) on Windows:

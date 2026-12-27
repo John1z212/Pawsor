@@ -28,52 +28,22 @@ fn data_dir() -> PathBuf {
     base.join("vn.pawsor.app")
 }
 
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
-}
-
-/// Khởi động cùng Windows sớm nhất có thể: tạo Task Scheduler ONLOGON (vượt StartupDelayInMSec của Explorer,
-/// không cần quyền admin, ưu tiên Above Normal) + giữ thêm khóa HKCU\...\Run làm dự phòng.
+/// Tự khởi động cùng Windows: chỉ dùng duy nhất khóa HKCU\...\Run để người dùng bật/tắt sạch trong Task Manager -> Startup Apps,
+/// đồng thời tự dọn Task Scheduler cũ (từ các bản trước) và cập nhật lại đường dẫn nếu file Pawsor.exe bị dời khỏi Downloads.
 pub fn autostart(on: bool) -> Result<()> {
     const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
     unsafe {
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Gau")); // dọn khóa cũ nếu có
+        // Luôn dọn Task Scheduler cũ để chỉ tồn tại đúng 1 nơi tự khởi động duy nhất
+        let _ = Command::new("schtasks").args(["/Delete", "/TN", "Pawsor", "/F"]).creation_flags(CREATE_NO_WINDOW.0).output();
         if !on {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Pawsor"));
-            let _ = Command::new("schtasks").args(["/Delete", "/TN", "Pawsor", "/F"]).creation_flags(CREATE_NO_WINDOW.0).output();
             return Ok(());
         }
         let exe = std::env::current_exe()?;
         let exe_s = exe.display().to_string();
         let cmd = HSTRING::from(format!("\"{exe_s}\" --autostart"));
-        let reg = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Pawsor"), REG_SZ.0, Some(cmd.as_ptr().cast()), (cmd.len() as u32 + 1) * 2).ok();
-
-        // Task ONLOGON chạy ngay lúc đăng nhập Windows, không bị Explorer trì hoãn
-        let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
-            (Ok(d), Ok(u)) if !d.is_empty() => format!("{d}\\{u}"),
-            (_, Ok(u)) => u,
-            _ => String::new(),
-        };
-        if !user.is_empty() {
-            let xml = format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n\
-                 <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n\
-                   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{}</UserId></LogonTrigger></Triggers>\r\n\
-                   <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n\
-                   <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority><Enabled>true</Enabled></Settings>\r\n\
-                   <Actions Context=\"Author\"><Exec><Command>{}</Command><Arguments>--autostart</Arguments></Exec></Actions>\r\n\
-                 </Task>\r\n",
-                xml_escape(&user), xml_escape(&exe_s)
-            );
-            let tmp = std::env::temp_dir().join("pawsor-autostart.xml");
-            let mut u16_bytes = vec![0xFFu8, 0xFEu8]; // UTF-16LE BOM
-            for u in xml.encode_utf16() { u16_bytes.extend_from_slice(&u.to_le_bytes()); }
-            if std::fs::write(&tmp, u16_bytes).is_ok() {
-                let _ = Command::new("schtasks").args(["/Create", "/TN", "Pawsor", "/XML", &tmp.display().to_string(), "/F"]).creation_flags(CREATE_NO_WINDOW.0).output();
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
-        reg
+        RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Pawsor"), REG_SZ.0, Some(cmd.as_ptr().cast()), (cmd.len() as u32 + 1) * 2).ok()
     }
 }
 
@@ -160,23 +130,28 @@ impl Daemon {
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
     }
 
-    unsafe fn show_menu(&self) {
-        let Ok(menu) = CreatePopupMenu() else { return };
+    fn menu_info(&self) -> (HWND, bool, bool, String) {
         let vi = self.settings.lang == "vi";
-        let mname = if !vi && self.settings.model == "cam" { "Orange Cat" } else { self.model_name.as_str() };
-        let label = HSTRING::from(if vi { format!("Bật con trỏ {mname}") } else { format!("Use {mname} as cursor") });
-        let flags = if self.settings.enabled { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let _ = AppendMenuW(menu, flags, ID_TOGGLE, &label);
-        let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, if vi { w!("Cài đặt") } else { w!("Settings") });
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, if vi { w!("Thoát") } else { w!("Quit") });
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(self.hwnd);
-        let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, None, self.hwnd, None);
-        let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
+        let mname = if !vi && self.settings.model == "cam" { "Orange Cat".into() } else { self.model_name.clone() };
+        (self.hwnd, self.settings.enabled, vi, mname)
     }
+}
+
+/// Hiển thị menu khay hệ thống sau khi đã thả borrow DAEMON để Ctrl+Alt+M / WM_TOGGLE / WM_RELOAD không bao giờ gây RefCell panic.
+unsafe fn show_tray_menu(hwnd: HWND, enabled: bool, vi: bool, mname: &str) {
+    let Ok(menu) = CreatePopupMenu() else { return };
+    let label = HSTRING::from(if vi { format!("Bật con trỏ {mname}") } else { format!("Use {mname} as cursor") });
+    let flags = if enabled { MF_STRING | MF_CHECKED } else { MF_STRING };
+    let _ = AppendMenuW(menu, flags, ID_TOGGLE, &label);
+    let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, if vi { w!("Cài đặt") } else { w!("Settings") });
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, if vi { w!("Thoát") } else { w!("Quit") });
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let _ = SetForegroundWindow(hwnd);
+    let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, None, hwnd, None);
+    let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+    let _ = DestroyMenu(menu);
 }
 
 fn focus_pid(pid: u32) {
@@ -201,7 +176,13 @@ extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_TRAY => {
             match l.0 as u32 {
                 WM_LBUTTONUP => DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(); }),
-                WM_RBUTTONUP => DAEMON.with(|d| if let Some(d) = d.borrow().as_ref() { unsafe { d.show_menu(); } }),
+                WM_RBUTTONUP => {
+                    // Lấy thông tin menu ra trước rồi thả borrow trước khi TrackPopupMenu chạy vòng lặp thông điệp lồng
+                    let info = DAEMON.with(|d| d.borrow().as_ref().map(Daemon::menu_info));
+                    if let Some((h, enabled, vi, mname)) = info {
+                        unsafe { show_tray_menu(h, enabled, vi, &mname); }
+                    }
+                }
                 _ => {}
             }
             return LRESULT(0);

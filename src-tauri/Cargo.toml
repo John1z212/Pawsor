@@ -1,6 +1,6 @@
 [package]
 name = "pawsor"
-version = "1.2.2"
+version = "1.3.0"
 edition = "2021"
 
 [dependencies]
@@ -19,6 +19,9 @@ features = [
   "Win32_Media_Audio_Endpoints", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi",
   "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Controls_Dialogs", "Win32_Security",
 ]
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 lto = "thin"

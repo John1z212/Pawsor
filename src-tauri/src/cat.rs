@@ -1,7 +1,7 @@
 //! Con mèo trên màn hình: một cửa sổ trong suốt nhỏ bám theo chuột, chạy trong luồng riêng.
 use crate::{behavior::{Brain, Btn, Ev, Sense, Shape}, cursor, pack::{self, Frame, Pack}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::Settings, sound};
 use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::Instant};
-use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::DwmFlush, Gdi::*}, System::{LibraryLoader::*, Threading::{CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
+use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK}, Gdi::*}, System::{LibraryLoader::*, Threading::{CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
 
 pub enum Msg { Apply(Settings), Volume, Quit }
 
@@ -9,7 +9,6 @@ pub static HOTKEY_OK: AtomicBool = AtomicBool::new(true);
 static RELOADED: AtomicBool = AtomicBool::new(false); // Windows vừa đổi theme/màn hình, có thể đã nạp lại con trỏ
 static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // nhận cuộn chuột từ mọi nguồn (touchpad, smooth-scroll, chuột rời, mọi app)
 static WHEEL_TID: AtomicU32 = AtomicU32::new(0);
-static WHEEL_HOOK_TID: AtomicU32 = AtomicU32::new(0);
 const BLANK_HOT: (i32, i32) = (7, 23); // điểm bấm lạ để nhận ra con trỏ trống của mình
 
 pub struct Cat { tx: Sender<Msg>, thread: u32, join: std::thread::JoinHandle<()> }
@@ -40,6 +39,7 @@ enum Look { Native, Blank, CatCursor }
 struct Sheets { pack: Pack, px: u32, clips: HashMap<String, Vec<Frame>>, cursor: Option<HCURSOR> }
 
 type Loaded = (u64, String, Vec<Frame>);
+type Shown = (*const Frame, Option<(i32, i32)>, (i32, i32));
 /// Bộ ảnh đang dùng là của model nào, cỡ nào, pack.json ghi lúc nào (import lại cùng id thì giờ ghi đổi).
 type Key = (String, u32, u32, Option<std::time::SystemTime>);
 
@@ -49,10 +49,13 @@ struct Overlay {
     gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>,
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>,
-    shown: Option<(*const Frame, Option<(i32, i32)>, (i32, i32))>, visible: bool, clip: &'static str,
+    shown: Option<Shown>, visible: bool, clip: &'static str,
     left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
     yaw: f32, look_yaw: f32, trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
     hid_buf: Vec<u8>, hid_ppd: HashMap<isize, Vec<u8>>, tp_last: Option<(u64, i32, i32)>,
+    last_raw_wheel: u64, last_tp_wheel: u64,
+    wheel_hook: Option<(u32, std::thread::JoinHandle<()>)>,
+    raise_over: HWND, raise_tries: u8, gl_warned: bool,
     hid_get_val: Option<unsafe extern "system" fn(i32, u16, u16, u16, *mut u32, *const u8, *const u8, u32) -> i32>,
     band: Option<unsafe extern "system" fn(HWND, *mut u32) -> BOOL>,
 }
@@ -63,6 +66,8 @@ impl Overlay {
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: w!("PawsorPet"), ..Default::default() });
         let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("PawsorPet"), w!("idle"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None)?;
+        // Loại trừ cửa sổ overlay khỏi Windows Aero Peek (rê vào ảnh xem trước trên taskbar/dock không bao giờ làm ẩn pet)
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, &TRUE as *const BOOL as *const _, size_of::<BOOL>() as u32);
         HOTKEY_OK.store(RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M' as u32).is_ok(), Relaxed);
         let blank = CreateCursor(Some(inst), BLANK_HOT.0, BLANK_HOT.1, 32, 32, [0xffu8; 128].as_ptr().cast(), [0u8; 128].as_ptr().cast())?;
         // hàm không có trong tài liệu: cho biết cửa sổ nằm ở tầng nào (menu Start ở tầng cao hơn mọi app thường)
@@ -81,7 +86,8 @@ impl Overlay {
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
-            hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, hid_get_val, band })
+            hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
+            wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, hid_get_val, band })
     }
 
     fn now(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
@@ -95,7 +101,13 @@ impl Overlay {
                 DispatchMessageW(&m);
             }
             let wd = WHEEL_DELTA.swap(0, Relaxed);
-            if wd != 0 && self.s.enabled { self.event(Ev::Wheel(wd)); }
+            if wd != 0 && self.s.enabled {
+                // Tránh đếm trùng cùng 1 lần cuộn nếu RAWINPUT chuột hoặc Touchpad HID vừa nhận trong 35 ms
+                let now = self.now();
+                if should_accept_hook_wheel(now, self.last_raw_wheel, self.last_tp_wheel) {
+                    self.event(Ev::Wheel(wd));
+                }
+            }
             while let Ok(m) = rx.try_recv() {
                 match m {
                     Msg::Apply(s) => self.apply(s),
@@ -128,9 +140,9 @@ impl Overlay {
             };
             let _ = RegisterRawInputDevices(&devs, size_of::<RAWINPUTDEVICE>() as u32);
             if self.s.enabled {
-                start_wheel_hook();
+                self.start_wheel_hook();
             } else {
-                stop_wheel_hook();
+                self.stop_wheel_hook();
                 self.tp_last = None;
                 self.hide(); self.look(Look::Native);
             }
@@ -151,6 +163,23 @@ impl Overlay {
             self.pending = None;
             if let Some(old) = self.sheets.take() { if let Some(c) = old.cursor { let _ = DestroyCursor(c); } }
             if self.gpu.is_none() { self.gpu = GpuRig::new_wgl(); }
+            if self.gpu.is_none() {
+                self.hide();
+                self.look(Look::Native);
+                if !self.gl_warned {
+                    self.gl_warned = true;
+                    let vi = self.s.lang == "vi";
+                    std::thread::spawn(move || unsafe {
+                        let title = if vi { w!("Pawsor - Không hỗ trợ OpenGL 3.3") } else { w!("Pawsor - OpenGL 3.3 unavailable") };
+                        let body = if vi {
+                            w!("Máy tính hoặc phiên Remote Desktop hiện tại không hỗ trợ OpenGL 3.3 để dựng model 3D tích hợp.\n\nCon trỏ Windows gốc vẫn được giữ nguyên. Bạn có thể cập nhật driver đồ họa hoặc dùng model ảnh (.zip / .png / .gif) trong Cài đặt.")
+                        } else {
+                            w!("This display adapter or Remote Desktop session does not support OpenGL 3.3 required for built-in 3D models.\n\nYour native Windows cursor has been kept intact. Update your GPU driver or import a sprite model (.zip / .png / .gif) in Settings.")
+                        };
+                        let _ = MessageBoxW(None, body, title, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+                    });
+                }
+            }
             let skin = match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, "draco" => 3.0, _ => 0.0 };
             let px = (self.s.size * self.dpi / 96).clamp(64, 448);
             self.rt_skin = Some(skin);
@@ -286,7 +315,10 @@ impl Overlay {
             }
             if flags & (0x0400 | 0x0800) != 0 {
                 let d = data as i16 as i32;
-                if d != 0 { self.event(Ev::Wheel(d)); }
+                if d != 0 {
+                    self.last_raw_wheel = self.now();
+                    self.event(Ev::Wheel(d));
+                }
             }
         } else if hdr.dwType == RIM_TYPEHID.0 {
             let hdev = hdr.hDevice;
@@ -343,7 +375,10 @@ impl Overlay {
             }
             self.tp_last = Some((now, xi, yi));
         }
-        if emit_delta != 0 { self.event(Ev::Wheel(emit_delta)); }
+        if emit_delta != 0 {
+            self.last_tp_wheel = now;
+            self.event(Ev::Wheel(emit_delta));
+        }
     }
 
     /// Một nhịp. Trả về số ms được nghỉ; 0 = chờ nhịp màn hình kế tiếp.
@@ -399,11 +434,26 @@ impl Overlay {
         let tau = if self.rt_skin.is_some() { 0.055 } else { 0.040 };
         let turning = if diff.abs() < 0.003 { self.yaw = target; false } else { self.yaw += diff * (1. - (-dt / tau).exp()); true };
 
-        let covered = self.band.is_some_and(|f| { let mut b = 0; !over.is_invalid() && f(over, &mut b).as_bool() && b > 1 })
-            || is_above_overlay(self.hwnd, over);
+        let band_above = self.band.is_some_and(|f| { let mut b = 0; !over.is_invalid() && f(over, &mut b).as_bool() && b > 1 });
+        let mut above = !band_above && is_above_overlay(self.hwnd, over);
+        // Nếu bị cửa sổ topmost thường (dock/thanh trên cùng) đè lên, chủ động nâng lại ngay (tối đa 3 lần/cửa sổ) trước khi hạ sang con trỏ nhỏ
+        if above {
+            if over != self.raise_over { self.raise_over = over; self.raise_tries = 0; }
+            if self.raise_tries < 3 {
+                self.raise_tries += 1;
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                above = is_above_overlay(self.hwnd, over);
+            }
+        } else if over != self.raise_over {
+            self.raise_over = HWND::default();
+            self.raise_tries = 0;
+        }
+        let covered = band_above || above;
         let want = if self.fullscreen { Look::Native } else if covered { Look::CatCursor } else { Look::Blank };
-        // chữ I và mũi tên kéo giãn vẫn hiện thật nên tắt chấm ngắm và lùi mèo mượt ra xa (~48px) cho dễ nhìn chữ
-        let real = self.s.keep_shapes && [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
+        // Chữ I, kéo giãn (khi bật keep_shapes) VÀ mọi con trỏ riêng của app ngoài (bàn tay Maps/Figma, cọ vẽ...) đều là con trỏ thật: tắt mũi tên mèo và lùi ra xa
+        let replaced_sys = [IDC_ARROW, IDC_WAIT, IDC_UPARROW, IDC_NO, IDC_HAND, IDC_APPSTARTING, PCWSTR(32651 as _)].into_iter().any(is);
+        let precise_sys = [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
+        let real = is_real_cursor(!ci.hCursor.is_invalid(), replaced_sys, precise_sys, self.s.keep_shapes);
         // Windows tạm giấu con trỏ theo từng phím gõ (Hide pointer while typing, vd. thanh search Chrome):
         // chỉ ẩn mèo khi con trỏ thực sự bị ẩn liên tục >= 450ms (xem video/game) và không đang đứng ở ô chữ I.
         let cursor_hidden = ci.flags.0 & CURSOR_SHOWING.0 == 0 && !real;
@@ -448,9 +498,17 @@ impl Overlay {
             (self.trail.0.round() as i32, self.trail.1.round() as i32)
         };
 
-        // ---- Nhánh GPU thời gian thực (Gấu, Mèo Cam, Chinese Tom): đúng tần số quét màn hình + 360° + bước theo quãng đường ----
+        // ---- Nhánh GPU thời gian thực (Gấu, Mèo Cam, Chinese Tom, Draco Ferret): đúng tần số quét màn hình + 360° + bước theo quãng đường ----
         if let Some(skin) = self.rt_skin {
-            let Some(gpu) = &mut self.gpu else { return 50 };
+            // Tự khôi phục OpenGL nếu mất ngữ cảnh sau khi máy ngủ hoặc driver GPU khởi động lại
+            if self.gpu.as_ref().is_some_and(|g| !g.ensure_current()) {
+                self.gpu = GpuRig::new_wgl();
+            }
+            let Some(gpu) = &mut self.gpu else {
+                self.hide();
+                self.look(Look::Native);
+                return 200;
+            };
             let spec = rig::clip_spec(pose.clip);
             let phase = if spec.looped && matches!(pose.clip, "walk" | "run") {
                 if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
@@ -576,12 +634,42 @@ impl Overlay {
         self.look = want;
         self.hot = cursor::arrow_hotspot();
     }
+    /// Luồng riêng siêu nhẹ chỉ bơm GetMessageW cho WH_MOUSE_LL: giữ JoinHandle và chờ luồng cũ thoát hẳn trước khi tạo mới.
+    fn start_wheel_hook(&mut self) {
+        if self.wheel_hook.is_some() { return; }
+        let (tx, rx) = channel();
+        let Ok(handle) = std::thread::Builder::new().name("wheel-hook".into()).spawn(move || unsafe {
+            let tid = GetCurrentThreadId();
+            let hmod = GetModuleHandleW(None).ok().map(Into::into);
+            let Ok(hk) = SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_hook_proc), hmod, 0) else {
+                let _ = tx.send(0u32);
+                return;
+            };
+            let _ = tx.send(tid);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                DispatchMessageW(&msg);
+            }
+            let _ = UnhookWindowsHookEx(hk);
+        }) else { return };
+        match rx.recv() {
+            Ok(tid) if tid != 0 => self.wheel_hook = Some((tid, handle)),
+            _ => { let _ = handle.join(); }
+        }
+    }
+
+    fn stop_wheel_hook(&mut self) {
+        if let Some((tid, handle)) = self.wheel_hook.take() {
+            unsafe { let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)); }
+            let _ = handle.join();
+        }
+    }
 }
 
 impl Drop for Overlay {
     fn drop(&mut self) {
         unsafe {
-            stop_wheel_hook();
+            self.stop_wheel_hook();
             let _ = UnregisterHotKey(None, 1);
             if !self.hwnd.is_invalid() { let _ = DestroyWindow(self.hwnd); }
             if let Some(h) = self.timer.take() { let _ = CloseHandle(h); }
@@ -641,32 +729,6 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
-/// Luồng riêng siêu nhẹ chỉ bơm GetMessageW cho WH_MOUSE_LL: không bao giờ bị chặn bởi OpenGL/DwmFlush
-/// nên Windows LowLevelHooksTimeout không bao giờ gỡ hook ngầm.
-fn start_wheel_hook() {
-    if WHEEL_HOOK_TID.load(Relaxed) != 0 { return; }
-    let _ = std::thread::Builder::new().name("wheel-hook".into()).spawn(|| unsafe {
-        let tid = GetCurrentThreadId();
-        WHEEL_HOOK_TID.store(tid, Relaxed);
-        let hmod = GetModuleHandleW(None).ok().map(Into::into);
-        let Ok(hk) = SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_hook_proc), hmod, 0) else {
-            WHEEL_HOOK_TID.store(0, Relaxed);
-            return;
-        };
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            DispatchMessageW(&msg);
-        }
-        let _ = UnhookWindowsHookEx(hk);
-        WHEEL_HOOK_TID.store(0, Relaxed);
-    });
-}
-
-fn stop_wheel_hook() {
-    let tid = WHEEL_HOOK_TID.swap(0, Relaxed);
-    if tid != 0 { unsafe { let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)); } }
-}
-
 /// Hook mức thấp cực nhẹ (~50ns, không lock/cấp phát): chỉ bắt cuộn chuột dọc & ngang từ mọi nguồn
 /// (chuột rời, touchpad 2 ngón, driver cuộn mượt Logitech/Razer, Chrome/Zalo/Facebook) mà RAWINPUT có thể bỏ sót.
 extern "system" fn wheel_hook_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -674,7 +736,7 @@ extern "system" fn wheel_hook_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let info = unsafe { &*(l.0 as *const MSLLHOOKSTRUCT) };
         let delta = ((info.mouseData >> 16) as i16) as i32;
         if delta != 0 {
-            WHEEL_DELTA.store(delta, Relaxed);
+            WHEEL_DELTA.fetch_add(delta, Relaxed);
             let tid = WHEEL_TID.load(Relaxed);
             if tid != 0 { unsafe { let _ = PostThreadMessageW(tid, WM_NULL, WPARAM(0), LPARAM(0)); } }
         }
@@ -729,3 +791,38 @@ impl Canvas {
 }
 
 impl Drop for Canvas { fn drop(&mut self) { unsafe { SelectObject(self.dc, self.old); let _ = DeleteObject(self.bmp.into()); let _ = DeleteDC(self.dc); } } }
+
+/// Con trỏ thật cần giữ nguyên (không vẽ chồng mũi tên mèo): gồm con trỏ chính xác (chữ I/kéo giãn khi bật keep_shapes)
+/// VÀ mọi con trỏ tùy biến của ứng dụng ngoài (bàn tay Google Maps/Figma, cọ vẽ...).
+fn is_real_cursor(valid: bool, replaced_sys: bool, precise_sys: bool, keep_shapes: bool) -> bool {
+    let foreign = valid && !replaced_sys && !precise_sys;
+    foreign || (keep_shapes && precise_sys)
+}
+
+/// Chỉ nhận sự kiện cuộn từ WH_MOUSE_LL nếu RAWINPUT chuột và Touchpad HID không vừa ghi nhận trong 35 ms.
+fn should_accept_hook_wheel(now: u64, last_raw: u64, last_tp: u64) -> bool {
+    now.saturating_sub(last_raw) > 35 && now.saturating_sub(last_tp) > 35
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_and_precise_cursors_avoid_double_pointer() {
+        assert!(!is_real_cursor(true, true, false, true)); // mũi tên chuẩn đã bị Pawsor thay -> vẽ mũi tên mèo
+        assert!(is_real_cursor(true, false, true, true));  // chữ I / kéo giãn khi bật keep_shapes -> con trỏ thật
+        assert!(!is_real_cursor(true, false, true, false)); // chữ I khi tắt keep_shapes -> đã bị Pawsor thay
+        assert!(is_real_cursor(true, false, false, true)); // con trỏ lạ (Figma/Maps/cọ vẽ) -> con trỏ thật
+        assert!(is_real_cursor(true, false, false, false)); // con trỏ lạ vẫn là con trỏ thật kể cả khi tắt keep_shapes
+        assert!(!is_real_cursor(false, false, false, true)); // handle rỗng -> không coi là con trỏ lạ
+    }
+
+    #[test]
+    fn hook_wheel_deduplicates_against_raw_and_touchpad() {
+        assert!(should_accept_hook_wheel(1000, 0, 0));
+        assert!(!should_accept_hook_wheel(1000, 980, 0));
+        assert!(!should_accept_hook_wheel(1000, 0, 990));
+        assert!(should_accept_hook_wheel(1050, 1000, 1000));
+    }
+}

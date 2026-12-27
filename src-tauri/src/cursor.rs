@@ -5,7 +5,7 @@ const PLAIN: [SYSTEM_CURSOR_ID; 7] = [OCR_NORMAL, OCR_WAIT, OCR_UP, OCR_NO, OCR_
 /// Chữ I, dấu cộng, kéo giãn: cần độ chính xác nên mặc định giữ nguyên.
 const PRECISE: [SYSTEM_CURSOR_ID; 7] = [OCR_IBEAM, OCR_CROSS, OCR_SIZENWSE, OCR_SIZENESW, OCR_SIZEWE, OCR_SIZENS, OCR_SIZEALL];
 
-pub fn restore() { unsafe { let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SPIF_SENDCHANGE); } }
+pub fn restore() { unsafe { let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); } }
 
 pub fn replace(with: HCURSOR, keep_shapes: bool) {
     for id in PLAIN.iter().chain(PRECISE.iter().filter(|_| !keep_shapes)) {

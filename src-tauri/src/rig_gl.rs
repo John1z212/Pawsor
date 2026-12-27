@@ -82,8 +82,8 @@ float roundEar(vec3 m){
 }
 float fWhiskD(vec3 h){
   vec3 m=vec3(abs(h.x),h.yz);
-  float w1=cone(m, vec3(.16,-.065,.18), vec3(.34,-.045,.15), .008, .003);
-  float w2=cone(m, vec3(.16,-.095,.16), vec3(.33,-.115,.13), .008, .003);
+  float w1=cone(m, vec3(.19,-.065,.14), vec3(.34,-.045,.12), .0075, .003);
+  float w2=cone(m, vec3(.19,-.095,.12), vec3(.33,-.112,.10), .0075, .003);
   return min(w1, w2);
 }
 float scarfD(vec3 p){
@@ -106,10 +106,10 @@ float scarfD(vec3 p){
 float headD(vec3 h){
   vec3 m=vec3(abs(h.x),h.yz);
   if(uSkin>2.5){
-    // Đầu chồn sương thon gọn + mõm nhọn nhỏ dễ thương + tai tròn to + ria mảnh
-    float d=ell(h,vec3(.255,.225,.305));
-    d=smin(d, ell(m-vec3(.11,-.075,.08), vec3(.12,.10,.12)), .065);
-    d=smin(d, ell(h-vec3(0.,-.052,.265), vec3(.110,.082,.135)), .055);
+    // Đầu chồn sương tròn bầu phúng phính, mõm ngắn bo tròn dễ thương (không nhọn như chuột)
+    float d=ell(h,vec3(.285,.245,.275));
+    d=smin(d, ell(m-vec3(.125,-.072,.075), vec3(.138,.112,.125)), .075);
+    d=smin(d, ell(h-vec3(0.,-.048,.215), vec3(.118,.085,.098)), .065);
     d=smin(d, roundEar(m), .035);
     return min(d, fWhiskD(h));
   }
@@ -211,7 +211,7 @@ void main(){
     float pawP=smoothstep(.085,.048,dPaw);
     col=mix(col, PINK, max(tipP*.62, pawP*.65));
 
-    float nose=smoothstep(.007,-.005,length(vec2(h.x*1.25, h.y+.048))-.030)*step(.28,h.z);
+    float nose=smoothstep(.007,-.005,length(vec2(h.x*1.25, h.y+.046))-.028)*step(.23,h.z);
     col=mix(col, vec3(.94,.50,.56), nose);
     if(fWhiskD(h)<.014){ col=COCO; }
 

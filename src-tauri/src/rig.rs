@@ -46,28 +46,28 @@ pub struct ClipSpec {
 
 pub fn clip_spec(name: &str) -> ClipSpec {
     match name {
-        "idle" => ClipSpec { ms: 3200, looped: true, fx: "" },
-        "walk" => ClipSpec { ms: 640, looped: true, fx: "" },
-        "run" => ClipSpec { ms: 380, looped: true, fx: "" },
-        "sit" => ClipSpec { ms: 3400, looped: true, fx: "" },
+        "idle" => ClipSpec { ms: 3200, looped: true, fx: "idle" },
+        "walk" => ClipSpec { ms: 640, looped: true, fx: "walk" },
+        "run" => ClipSpec { ms: 380, looped: true, fx: "run" },
+        "sit" => ClipSpec { ms: 3400, looped: true, fx: "sit" },
         "loading" => ClipSpec { ms: 1800, looped: true, fx: "loading" },
         "lie" => ClipSpec { ms: 900, looped: false, fx: "" },
         "sleep" => ClipSpec { ms: 3600, looped: true, fx: "sleep" },
-        "wake" => ClipSpec { ms: 1300, looped: false, fx: "" },
+        "wake" => ClipSpec { ms: 1300, looped: false, fx: "wake" },
         "left" | "right" => ClipSpec { ms: 340, looped: false, fx: "tap" },
         "both" => ClipSpec { ms: 460, looped: false, fx: "impact" },
         "double" => ClipSpec { ms: 480, looped: false, fx: "impact" },
-        "hold" => ClipSpec { ms: 700, looped: true, fx: "" },
+        "hold" => ClipSpec { ms: 700, looped: true, fx: "hold" },
         "file" => ClipSpec { ms: 620, looped: true, fx: "file" },
         "drag" => ClipSpec { ms: 620, looped: true, fx: "yarn" },
-        "roll" => ClipSpec { ms: 480, looped: true, fx: "" },
+        "roll" => ClipSpec { ms: 480, looped: true, fx: "roll" },
         "meow" => ClipSpec { ms: 900, looped: false, fx: "meow" },
         "purr" => ClipSpec { ms: 1100, looped: true, fx: "purr" },
         "dizzy" => ClipSpec { ms: 2600, looped: false, fx: "dizzy" },
-        "hop" => ClipSpec { ms: 420, looped: false, fx: "" },
+        "hop" => ClipSpec { ms: 420, looped: false, fx: "hop" },
         "rage" => ClipSpec { ms: 1100, looped: false, fx: "rage" },
-        "chase" => ClipSpec { ms: 760, looped: true, fx: "" },
-        "hand" => ClipSpec { ms: 1300, looped: true, fx: "" },
+        "chase" => ClipSpec { ms: 760, looped: true, fx: "chase" },
+        "hand" => ClipSpec { ms: 1300, looped: true, fx: "hand" },
         "no" => ClipSpec { ms: 900, looped: true, fx: "no" },
         "skid" => ClipSpec { ms: 420, looped: false, fx: "dust" },
         "bump" => ClipSpec { ms: 620, looped: false, fx: "bump" },
@@ -452,108 +452,136 @@ impl PoseBlender {
     }
 }
 
-/// Bộ 26 hoạt ảnh thiết kế riêng cho Draco Ferret (chồn sương trắng thân dài, không bê của mèo).
+/// Bộ 26 hoạt ảnh thiết kế riêng cho Draco Ferret (chồn sương trắng thân sợi mì dài thấp, cổ cong dài, chân ngắn cũn, không giống mèo).
 pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
+    // Đuôi chồn sương bông xù uốn chữ S kéo dài sát sàn rồi cong vút ở chóp
     const F_TAIL: [[f32; 3]; 7] = [
-        [0.0, 0.34, -0.56], [0.0, 0.30, -0.74], [0.0, 0.28, -0.92],
-        [0.02, 0.32, -1.06], [0.05, 0.40, -1.14], [0.08, 0.50, -1.16], [0.10, 0.58, -1.12],
+        [0.0, 0.22, -0.64], [0.04, 0.16, -0.82], [0.10, 0.15, -0.98],
+        [0.14, 0.22, -1.10], [0.12, 0.34, -1.16], [0.06, 0.46, -1.14], [0.02, 0.56, -1.06],
     ];
+    // Dáng chồn sương chuẩn: thân ống siêu dài nằm thấp sát mặt đất, 4 chân ngắn cũn, cổ dài vươn cao đánh hơi
     const F_STAND: Pose3D = Pose3D {
-        p: [0.0, 0.34, -0.44], c: [0.0, 0.38, 0.24], r: [0.215, 0.205], h: [0.0, 0.66, 0.50],
-        hy: 0.0, hp: 0.04, hr: 0.0,
+        p: [0.0, 0.22, -0.56], c: [0.0, 0.25, 0.24], r: [0.185, 0.175], h: [0.0, 0.60, 0.56],
+        hy: 0.0, hp: 0.05, hr: 0.0,
         legs: [
-            [[-0.13, 0.30, 0.28], [-0.13, 0.07, 0.34]], [[0.13, 0.30, 0.28], [0.13, 0.07, 0.34]],
-            [[-0.14, 0.28, -0.46], [-0.14, 0.07, -0.50]], [[0.14, 0.28, -0.46], [0.14, 0.07, -0.50]],
+            [[-0.12, 0.20, 0.26], [-0.12, 0.05, 0.34]], [[0.12, 0.20, 0.26], [0.12, 0.05, 0.34]],
+            [[-0.13, 0.19, -0.54], [-0.13, 0.05, -0.58]], [[0.13, 0.19, -0.54], [0.13, 0.05, -0.58]],
         ],
-        rl: [0.105, 0.105, 0.125, 0.125], tail: F_TAIL, grump: 0.0, blink: 0.0, eye: 0.0,
-        open: 0.0, blush: 0.45, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.32, lift: 0.0, shadow: 1.0,
+        rl: [0.078, 0.078, 0.092, 0.092], tail: F_TAIL, grump: 0.0, blink: 0.0, eye: 0.0,
+        open: 0.0, blush: 0.50, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.22, lift: 0.0, shadow: 1.0,
     };
     let periscope = |phase: f32| -> Pose3D {
+        // Đứng nhòm thẳng đứng đặc trưng chồn sương (Periscoping / Meerkat pose)
         let mut p = F_STAND;
-        let b = (phase * TAU * 2.0).sin() * 0.022;
-        p.p = [0.0, 0.28, -0.14]; p.c = [0.0, 0.96 + b, 0.02]; p.r = [0.265, 0.20];
-        p.h = [0.0, 1.32 + b, 0.18]; p.hp = 0.05 + 0.05 * (phase * TAU * 2.0).sin();
-        p.hy = 0.30 * (phase * TAU).sin();
+        let b = (phase * TAU * 2.0).sin() * 0.025;
+        p.p = [0.0, 0.22, -0.14]; p.c = [0.0, 0.92 + b, 0.04]; p.r = [0.225, 0.175];
+        p.h = [0.0, 1.30 + b, 0.18]; p.hp = 0.06 + 0.06 * (phase * TAU * 2.0).sin();
+        p.hy = 0.34 * (phase * TAU).sin();
         p.legs = [
-            [[-0.12, 0.84 + b, 0.12], [-0.09, 0.66 + b + 0.035 * (phase * TAU * 2.0).sin(), 0.28]],
-            [[0.12, 0.84 + b, 0.12], [0.09, 0.66 + b - 0.035 * (phase * TAU * 2.0).sin(), 0.28]],
-            [[-0.18, 0.24, -0.14], [-0.20, 0.07, 0.12]],
-            [[0.18, 0.24, -0.14], [0.20, 0.07, 0.12]],
+            [[-0.10, 0.80 + b, 0.12], [-0.08, 0.64 + b + 0.04 * (phase * TAU * 2.0).sin(), 0.28]],
+            [[0.10, 0.80 + b, 0.12], [0.08, 0.64 + b - 0.04 * (phase * TAU * 2.0).sin(), 0.28]],
+            [[-0.16, 0.18, -0.14], [-0.18, 0.05, 0.10]],
+            [[0.16, 0.18, -0.14], [0.18, 0.05, 0.10]],
         ];
-        p.tail = [[0.0, 0.16, -0.34], [0.18, 0.10, -0.54], [0.44, 0.09, -0.58], [0.68, 0.12, -0.52], [0.86, 0.20, -0.40], [0.94, 0.30, -0.28], [0.92, 0.40, -0.22]];
+        p.tail = [[0.0, 0.14, -0.32], [0.20, 0.10, -0.54], [0.46, 0.10, -0.60], [0.70, 0.15, -0.54], [0.88, 0.26, -0.40], [0.94, 0.40, -0.26], [0.88, 0.52, -0.18]];
         p
     };
     let sleep_p = || -> Pose3D {
+        // Ferret Dead Sleep: cuộn tròn thành bánh rán trắng mềm xèo
         let mut p = F_STAND;
-        p.p = [0.0, 0.20, -0.34]; p.c = [0.0, 0.22, 0.18]; p.h = [0.12, 0.28, 0.42];
-        p.hp = 0.20; p.hr = -0.18; p.hy = 0.32; p.eye = 1.0;
-        p.legs[0][1] = [-0.14, 0.06, 0.44]; p.legs[1][1] = [0.14, 0.06, 0.44];
-        p.legs[2][1] = [-0.22, 0.06, -0.20]; p.legs[3][1] = [0.22, 0.06, -0.20];
-        p.tail = [[0.0, 0.16, -0.48], [0.22, 0.10, -0.58], [0.42, 0.09, -0.44], [0.50, 0.09, -0.20], [0.48, 0.09, 0.04], [0.38, 0.10, 0.22], [0.24, 0.12, 0.32]];
+        p.p = [0.0, 0.17, -0.38]; p.c = [0.0, 0.18, 0.20]; p.h = [0.14, 0.22, 0.44];
+        p.hp = 0.22; p.hr = -0.20; p.hy = 0.36; p.eye = 1.0;
+        p.legs[0][1] = [-0.12, 0.05, 0.42]; p.legs[1][1] = [0.12, 0.05, 0.42];
+        p.legs[2][1] = [-0.18, 0.05, -0.22]; p.legs[3][1] = [0.18, 0.05, -0.22];
+        p.tail = [[0.0, 0.13, -0.50], [0.24, 0.10, -0.58], [0.44, 0.10, -0.44], [0.52, 0.10, -0.18], [0.48, 0.10, 0.08], [0.36, 0.12, 0.26], [0.22, 0.14, 0.36]];
         p
     };
     let war_hop = |phase: f32, high: f32| -> Pose3D {
+        // Weasel War Dance: cong vòm lưng cao, nhảy ngang tưng tưng, há miệng cười toe, đuôi xù chổi chai
         let mut p = F_STAND;
         let hop = (phase * TAU * 2.0).sin().abs();
         let side = (phase * TAU).sin();
-        p.p = [0.0, 0.52, -0.30]; p.c = [0.0, 0.56, 0.18]; p.h = [0.0, 0.78, 0.44];
-        p.lift = high * hop; p.rz = 0.20 * side; p.hr = -0.16 * side; p.hy = 0.22 * side;
-        p.open = 0.65; p.blush = 0.95; p.shadow = 1.0 - 0.42 * hop;
-        p.legs[0][1] = [-0.18, 0.10 + 0.16 * hop, 0.42]; p.legs[1][1] = [0.18, 0.10 + 0.16 * hop, 0.36];
-        p.legs[2][1] = [-0.18, 0.10 + 0.14 * hop, -0.38]; p.legs[3][1] = [0.18, 0.10 + 0.14 * hop, -0.44];
-        p.tail = [[0.0, 0.54, -0.40], [0.06 * side, 0.72, -0.56], [0.14 * side, 0.92, -0.62], [0.18 * side, 1.10, -0.58], [0.14 * side, 1.24, -0.48], [0.08 * side, 1.32, -0.38], [0.0, 1.38, -0.32]];
+        p.p = [0.0, 0.46, -0.34]; p.c = [0.0, 0.50, 0.16]; p.h = [0.0, 0.74, 0.44];
+        p.lift = high * hop; p.rz = 0.24 * side; p.hr = -0.18 * side; p.hy = 0.26 * side;
+        p.open = 0.72; p.blush = 0.95; p.ear = 0.65; p.shadow = 1.0 - 0.46 * hop;
+        p.legs[0] = [[-0.12, 0.44, 0.22], [-0.16, 0.14 + 0.16 * hop, 0.36]];
+        p.legs[1] = [[0.12, 0.44, 0.22], [0.16, 0.14 + 0.16 * hop, 0.30]];
+        p.legs[2] = [[-0.13, 0.40, -0.38], [-0.16, 0.12 + 0.14 * hop, -0.40]];
+        p.legs[3] = [[0.13, 0.40, -0.38], [0.16, 0.12 + 0.14 * hop, -0.46]];
+        p.tail = [[0.0, 0.46, -0.44], [0.08 * side, 0.68, -0.60], [0.16 * side, 0.90, -0.66], [0.20 * side, 1.12, -0.60], [0.16 * side, 1.28, -0.48], [0.08 * side, 1.38, -0.36], [0.0, 1.44, -0.28]];
         p
     };
 
     match name {
         "idle" => {
+            // Dáng chồn sương tò mò: cổ vươn cong đánh hơi, mũi nhấp nhẹ, đuôi lắc mềm
             let mut p = F_STAND;
-            breathe(&mut p, t, 0.009);
-            // Đánh hơi tò mò trái phải kiểu chồn sương
-            p.hy = 0.18 * (a * 1.0).sin();
-            p.hp = 0.04 + 0.06 * (a * 3.0).sin() * bump(0.15, 0.55, t);
+            breathe(&mut p, t, 0.010);
+            p.c[1] += 0.04;
+            p.h[1] += 0.05 + 0.03 * (a * 2.0).sin();
+            p.hy = 0.24 * a.sin();
+            p.hp = -0.02 + 0.09 * (a * 3.0).sin() * bump(0.12, 0.58, t);
+            p.hr = 0.08 * (a * 1.0).cos();
             p.blink = bump(0.62, 0.72, t);
-            p.ear = 0.35 * bump(0.28, 0.38, t);
-            wag(&mut p, 0.08, t, 1.0);
+            p.ear = 0.28 * bump(0.28, 0.38, t);
+            wag(&mut p, 0.12, t, 1.0);
             p
         }
         "walk" => {
-            // Đi uốn lưng hình vòm sâu đo đặc trưng chồn sương
+            // Đi kiểu sâu đo (ferret inchworm bound): lưng gù vòm cao rõ rệt rồi duỗi dài sát sàn!
             let mut p = F_STAND;
             let arch = 0.5 + 0.5 * a.sin();
-            p.p[1] += 0.10 * arch; p.c[1] += 0.11 * arch;
-            p.p[2] += 0.11 * arch; p.c[2] -= 0.05 * arch;
-            p.h[2] += 0.05 * (1.0 - arch); p.h[1] += 0.03 * (a - 0.5).sin();
-            let phs = [0.0f32, PI, PI * 0.85, PI * 1.85];
-            for i in 0..4 {
-                let ph = a + phs[i];
-                p.legs[i][1][2] += ph.cos() * 0.19;
-                p.legs[i][1][1] += (-ph.sin()).max(0.0) * 0.12;
+            let stretch = 1.0 - arch;
+            p.p[1] += 0.18 * arch; p.c[1] += 0.20 * arch;
+            p.p[2] += 0.20 * arch - 0.06 * stretch;
+            p.c[2] -= 0.08 * arch - 0.08 * stretch;
+            p.h[2] += 0.10 * stretch; p.h[1] += 0.05 * arch;
+            p.hp = 0.08 * arch - 0.06 * stretch;
+            // Gắn khớp hông theo lưng cong để chân luôn liền mạch 100%
+            for i in [0, 1] { p.legs[i][0][1] = p.c[1] - 0.05; p.legs[i][0][2] = p.c[2] + 0.02; }
+            for i in [2, 3] { p.legs[i][0][1] = p.p[1] - 0.04; p.legs[i][0][2] = p.p[2] + 0.02; }
+            // 2 chân trước bước cặp, 2 chân sau thu cặp như chồn thật (bound gait)
+            let f_ph = a;
+            let b_ph = a + PI;
+            for i in [0, 1] {
+                let ph = f_ph + (i as f32) * 0.28;
+                p.legs[i][1][2] += ph.cos() * 0.22;
+                p.legs[i][1][1] += (-ph.sin()).max(0.0) * 0.13;
+            }
+            for i in [2, 3] {
+                let ph = b_ph + ((i - 2) as f32) * 0.28;
+                p.legs[i][1][2] += ph.cos() * 0.24;
+                p.legs[i][1][1] += (-ph.sin()).max(0.0) * 0.13;
             }
             for (i, q) in p.tail.iter_mut().enumerate() {
-                q[0] += (a - i as f32 * 0.5).sin() * 0.05 * (i as f32 / 6.0);
-                q[1] += 0.06 * arch;
+                q[0] += (a - i as f32 * 0.45).sin() * 0.07 * (i as f32 / 6.0);
+                q[1] += 0.10 * arch;
             }
             p
         }
         "run" => {
-            // Ferret Zoomie: bật vọt uốn lưng cực dẻo
+            // Ferret Zoomies: bật vọt sợi mì cực dẻo, bay lên không trung, há miệng vui & xù đuôi
             let mut p = F_STAND;
             let arch = 0.5 + 0.5 * a.sin();
+            let stretch = 1.0 - arch;
             let air = (-a.cos()).max(0.0);
-            p.p[1] += 0.14 * arch; p.c[1] += 0.16 * arch;
-            p.p[2] += 0.18 * arch; p.c[2] -= 0.08 * arch;
-            p.h[2] += 0.12 * (1.0 - arch); p.lift = 0.16 * air; p.shadow = 1.0 - 0.35 * air;
-            p.open = 0.35; p.blush = 0.7;
-            let phs = [0.06f32, 0.0, PI + 0.06, PI];
+            p.p[1] += 0.22 * arch; p.c[1] += 0.24 * arch;
+            p.p[2] += 0.24 * arch - 0.08 * stretch;
+            p.c[2] -= 0.10 * arch - 0.10 * stretch;
+            p.h[2] += 0.16 * stretch; p.h[1] += 0.06 * arch;
+            p.lift = 0.20 * air; p.shadow = 1.0 - 0.40 * air;
+            p.open = 0.50; p.blush = 0.85; p.ear = 0.40;
+            for i in [0, 1] { p.legs[i][0][1] = p.c[1] - 0.05; p.legs[i][0][2] = p.c[2] + 0.02; }
+            for i in [2, 3] { p.legs[i][0][1] = p.p[1] - 0.04; p.legs[i][0][2] = p.p[2] + 0.02; }
+            let phs = [0.08f32, 0.0, PI + 0.08, PI];
             for i in 0..4 {
                 let ph = a + phs[i];
-                p.legs[i][1][2] += ph.cos() * 0.34;
-                p.legs[i][1][1] += (-ph.sin()).max(0.0) * 0.18;
+                p.legs[i][1][2] += ph.cos() * 0.36;
+                p.legs[i][1][1] += (-ph.sin()).max(0.0) * 0.20;
             }
-            wag(&mut p, 0.12, t, 2.0);
+            wag(&mut p, 0.16, t, 2.0);
             p
         }
         "sit" => {

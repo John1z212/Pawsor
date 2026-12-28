@@ -53,7 +53,7 @@ struct Overlay {
     sheets: Option<Sheets>, pending: Option<Sheets>, load_id: Arc<AtomicU64>, load_tx: Sender<Loaded>, load_rx: Receiver<Loaded>,
     gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>,
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
-    look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind,
+    look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
     left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
     yaw: f32, look_yaw: f32, trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
@@ -89,7 +89,7 @@ impl Overlay {
         let data_dir = models.parent().map(PathBuf::from).unwrap_or_else(|| models.clone());
         Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
-            brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, shown: None, visible: false, clip: "",
+            brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_real: false, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
             hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
@@ -512,10 +512,15 @@ impl Overlay {
         let replaced_sys = self.last_hcur_kind == BlankKind::PawsorBlank
             || [IDC_ARROW, IDC_WAIT, IDC_UPARROW, IDC_NO, IDC_HAND, IDC_APPSTARTING, PCWSTR(32651 as _)].into_iter().any(is);
         let precise_sys = [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
-        let real = !app_blank && is_real_cursor(!ci.hCursor.is_invalid(), replaced_sys, precise_sys, self.s.keep_shapes);
-        // Windows tạm giấu con trỏ theo từng phím gõ hoặc app đặt con trỏ trong suốt:
-        // ẩn cả mèo lẫn mũi tên khi bị ẩn liên tục >= 450ms (xem video/game) và không đang đứng ở ô chữ I.
-        let cursor_hidden = (ci.flags.0 & CURSOR_SHOWING.0 == 0 || app_blank) && !real;
+        let raw_real = !app_blank && is_real_cursor(!ci.hCursor.is_invalid(), replaced_sys, precise_sys, self.s.keep_shapes);
+        let showing = ci.flags.0 & CURSOR_SHOWING.0 != 0;
+        let mouse_still = now.saturating_sub(self.moved) >= 180;
+        let real = resolve_real_cursor(raw_real, self.last_real, showing, !ci.hCursor.is_invalid(), app_blank, mouse_still);
+        self.last_real = real;
+        // Ẩn pet sau 450 ms khi app cố ý đặt con trỏ trong suốt (video/game `cursor: none`)
+        // hoặc khi hệ thống giấu con trỏ trong app toàn màn hình (không ẩn vì tính năng "Hide pointer while typing" ở cửa sổ thường).
+        let hide_signal = app_blank || (!showing && fullscreen_at(ci.ptScreenPos));
+        let cursor_hidden = hide_signal && !real;
         let hide_for_cursor = if cursor_hidden {
             let since = *self.hidden_since.get_or_insert(now);
             now.saturating_sub(since) >= 450
@@ -922,6 +927,15 @@ fn is_real_cursor(valid: bool, replaced_sys: bool, precise_sys: bool, keep_shape
     foreign || (keep_shapes && precise_sys)
 }
 
+/// Giữ ổn định trạng thái né con trỏ thật khi đang gõ chữ (chuột đứng yên): tránh pet giật lên xuống
+/// khi Windows tạm tắt CURSOR_SHOWING, trả hCursor=NULL, hoặc app chớp qua lại giữa I-beam và mũi tên theo từng phím gõ.
+fn resolve_real_cursor(raw_real: bool, prev_real: bool, showing: bool, valid_hcur: bool, app_blank: bool, mouse_still: bool) -> bool {
+    if raw_real { return true; }
+    if app_blank { return false; }
+    if prev_real && (!showing || !valid_hcur || mouse_still) { return true; }
+    false
+}
+
 /// Chỉ nhận sự kiện cuộn từ WH_MOUSE_LL nếu RAWINPUT chuột và Touchpad HID không vừa ghi nhận trong 35 ms.
 fn should_accept_hook_wheel(now: u64, last_raw: u64, last_tp: u64) -> bool {
     now.saturating_sub(last_raw) > 35 && now.saturating_sub(last_tp) > 35
@@ -939,6 +953,13 @@ mod tests {
         assert!(is_real_cursor(true, false, false, true)); // con trỏ lạ (Figma/Maps/cọ vẽ) -> con trỏ thật
         assert!(is_real_cursor(true, false, false, false)); // con trỏ lạ vẫn là con trỏ thật kể cả khi tắt keep_shapes
         assert!(!is_real_cursor(false, false, false, true)); // handle rỗng -> không coi là con trỏ lạ
+        // Đang đứng ở ô gõ chữ (prev_real=true) mà gõ phím làm CURSOR_SHOWING=0 / hCursor=NULL / chớp mũi tên lúc chuột đứng yên -> giữ nguyên real=true, không giật lên xuống
+        assert!(resolve_real_cursor(false, true, false, false, false, false));
+        assert!(resolve_real_cursor(false, true, true, true, false, true));
+        // Khi người dùng thực sự di chuột rời khỏi ô chữ -> nhả ngay về false
+        assert!(!resolve_real_cursor(false, true, true, true, false, false));
+        // App đặt con trỏ trong suốt (video/game) -> không giữ real=true để còn tự ẩn sau 450ms
+        assert!(!resolve_real_cursor(false, true, true, true, true, true));
     }
 
     #[test]

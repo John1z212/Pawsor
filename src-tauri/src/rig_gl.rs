@@ -14,7 +14,7 @@ const FS_SDF: &str = r#"#version 330 core
 #define HALF 1.48
 uniform vec2 uRes; uniform vec3 uRo, uRx, uUp, uRd;
 uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uSkin;
-uniform vec3 uP, uC, uH, uLeg[8]; uniform vec2 uR; uniform vec4 uRL; uniform mat3 uHR;
+uniform vec3 uP, uMid, uC, uH, uLeg[8]; uniform vec2 uR; uniform vec4 uRL; uniform mat3 uHR;
 uniform vec3 uTail[19], uScarf;
 out vec4 fragColor;
 
@@ -126,22 +126,27 @@ float headD(vec3 h){
   d=smin(d, ell(m-vec3(.19,-.12,.08),vec3(.22,.17,.21)), .12);
   return smin(d, ear(m), .06);
 }
-float leg(vec3 p, vec3 hip, vec3 foot, float r){
+float leg(vec3 p, vec3 hip, vec3 foot, float r, float isFront){
+  float ext = smoothstep(.18, .36, length(foot - hip));
+  vec3 bend = vec3(0., .028, isFront > .5 ? -.046 : .058) * ext;
+  vec3 mid = mix(hip, foot, .48) + bend;
+  float rEnd = uSkin > 2.5 ? .062 : .082;
+  float rMid = mix(r, rEnd, .50);
+  float d = smin(cone(p, hip, mid, r, rMid), cone(p, mid, foot, rMid, rEnd), .040);
   if(uSkin>2.5){
-    float d=cone(p,hip,foot,r,.062);
     return smin(d, ell(p-foot-vec3(0.,-.006,.028),vec3(.072,.054,.088)), .04);
   }
-  float d=cone(p,hip,foot,r,.082);
   return smin(d, ell(p-foot-vec3(0.,-.008,.035),vec3(.092,.072,.115)), .05);
 }
 float map(vec3 p){
-  float d=cone(p,uP,uC,uR.x,uR.y);
+  float rm = mix(uR.x, uR.y, .50) * .97;
+  float d = smin(cone(p, uP, uMid, uR.x, rm), cone(p, uMid, uC, rm, uR.y), .085);
   if(uSkin>2.5){
     // Cổ chồn sương dài uốn cong mềm nối ngực tới đầu
     d=smin(d, cone(p, uC, uH-vec3(0.,.04,.03), .150, .122), .07);
   }
-  float a=min(leg(p,uLeg[0],uLeg[1],uRL.x),leg(p,uLeg[2],uLeg[3],uRL.y));
-  float b=min(leg(p,uLeg[4],uLeg[5],uRL.z),leg(p,uLeg[6],uLeg[7],uRL.w));
+  float a=min(leg(p,uLeg[0],uLeg[1],uRL.x,1.),leg(p,uLeg[2],uLeg[3],uRL.y,1.));
+  float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
   d=smin(d,b,.07); d=smin(d,a,.055);
   float tl=9.;
   if(uSkin>2.5){
@@ -452,6 +457,18 @@ pub struct GpuRig {
     u_post: PostLocs,
     scarf_pos: [f32; 3],
     scarf_vel: [f32; 3],
+    speed_norm: f32,
+    turn_rate: f32,
+    bank_pos: f32,
+    bank_vel: f32,
+    bend_pos: f32,
+    bend_vel: f32,
+    squash_pos: f32,
+    squash_vel: f32,
+    ear_pos: f32,
+    ear_vel: f32,
+    tail_sway_pos: [f32; 2],
+    tail_sway_vel: [f32; 2],
     last_yaw: f32,
     last_lift: f32,
     last_t: std::time::Instant,
@@ -462,7 +479,7 @@ struct SdfLocs {
     up: Option<glow::UniformLocation>, rd: Option<glow::UniformLocation>, grump: Option<glow::UniformLocation>,
     blink: Option<glow::UniformLocation>, ear: Option<glow::UniformLocation>, eye: Option<glow::UniformLocation>,
     open: Option<glow::UniformLocation>, blush: Option<glow::UniformLocation>, skin: Option<glow::UniformLocation>,
-    p: Option<glow::UniformLocation>, c: Option<glow::UniformLocation>, h: Option<glow::UniformLocation>,
+    p: Option<glow::UniformLocation>, mid: Option<glow::UniformLocation>, c: Option<glow::UniformLocation>, h: Option<glow::UniformLocation>,
     r: Option<glow::UniformLocation>, rl: Option<glow::UniformLocation>, leg: Option<glow::UniformLocation>,
     tail: Option<glow::UniformLocation>, hr: Option<glow::UniformLocation>, scarf: Option<glow::UniformLocation>,
 }
@@ -507,7 +524,7 @@ impl GpuRig {
                 res: u(prog_sdf, "uRes"), ro: u(prog_sdf, "uRo"), rx: u(prog_sdf, "uRx"), up: u(prog_sdf, "uUp"),
                 rd: u(prog_sdf, "uRd"), grump: u(prog_sdf, "uGrump"), blink: u(prog_sdf, "uBlink"), ear: u(prog_sdf, "uEar"),
                 eye: u(prog_sdf, "uEye"), open: u(prog_sdf, "uOpen"), blush: u(prog_sdf, "uBlush"), skin: u(prog_sdf, "uSkin"),
-                p: u(prog_sdf, "uP"), c: u(prog_sdf, "uC"), h: u(prog_sdf, "uH"), r: u(prog_sdf, "uR"),
+                p: u(prog_sdf, "uP"), mid: u(prog_sdf, "uMid"), c: u(prog_sdf, "uC"), h: u(prog_sdf, "uH"), r: u(prog_sdf, "uR"),
                 rl: u(prog_sdf, "uRL"), leg: u(prog_sdf, "uLeg"), tail: u(prog_sdf, "uTail"), hr: u(prog_sdf, "uHR"),
                 scarf: u(prog_sdf, "uScarf"),
             };
@@ -518,7 +535,12 @@ impl GpuRig {
             };
             Some(GpuRig {
                 _wgl: None, gl, vao, prog_sdf, prog_post, fbo1, tex1, fbo2, tex2, size: 0, u_sdf, u_post,
-                scarf_pos: [0.0; 3], scarf_vel: [0.0; 3], last_yaw: 0.0, last_lift: 0.0, last_t: std::time::Instant::now(),
+                scarf_pos: [0.0; 3], scarf_vel: [0.0; 3],
+                speed_norm: 0.0, turn_rate: 0.0,
+                bank_pos: 0.0, bank_vel: 0.0, bend_pos: 0.0, bend_vel: 0.0,
+                squash_pos: 0.0, squash_vel: 0.0, ear_pos: 0.0, ear_vel: 0.0,
+                tail_sway_pos: [0.0; 2], tail_sway_vel: [0.0; 2],
+                last_yaw: 0.0, last_lift: 0.0, last_t: std::time::Instant::now(),
             })
         }
     }
@@ -547,10 +569,106 @@ impl GpuRig {
         unsafe { self.gl.get_error() != 0x0507 } // GL_CONTEXT_LOST
     }
 
+    /// Cập nhật vận tốc di chuyển (0..1.5) & tốc độ xoay (rad/s) để kích hoạt vật lý lò xo liquid.
+    pub fn set_motion(&mut self, speed_norm: f32, turn_rate: f32) {
+        self.speed_norm = speed_norm.clamp(0.0, 1.5);
+        self.turn_rate = turn_rate.clamp(-12.0, 12.0);
+    }
+
+    /// Trả về true khi các lò xo thân/đuôi/tai vẫn đang dao động tắt dần (cần giữ FPS cao cho tới khi êm hẳn).
+    pub fn is_settling(&self) -> bool {
+        self.bank_vel.abs() > 0.015 || self.bank_pos.abs() > 0.004
+            || self.bend_vel.abs() > 0.015 || self.bend_pos.abs() > 0.004
+            || self.squash_vel.abs() > 0.015 || self.squash_pos.abs() > 0.004
+            || self.ear_vel.abs() > 0.02 || self.ear_pos.abs() > 0.005
+            || self.tail_sway_vel[0].abs() > 0.02 || self.tail_sway_pos[0].abs() > 0.005
+            || self.tail_sway_vel[1].abs() > 0.02 || self.tail_sway_pos[1].abs() > 0.005
+    }
+
     /// Dựng 1 khung hình vào bộ đệm `out` (BGRA premultiplied nếu `bgra == true`, ngược lại RGBA).
     #[allow(clippy::too_many_arguments)]
     pub fn render(&mut self, pose: &Pose3D, yaw: f32, skin: f32, fx: &str, t: f32, out: &mut [u32], n: usize, bgra: bool) {
         let mut p = *pose;
+        let dt_s = self.last_t.elapsed().as_secs_f32().clamp(0.001, 0.05);
+        self.last_t = std::time::Instant::now();
+        let dyaw = (yaw - self.last_yaw + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
+        let dlift_rate = ((p.lift - self.last_lift) / dt_s).clamp(-6.0, 6.0);
+        let omega = if self.turn_rate.abs() > 0.02 { self.turn_rate } else { (dyaw / dt_s).clamp(-10.0, 10.0) };
+
+        // Hệ vật lý lò xo giảm chấn bậc 2 (liquid secondary motion) dùng chung cho cả 4 model 3D
+        let step_spring = |pos: &mut f32, vel: &mut f32, target: f32, stiff: f32, damp: f32, lim: f32| {
+            let acc = (target - *pos) * stiff - *vel * damp;
+            *vel += acc * dt_s;
+            *pos = (*pos + *vel * dt_s).clamp(-lim, lim);
+            if (*pos - target).abs() < 0.0008 && vel.abs() < 0.003 { *pos = target; *vel = 0.0; }
+        };
+        let spd = self.speed_norm;
+        // 1. Nghiêng thân vào cua (corner banking)
+        step_spring(&mut self.bank_pos, &mut self.bank_vel, (-omega * (0.029 + 0.031 * spd)).clamp(-0.31, 0.31), 118.0, 11.8, 0.36);
+        if p.rz.abs() < 0.35 { p.rz += self.bank_pos; }
+
+        // 2. Uốn sống lưng hình chữ C / chữ S mềm dẻo theo chiều quay đầu & cua gấp (3-joint liquid spine)
+        // Quy ước trục: omega > 0 là quay sang +X -> đầu (h) & ngực (c) xoay mạnh vào trong cua (+X),
+        // giữa lưng (mid) vồng cong mềm ra ngoài (-X), mông (p) đón vòng cung còn đuôi quất trễ ngược lại (-X)!
+        let ferret = skin > 2.5;
+        let flex = if ferret { 1.80 } else { 1.15 };
+        let bend_lim = if ferret { 0.36 } else { 0.24 };
+        let bend_t = (omega * (0.040 + 0.026 * spd) * flex).clamp(-bend_lim, bend_lim);
+        step_spring(&mut self.bend_pos, &mut self.bend_vel, bend_t, 125.0, 11.5, bend_lim * 1.12);
+        // 3. Co giãn thân giữ thể tích theo vận tốc & lực nảy (squash & stretch)
+        let sq_t = (spd * 0.085 + dlift_rate * 0.024).clamp(-0.10, 0.145);
+        step_spring(&mut self.squash_pos, &mut self.squash_vel, sq_t, 145.0, 12.8, 0.16);
+        p.c[2] += self.squash_pos * 0.64;
+        p.p[2] -= self.squash_pos * 0.52;
+        p.h[2] += self.squash_pos * 0.52;
+        let r_mul = (1.0 - self.squash_pos * 0.36).clamp(0.89, 1.09);
+        p.r[0] *= r_mul;
+        p.r[1] *= r_mul;
+
+        let b = self.bend_pos;
+        let dc_x = b * if ferret { 0.62 } else { 0.38 };
+        let dp_x = b * if ferret { 0.30 } else { 0.16 };
+        let dh_x = b * if ferret { 1.18 } else { 0.62 };
+        p.c[0] += dc_x;
+        p.c[2] -= b.abs() * if ferret { 0.22 } else { 0.10 };
+        p.p[0] += dp_x;
+        p.p[2] += b.abs() * if ferret { 0.16 } else { 0.06 };
+        p.h[0] += dh_x;
+        p.h[2] -= b.abs() * if ferret { 0.34 } else { 0.14 };
+        // Gắn khớp hông & gốc đuôi dịch chuyển đồng bộ theo thân cong để chân/đuôi luôn liền mạch 100%
+        for i in [0, 1] {
+            p.legs[i][0][0] += dc_x;
+            p.legs[i][1][0] += dc_x * 0.62;
+        }
+        for i in [2, 3] {
+            p.legs[i][0][0] += dp_x;
+            p.legs[i][1][0] += dp_x * 0.62;
+        }
+        for pt in &mut p.tail {
+            pt[0] += dp_x;
+        }
+        let mid = [
+            (p.p[0] + p.c[0]) * 0.5 - b * if ferret { 0.88 } else { 0.62 },
+            (p.p[1] + p.c[1]) * 0.5 + (spd * 0.032 + p.lift * 0.095 + b.abs() * if ferret { 0.08 } else { 0.03 }).clamp(0.0, 0.09),
+            (p.p[2] + p.c[2]) * 0.5,
+        ];
+
+        // 4. Độ nảy tai lò xo (spring ears)
+        let ear_t = (spd * 0.21 - dlift_rate * 0.058).clamp(-0.31, 0.36);
+        step_spring(&mut self.ear_pos, &mut self.ear_vel, ear_t, 160.0, 10.6, 0.40);
+        p.ear = (p.ear + self.ear_pos).clamp(-0.65, 1.25);
+
+        // 5. Đuôi quất trễ quán tính (tail whip & inertial follow-through)
+        let tx_t = (-omega * (0.062 + 0.036 * spd)).clamp(-0.44, 0.44);
+        let ty_t = (-dlift_rate * 0.036 - spd * 0.055).clamp(-0.26, 0.26);
+        step_spring(&mut self.tail_sway_pos[0], &mut self.tail_sway_vel[0], tx_t, 78.0, 7.8, 0.48);
+        step_spring(&mut self.tail_sway_pos[1], &mut self.tail_sway_vel[1], ty_t, 85.0, 8.5, 0.30);
+        for (i, pt) in p.tail.iter_mut().enumerate().skip(1) {
+            let w = (i as f32 / 6.0).powf(1.45);
+            pt[0] += self.tail_sway_pos[0] * w;
+            pt[1] += self.tail_sway_pos[1] * w;
+        }
+
         if yaw.cos() > -0.1 && p.ry.abs() < 0.001 { p.hy -= 0.42 * yaw.sin(); }
         let pl = Placement::new(&p, yaw);
         let scale = n as f32 / F;
@@ -571,23 +689,19 @@ impl GpuRig {
         let hr_m = rig::trans3(rig::mul3(rig::ry_m(p.hy), rig::mul3(rig::rx_m(p.hp), rig::rz_m(p.hr))));
         let hr: [f32; 9] = [hr_m[0][0], hr_m[0][1], hr_m[0][2], hr_m[1][0], hr_m[1][1], hr_m[1][2], hr_m[2][0], hr_m[2][1], hr_m[2][2]];
 
-        // Vật lý lò xo thực cho dải khăn len Slytherin của Draco Ferret (phản ứng theo góc quay, độ bật nhảy & gió nhẹ)
-        let dt_s = self.last_t.elapsed().as_secs_f32().clamp(0.001, 0.05);
-        self.last_t = std::time::Instant::now();
+        // 6. Vật lý lò xo thực cho dải khăn len Slytherin của Draco Ferret (phản ứng theo tốc độ, góc quay, độ bật nhảy & gió nhẹ)
         if skin > 2.5 {
-            let dyaw = (yaw - self.last_yaw + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
-            let dlift = p.lift - self.last_lift;
             let breeze = t * TAU;
             let target = [
-                (-dyaw / dt_s * 0.055).clamp(-0.34, 0.34) + 0.055 * (breeze * 1.5).sin(),
-                (-dlift / dt_s * 0.045).clamp(-0.24, 0.28) + 0.040 * (breeze * 2.0).cos(),
-                (-0.06 - (dyaw / dt_s).abs() * 0.03 - p.lift * 0.25).clamp(-0.30, 0.05),
+                (-omega * 0.072).clamp(-0.44, 0.44) + 0.07 * (breeze * 1.5).sin(),
+                (-dlift_rate * 0.058).clamp(-0.31, 0.36) + 0.052 * (breeze * 2.0).cos(),
+                (-0.08 - omega.abs() * 0.04 - spd * 0.18 - p.lift * 0.30).clamp(-0.44, 0.06),
             ];
-            let (stiff, damp) = (110.0f32, 10.5f32);
+            let (stiff, damp) = (98.0f32, 8.8f32);
             for i in 0..3 {
                 let acc = (target[i] - self.scarf_pos[i]) * stiff - self.scarf_vel[i] * damp;
                 self.scarf_vel[i] += acc * dt_s;
-                self.scarf_pos[i] = (self.scarf_pos[i] + self.scarf_vel[i] * dt_s).clamp(-0.42, 0.42);
+                self.scarf_pos[i] = (self.scarf_pos[i] + self.scarf_vel[i] * dt_s).clamp(-0.48, 0.48);
             }
         }
         self.last_yaw = yaw;
@@ -623,6 +737,7 @@ impl GpuRig {
             gl.uniform_1_f32(self.u_sdf.blush.as_ref(), p.blush);
             gl.uniform_1_f32(self.u_sdf.skin.as_ref(), skin);
             gl.uniform_3_f32_slice(self.u_sdf.p.as_ref(), &p.p);
+            gl.uniform_3_f32_slice(self.u_sdf.mid.as_ref(), &mid);
             gl.uniform_3_f32_slice(self.u_sdf.c.as_ref(), &p.c);
             gl.uniform_3_f32_slice(self.u_sdf.h.as_ref(), &p.h);
             gl.uniform_2_f32_slice(self.u_sdf.r.as_ref(), &p.r);

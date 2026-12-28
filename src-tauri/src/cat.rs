@@ -56,7 +56,8 @@ struct Overlay {
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
     left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
-    yaw: f32, look_yaw: f32, trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
+    yaw: f32, look_yaw: f32, look_yaw_vel: f32, look_roll: f32, look_roll_vel: f32, turn_rate_smooth: f32,
+    trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
     hid_buf: Vec<u8>, hid_ppd: HashMap<isize, Vec<u8>>, tp_last: Option<(u64, i32, i32)>,
     last_raw_wheel: u64, last_tp_wheel: u64,
     wheel_hook: Option<(u32, std::thread::JoinHandle<()>)>,
@@ -91,7 +92,8 @@ impl Overlay {
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_real: false, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
-            yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
+            yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., look_yaw_vel: 0., look_roll: 0., look_roll_vel: 0., turn_rate_smooth: 0.,
+            trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
             hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
             wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, hid_get_val, band })
     }
@@ -196,6 +198,7 @@ impl Overlay {
                 let mut buf = vec![0u32; n * n];
                 let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
                 let idle_pose = if skin > 2.5 { rig::eval_ferret_clip("idle", 0.0) } else { rig::eval_clip("idle", 0.0) };
+                gpu.set_motion(0.0, 0.0);
                 gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
                 if eff != "off" {
                     let pk = (cpx as f32 / px.max(1) as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
@@ -539,10 +542,26 @@ impl Overlay {
         let dodge_tau = if real { 0.055 } else { 0.030 };
         let dodging = if (target_dodge - self.dodge).abs() < 0.005 { self.dodge = target_dodge; false } else { self.dodge += (target_dodge - self.dodge) * (1. - (-dt / dodge_tau).exp()); true };
 
-        // Đầu liếc trước về hướng sắp quay (look-ahead) + thân mèo kéo trễ vật lý nhẹ (~10px max, mũi tên vẫn khóa cứng 0ms!)
-        let look_target = if now - self.moved < 220 { (diff * 0.85).clamp(-0.55, 0.55) } else { 0.0 };
-        let looking = if (look_target - self.look_yaw).abs() < 0.004 { self.look_yaw = look_target; false } else { self.look_yaw += (look_target - self.look_yaw) * (1. - (-dt / 0.042).exp()); true };
-        let max_trail = 10.0 * (self.dpi as f32 / 96.0);
+        // Đầu liếc trước & nghiêng nhẹ kiểu tò mò bằng lò xo giảm chấn + thân mèo kéo trễ vật lý (~13px max, mũi tên vẫn khóa cứng 0ms!)
+        let look_target = if now - self.moved < 240 { (diff * 1.15).clamp(-0.72, 0.72) } else { 0.0 };
+        let roll_target = if now - self.moved < 240 { (-diff * 0.44).clamp(-0.29, 0.29) } else { 0.0 };
+        let acc_y = (look_target - self.look_yaw) * 175.0 - self.look_yaw_vel * 13.8;
+        self.look_yaw_vel += acc_y * dt;
+        self.look_yaw = (self.look_yaw + self.look_yaw_vel * dt).clamp(-0.78, 0.78);
+        let acc_r = (roll_target - self.look_roll) * 150.0 - self.look_roll_vel * 12.6;
+        self.look_roll_vel += acc_r * dt;
+        self.look_roll = (self.look_roll + self.look_roll_vel * dt).clamp(-0.34, 0.34);
+        let looking = (look_target - self.look_yaw).abs() > 0.004 || self.look_yaw_vel.abs() > 0.02
+            || (roll_target - self.look_roll).abs() > 0.004 || self.look_roll_vel.abs() > 0.02;
+        if !looking {
+            self.look_yaw = look_target; self.look_yaw_vel = 0.0;
+            self.look_roll = roll_target; self.look_roll_vel = 0.0;
+        }
+        let raw_turn_rate = if turning { (diff / tau).clamp(-10.0, 10.0) } else { 0.0 };
+        self.turn_rate_smooth += (raw_turn_rate - self.turn_rate_smooth) * (1.0 - (-dt / 0.045).exp());
+        if self.turn_rate_smooth.abs() < 0.01 && !turning { self.turn_rate_smooth = 0.0; }
+        let speed_norm = ((step_dist * 96.0 / self.dpi.max(96) as f32) / dt / 1150.0).clamp(0.0, 1.5);
+        let max_trail = 13.0 * (self.dpi as f32 / 96.0);
         if !real && self.dodge < 0.01 {
             let decay = (-dt / 0.028).exp();
             self.trail.0 = (self.trail.0 - step_dx * 0.45).clamp(-max_trail, max_trail) * decay;
@@ -596,20 +615,23 @@ impl Overlay {
             let mut t = (phase / spec.ms as f32).clamp(0., 1.);
             if pose.reverse { t = 1.0 - t; }
             let (mut pose3d, blending) = self.blender.step_for(skin, pose.clip, t, dt);
-            pose3d.hy = (pose3d.hy + self.look_yaw).clamp(-0.85, 0.85);
+            pose3d.hy = (pose3d.hy + self.look_yaw).clamp(-0.95, 0.95);
+            pose3d.hr = (pose3d.hr + self.look_roll).clamp(-0.52, 0.52);
             let hot = rt_hot_at(self.rt_px, self.yaw);
             if let Some(canvas) = &mut self.canvas {
                 let pad = canvas.pad as i32;
                 let at = POINT { x: pos.0 - (hot.0 + pad) + ox, y: pos.1 - (hot.1 + pad) + oy };
                 let ptr_hot = (hot.0 - ox, hot.1 - oy);
                 let cat_n = canvas.cat_n;
+                gpu.set_motion(speed_norm, self.turn_rate_smooth);
                 gpu.render(&pose3d, self.yaw, skin, spec.fx, t, &mut canvas.rt_buf, cat_n, true);
                 canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref())));
             }
+            let settling = gpu.is_settling();
             if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); }
             if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
             self.look(if use_native_ptr { Look::Native } else { Look::Blank });
-            return if now - self.moved < 250 || turning || looking || trailing || dodging || blending || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
+            return if now - self.moved < 250 || turning || looking || trailing || dodging || blending || settling || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
                 else if pose.clip == "sleep" { 50 } else { 33 };
         }
 

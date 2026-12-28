@@ -268,13 +268,23 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             let mut p = STAND; breathe(&mut p, t, 0.010); wag(&mut p, 0.10, t, 1.0);
             p.blink = bump(0.60, 0.70, t); p.ear = bump(0.30, 0.37, t); p
         }
-        "walk" => gait(t, 0.15, 0.13, [0.0, 0.5, 0.5, 0.0], 0.025, 0.02),
+        "walk" => {
+            let mut p = gait(t, 0.19, 0.16, [0.0, 0.5, 0.5, 0.0], 0.042, 0.032);
+            p.rx = 0.055 * (t * TAU).sin();
+            p
+        }
         "run" => {
-            let mut p = gait(t, 0.44, 0.23, [0.06, 0.0, 0.56, 0.50], 0.11, 0.15);
-            let stretch = (t * TAU).cos() * 0.06;
-            p.c[2] += stretch; p.h[2] += stretch; p.p[2] -= stretch;
-            p.hp = -0.04; p.grump = 1.0; p.ear = 0.85;
-            for (i, q) in p.tail.iter_mut().enumerate() { q[1] -= 0.07 * i as f32; q[2] -= 0.05 * i as f32; }
+            // Bật nhảy chạy nước rút siêu dẻo dai kiểu mèo thật (airborne hang-time + uốn thân + ngẩng/cúi theo nhịp bật)
+            let a = t * TAU;
+            let mut p = gait(t, 0.50, 0.28, [0.06, 0.0, 0.56, 0.50], 0.145, 0.19);
+            let stretch = a.cos() * 0.11;
+            let air = (-a.cos()).max(0.0);
+            p.c[2] += stretch; p.h[2] += stretch * 1.15; p.p[2] -= stretch;
+            p.lift = 0.185 * air;
+            p.shadow = 1.0 - 0.42 * air;
+            p.rx = 0.185 * a.sin();
+            p.hp = -0.06 - 0.10 * a.sin(); p.grump = 1.0; p.ear = 0.85;
+            for (i, q) in p.tail.iter_mut().enumerate() { q[1] -= 0.06 * i as f32; q[2] -= 0.06 * i as f32; }
             p
         }
         "sit" => {
@@ -406,12 +416,21 @@ fn quintic(u: f32) -> f32 {
     u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
 }
 
-/// Pha mượt giữa hai động tác khi đổi clip để không bao giờ bị cắt cứng.
+/// Pha mượt giữa hai động tác bằng Quintic Inertialization: bảo toàn cả vị trí lẫn đà vận tốc
+/// của tư thế cũ rồi triệt tiêu mượt bậc 5 (C2), không bị khựng khi cắt ngang chạy sang click/lăn/phanh.
 pub struct PoseBlender {
     clip: &'static str,
     skin_key: u8,
     last: Pose3D,
+    prev: Pose3D,
+    prev_dt: f32,
     from: Pose3D,
+    vel_p: [f32; 3],
+    vel_c: [f32; 3],
+    vel_h: [f32; 3],
+    vel_lift: f32,
+    vel_rx: f32,
+    vel_rz: f32,
     blend: f32,
     dur: f32,
 }
@@ -419,7 +438,11 @@ pub struct PoseBlender {
 impl PoseBlender {
     pub fn new() -> Self {
         let s = eval_clip("idle", 0.0);
-        PoseBlender { clip: "idle", skin_key: 0, last: s, from: s, blend: 1.0, dur: 0.14 }
+        PoseBlender {
+            clip: "idle", skin_key: 0, last: s, prev: s, prev_dt: 0.016, from: s,
+            vel_p: [0.0; 3], vel_c: [0.0; 3], vel_h: [0.0; 3], vel_lift: 0.0, vel_rx: 0.0, vel_rz: 0.0,
+            blend: 1.0, dur: 0.14,
+        }
     }
 
     #[cfg(test)]
@@ -428,25 +451,51 @@ impl PoseBlender {
     }
 
     pub fn step_for(&mut self, skin: f32, clip: &'static str, t: f32, dt: f32) -> (Pose3D, bool) {
+        let dt = dt.clamp(0.001, 0.05);
         let sk = if skin > 2.5 { 1 } else { 0 };
         if clip != self.clip || sk != self.skin_key {
+            let inv = (1.0 / self.prev_dt.max(0.008)).min(60.0);
+            let clamp_v = |v: f32| v.clamp(-2.4, 2.4);
+            for i in 0..3 {
+                self.vel_p[i] = clamp_v((self.last.p[i] - self.prev.p[i]) * inv);
+                self.vel_c[i] = clamp_v((self.last.c[i] - self.prev.c[i]) * inv);
+                self.vel_h[i] = clamp_v((self.last.h[i] - self.prev.h[i]) * inv);
+            }
+            self.vel_lift = clamp_v((self.last.lift - self.prev.lift) * inv);
+            self.vel_rx = clamp_v((self.last.rx - self.prev.rx) * inv);
+            self.vel_rz = clamp_v((self.last.rz - self.prev.rz) * inv);
             self.from = self.last;
             self.clip = clip;
             self.skin_key = sk;
             self.blend = 0.0;
             self.dur = match clip {
-                "left" | "right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.070,
-                "sit" | "lie" | "sleep" | "wake" | "idle" => 0.19,
-                _ => 0.115,
+                "left" | "right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.085,
+                "sit" | "lie" | "sleep" | "wake" | "idle" => 0.21,
+                _ => 0.135,
             };
         }
         let target = if sk == 1 { eval_ferret_clip(clip, t) } else { eval_clip(clip, t) };
-        let out = if self.blend < 1.0 {
+        let mut out = if self.blend < 1.0 {
             self.blend = (self.blend + dt / self.dur).min(1.0);
-            mix(&self.from, &target, quintic(self.blend))
+            let u = self.blend;
+            let mut m = mix(&self.from, &target, quintic(u));
+            // Xung đà vận tốc triệt tiêu mượt bậc 5: h(u) = u * (1 - u)^3 * dur
+            let imp = u * (1.0 - u).powi(3) * self.dur * 0.55;
+            for i in 0..3 {
+                m.p[i] += self.vel_p[i] * imp;
+                m.c[i] += self.vel_c[i] * imp;
+                m.h[i] += self.vel_h[i] * imp;
+            }
+            m.lift = (m.lift + self.vel_lift * imp).max(0.0);
+            m.rx += self.vel_rx * imp;
+            m.rz += self.vel_rz * imp;
+            m
         } else {
             target
         };
+        if !out.h[1].is_finite() { out = target; }
+        self.prev = self.last;
+        self.prev_dt = dt;
         self.last = out;
         (out, self.blend < 1.0)
     }
@@ -530,18 +579,21 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "walk" => {
-            // Đi kiểu sâu đo (ferret inchworm bound): lưng gù vòm cao rõ rệt rồi duỗi dài sát sàn!
+            // Đi kiểu sâu đo kết hợp lắc thân uốn sóng mềm kiểu chồn sương (ferret noodle bound)
             let mut p = F_STAND;
             let arch = 0.5 + 0.5 * a.sin();
             let stretch = 1.0 - arch;
+            let weave = a.cos();
+            p.p[0] -= 0.045 * weave; p.c[0] += 0.060 * weave; p.h[0] += 0.095 * weave;
+            p.hy = 0.16 * weave;
             p.p[1] += 0.18 * arch; p.c[1] += 0.20 * arch;
             p.p[2] += 0.20 * arch - 0.06 * stretch;
             p.c[2] -= 0.08 * arch - 0.08 * stretch;
             p.h[2] += 0.10 * stretch; p.h[1] += 0.05 * arch;
             p.hp = 0.08 * arch - 0.06 * stretch;
             // Gắn khớp hông theo lưng cong để chân luôn liền mạch 100%
-            for i in [0, 1] { p.legs[i][0][1] = p.c[1] - 0.05; p.legs[i][0][2] = p.c[2] + 0.02; }
-            for i in [2, 3] { p.legs[i][0][1] = p.p[1] - 0.04; p.legs[i][0][2] = p.p[2] + 0.02; }
+            for i in [0, 1] { p.legs[i][0][0] += p.c[0]; p.legs[i][0][1] = p.c[1] - 0.05; p.legs[i][0][2] = p.c[2] + 0.02; }
+            for i in [2, 3] { p.legs[i][0][0] += p.p[0]; p.legs[i][0][1] = p.p[1] - 0.04; p.legs[i][0][2] = p.p[2] + 0.02; }
             // 2 chân trước bước cặp, 2 chân sau thu cặp như chồn thật (bound gait)
             let f_ph = a;
             let b_ph = a + PI;
@@ -562,19 +614,23 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "run" => {
-            // Ferret Zoomies: bật vọt sợi mì cực dẻo, bay lên không trung, há miệng vui & xù đuôi
+            // Ferret Zoomies: bật vọt sợi mì cực dẻo, uốn sóng thân, bay lên không trung, há miệng vui & xù đuôi
             let mut p = F_STAND;
             let arch = 0.5 + 0.5 * a.sin();
             let stretch = 1.0 - arch;
             let air = (-a.cos()).max(0.0);
-            p.p[1] += 0.22 * arch; p.c[1] += 0.24 * arch;
-            p.p[2] += 0.24 * arch - 0.08 * stretch;
-            p.c[2] -= 0.10 * arch - 0.10 * stretch;
-            p.h[2] += 0.16 * stretch; p.h[1] += 0.06 * arch;
-            p.lift = 0.20 * air; p.shadow = 1.0 - 0.40 * air;
+            let weave = a.cos();
+            p.p[0] -= 0.055 * weave; p.c[0] += 0.075 * weave; p.h[0] += 0.115 * weave;
+            p.hy = 0.18 * weave;
+            p.p[1] += 0.25 * arch; p.c[1] += 0.27 * arch;
+            p.p[2] += 0.27 * arch - 0.10 * stretch;
+            p.c[2] -= 0.11 * arch - 0.12 * stretch;
+            p.h[2] += 0.20 * stretch; p.h[1] += 0.08 * arch;
+            p.lift = 0.26 * air; p.shadow = 1.0 - 0.46 * air;
+            p.rx = 0.14 * a.sin();
             p.open = 0.50; p.blush = 0.85; p.ear = 0.40;
-            for i in [0, 1] { p.legs[i][0][1] = p.c[1] - 0.05; p.legs[i][0][2] = p.c[2] + 0.02; }
-            for i in [2, 3] { p.legs[i][0][1] = p.p[1] - 0.04; p.legs[i][0][2] = p.p[2] + 0.02; }
+            for i in [0, 1] { p.legs[i][0][0] += p.c[0]; p.legs[i][0][1] = p.c[1] - 0.05; p.legs[i][0][2] = p.c[2] + 0.02; }
+            for i in [2, 3] { p.legs[i][0][0] += p.p[0]; p.legs[i][0][1] = p.p[1] - 0.04; p.legs[i][0][2] = p.p[2] + 0.02; }
             let phs = [0.08f32, 0.0, PI + 0.08, PI];
             for i in 0..4 {
                 let ph = a + phs[i];

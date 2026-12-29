@@ -54,7 +54,7 @@ fn model_label<'a>(id: &str, name: &'a str, vi: bool) -> &'a str {
 
 static ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
 
-pub fn run(dir: PathBuf, hotkey_ok: bool) {
+pub fn run(dir: PathBuf, hotkey_ok: bool, check_now: bool) {
     // tránh mở 2 cửa sổ cài đặt song song (dùng mutex riêng, không nhầm tab trình duyệt cùng tên)
     let _mutex = unsafe {
         let m = CreateMutexW(None, false, w!("Local\\vn.pawsor.app.settings")).ok();
@@ -77,7 +77,7 @@ pub fn run(dir: PathBuf, hotkey_ok: bool) {
     if let Err(e) = eframe::run_native("Pawsor", opts, Box::new(move |cc| {
         setup_style(&cc.egui_ctx);
         let gpu = cc.gl.clone().and_then(GpuRig::from_glow);
-        Ok(Box::new(AppUi::new(dir, hotkey_ok, gpu)))
+        Ok(Box::new(AppUi::new(dir, hotkey_ok, check_now, gpu)))
     })) {
         let _ = fs::write(std::env::temp_dir().join("pawsor-loi.txt"), format!("egui error: {e}"));
     }
@@ -151,6 +151,8 @@ struct AppUi {
     ptr_tex: Option<TextureHandle>,
     ptr_tex_ver: u64,
     icons: HashMap<String, Option<TextureHandle>>,
+    icon_rx: Option<std::sync::mpsc::Receiver<Vec<(String, ColorImage)>>>,
+    self_hwnd: HWND,
     confirm_del: Option<(String, Instant)>,
     error: Option<String>,
     last_mtime: Option<SystemTime>,
@@ -175,7 +177,7 @@ enum UpdateState {
 }
 
 impl AppUi {
-    fn new(dir: PathBuf, hotkey_ok: bool, gpu: Option<GpuRig>) -> Self {
+    fn new(dir: PathBuf, hotkey_ok: bool, check_now: bool, gpu: Option<GpuRig>) -> Self {
         let models_dir = dir.join("models");
         let _ = pack::install_builtin(&models_dir);
         let mut settings = settings::load(&dir);
@@ -187,10 +189,30 @@ impl AppUi {
             settings.pointer = "cat".into();
         }
         ptr_cache.set(loaded_ptr);
-        // Tự động kiểm tra bản mới ngầm sau 2.5 giây để không tranh CPU với lúc mở cửa sổ Cài đặt
+        // Giải mã trước toàn bộ ảnh icon model trên luồng nền để khung hình đầu tiên của Cài đặt vẽ tức thì (0 ms giải mã PNG)!
+        let icon_ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
+        let icon_dir = models_dir.clone();
+        let (itx, irx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut decoded = Vec::with_capacity(icon_ids.len());
+            for id in icon_ids {
+                let bytes = pack::builtin_icon(&id).map(|b| b.to_vec())
+                    .or_else(|| fs::read(icon_dir.join(&id).join("icon.png")).ok());
+                if let Some(im) = bytes
+                    .and_then(|b| ImageReader::new(Cursor::new(b)).with_guessed_format().ok())
+                    .and_then(|r| r.decode().ok())
+                {
+                    let rgba = im.into_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    decoded.push((id, ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)));
+                }
+            }
+            let _ = itx.send(decoded);
+        });
+        // Nếu mở từ thông báo cập nhật -> kiểm tra ngay lập tức; mở thường -> hoãn 2.5 giây để không tranh CPU lúc mở Cài đặt
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(2500));
+            if !check_now { std::thread::sleep(Duration::from_millis(2500)); }
             let _ = tx.send(crate::updater::fetch_latest_release());
         });
         AppUi {
@@ -198,7 +220,7 @@ impl AppUi {
             clip: "idle".into(), clip_from: Instant::now(), gpu, blender: PoseBlender::new(),
             rt_buf: vec![0u32; 256 * 256], last_frame: Instant::now(),
             sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX, String::new(), 0, 0),
-            preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), confirm_del: None, error: None,
+            preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), icon_rx: Some(irx), self_hwnd: HWND::default(), confirm_del: None, error: None,
             last_mtime, last_poll: Instant::now(), last_preview: Instant::now() - Duration::from_secs(1), sfx_buf: None,
             upd_state: UpdateState::Idle, upd_rx: Some(rx), dl_rx: None, upd_auto: true, upd_dismissed: false,
         }
@@ -395,8 +417,22 @@ impl AppUi {
         self.models = pack::list(&self.models_dir());
     }
 
+    fn poll_icons(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.icon_rx {
+            if let Ok(list) = rx.try_recv() {
+                self.icon_rx = None;
+                for (id, ci) in list {
+                    let tex = ctx.load_texture(format!("icon-{id}"), ci, TextureOptions::LINEAR);
+                    self.icons.insert(id, Some(tex));
+                }
+            }
+        }
+    }
+
     fn icon_tex(&mut self, ctx: &egui::Context, id: &str) -> Option<TextureHandle> {
         if let Some(t) = self.icons.get(id) { return t.clone(); }
+        // Nếu luồng nền đang giải mã icon lần đầu, chờ nó xong (chỉ vài ms) thay vì giải mã đồng bộ trên khung hình đầu
+        if self.icon_rx.is_some() { return None; }
         let bytes = pack::builtin_icon(id).map(|b| b.to_vec()).or_else(|| fs::read(self.models_dir().join(id).join("icon.png")).ok());
         let tex = bytes
             .and_then(|b| ImageReader::new(Cursor::new(b)).with_guessed_format().ok())
@@ -484,7 +520,8 @@ impl AppUi {
                 if x0 + f <= sheet.width() && y0 + f <= sheet.height() {
                     let sub = image::imageops::crop_imm(sheet, x0, y0, f, f).to_image();
                     let n = f as usize;
-                    let mut buf = vec![0u32; n * n];
+                    if self.rt_buf.len() < n * n { self.rt_buf.resize(n * n, 0); }
+                    let buf = &mut self.rt_buf[..n * n];
                     for (i, p) in sub.pixels().enumerate() {
                         let [r, g, b, a] = p.0;
                         let pr = (r as u32 * a as u32 + 127) / 255;
@@ -500,7 +537,7 @@ impl AppUi {
                         let cy = m.anchor[1] as f32 + ry;
                         let pk = (n as f32 / 256.0 * 1.15 * self.settings.pointer_size as f32 / 100.0).clamp(0.45, 2.0);
                         let custom_sp = if eff_ptr == "custom" { self.ptr_cache.scaled(pk, false) } else { None };
-                        crate::rig_gl::draw_pointer(&mut buf, n, cx, cy, pk, eff_ptr, custom_sp, false);
+                        crate::rig_gl::draw_pointer(buf, n, cx, cy, pk, eff_ptr, custom_sp, false);
                     }
                     let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n * n * 4) };
                     let ci = ColorImage::from_rgba_premultiplied([n, n], bytes);
@@ -526,8 +563,9 @@ impl Drop for AppUi {
 impl eframe::App for AppUi {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_external();
+        self.poll_icons(ctx);
         // Ngừng dựng preview GPU khi cửa sổ đang thu nhỏ hoặc bị cửa sổ khác che kín hoàn toàn (~0% CPU/GPU)
-        if !settings_window_visible(ctx) {
+        if !settings_window_visible(ctx, &mut self.self_hwnd) {
             ctx.request_repaint_after(Duration::from_millis(500));
             return;
         }
@@ -1225,21 +1263,25 @@ fn pill_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {
     resp.clicked()
 }
 
-fn settings_window_visible(ctx: &egui::Context) -> bool {
+fn settings_window_visible(ctx: &egui::Context, cached: &mut HWND) -> bool {
     if ctx.input(|i| i.viewport().minimized == Some(true)) { return false; }
     let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
     unsafe {
-        let mut found = HWND::default();
-        extern "system" fn find_cb(h: HWND, l: LPARAM) -> BOOL {
-            let mut pid = 0u32;
-            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
-            if pid == std::process::id() && unsafe { IsWindowVisible(h).as_bool() } {
-                unsafe { *(l.0 as *mut HWND) = h; }
-                return BOOL(0);
+        if cached.is_invalid() || !IsWindow(Some(*cached)).as_bool() {
+            let mut found = HWND::default();
+            extern "system" fn find_cb(h: HWND, l: LPARAM) -> BOOL {
+                let mut pid = 0u32;
+                unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+                if pid == std::process::id() && unsafe { IsWindowVisible(h).as_bool() } {
+                    unsafe { *(l.0 as *mut HWND) = h; }
+                    return BOOL(0);
+                }
+                BOOL(1)
             }
-            BOOL(1)
+            let _ = EnumWindows(Some(find_cb), LPARAM(&raw mut found as isize));
+            *cached = found;
         }
-        let _ = EnumWindows(Some(find_cb), LPARAM(&raw mut found as isize));
+        let found = *cached;
         if found.is_invalid() { return true; }
         if IsIconic(found).as_bool() || !IsWindowVisible(found).as_bool() { return false; }
         if focused { return true; }

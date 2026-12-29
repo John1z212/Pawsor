@@ -569,8 +569,8 @@ void main(){
   float b=dot(oc,uRd), c=dot(oc,oc)-1.72*1.72, disc=b*b-c;
   if(disc<0.){ fragColor=vec4(0.,1.,0.,0.); return; }
   float sq=sqrt(disc), t=max(1.8,-b-sq), tMax=min(6.0,-b+sq), d=1., near=1.;
-  for(int i=min(0,int(uTime));i<64;i++){ d=map(ro+uRd*t); near=min(near,d); if(d<.001||t>tMax) break; t+=d*.94; }
-  if(d>=.001){
+  for(int i=min(0,int(uTime));i<64;i++){ d=map(ro+uRd*t); near=min(near,d); if(d<.0015||t>tMax) break; t+=d*.96; }
+  if(d>=.0015){
     float nearPx = near * uRes.x / (2. * HALF);
     fragColor = vec4(0., clamp(nearPx / 24., 0., 1.), 0., 0.);
     return;
@@ -1125,17 +1125,21 @@ void main(){
                : (sk == 2 ? vec3(.18,.19,.22)
                : (sk == 1 ? vec3(.58,.26,.11) : vec3(.30,.30,.34))))))))));
   if(c.a >= .05){
+    const vec2 DIRS8[8] = vec2[8](
+      vec2(1.0, 0.0), vec2(.9239, .3827), vec2(.7071, .7071), vec2(.3827, .9239),
+      vec2(0.0, 1.0), vec2(-.3827, .9239), vec2(-.7071, .7071), vec2(-.9239, .3827)
+    );
+    const vec2 DIRS4[4] = vec2[4](vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0));
     float e = 0.;
     for(int i=0;i<8;i++){
-      float k = float(i) * .3927; vec2 o = vec2(cos(k), sin(k)) * uR;
+      vec2 o = DIRS8[i] * uR;
       float a = texture(uImg, (px + o) / uS).a, b = texture(uImg, (px - o) / uS).a;
       if(a > .05 && b > .05) e = max(e, a + b - 2. * c.a);
     }
     // Khử răng cưa mượt ngay sát mép trong thân model bằng cách kiểm tra 4 hướng lân cận
     float outMin = 24.0;
     for(int i=0;i<4;i++){
-      float k = float(i) * 1.5708;
-      vec4 nb = texture(uImg, (px + vec2(cos(k), sin(k))) / uS);
+      vec4 nb = texture(uImg, (px + DIRS4[i]) / uS);
       if(nb.a < .05) outMin = min(outMin, nb.g * 24.0);
     }
     vec3 bodyCol = mix(c.rgb, lineCol, smoothstep(.024, .042, e));
@@ -1356,11 +1360,36 @@ unsafe fn save_cached_prog(gl: &glow::Context, p: glow::Program, path: &std::pat
     out.extend_from_slice(b"PWSB");
     out.extend_from_slice(&bin.format.to_le_bytes());
     out.extend_from_slice(&bin.buffer);
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    static TMP_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
     if std::fs::write(&tmp, &out).is_ok() {
         let _ = std::fs::rename(&tmp, path);
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+/// Biên dịch ngầm trước các model mặc định chưa có file cache nhị phân trên đĩa (chạy chậm rãi trên luồng riêng),
+/// để lần đầu người dùng bấm đổi sang bất kỳ thú cưng nào trong Cài đặt cũng mượt tức thì (~5 ms), không bị khựng 1 nhịp!
+pub fn prewarm_shader_cache_bg(skip_skin: Option<i32>, delay_ms: u64) {
+    std::thread::Builder::new().name("shader-prewarm".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        let Some((_wgl, gl)) = (unsafe { WglOwner::new() }) else { return };
+        if !unsafe { supports_program_binary(&gl) } { return; }
+        for &sk in &[0usize, 1, 2, 3, 6, 7, 8, 9, 10] {
+            if skip_skin == Some(sk as i32) { continue; }
+            let src = sdf_source_for_skin(sk);
+            let tag = format!("sdf_s{sk}");
+            if let Some(path) = unsafe { cache_path_for(&gl, &tag, &src) } {
+                if path.exists() { continue; }
+            }
+            if let Some(prog) = unsafe { compile_prog_cached(&gl, &tag, &src) } {
+                unsafe { gl.delete_program(prog); }
+            }
+            // Nhường CPU/GPU giữa các model để không bao giờ gây giật cho các ứng dụng người dùng đang chạy
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
+    }).ok();
 }
 
 unsafe fn compile_prog_cached(gl: &glow::Context, tag: &str, fs: &str) -> Option<glow::Program> {
@@ -1930,9 +1959,16 @@ impl Drop for GpuRig {
 // ---- Vẽ hiệu ứng 2D comic AA trực tiếp lên buffer (không cần cấp phát bộ nhớ) ----
 struct Painter<'a> { px: &'a mut [u32], n: usize, scale: f32, bgra: bool, behind: bool }
 
+thread_local! {
+    static FX_POOL: std::cell::RefCell<Vec<Vec<u32>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl<'a> Painter<'a> {
     fn draw_behind(&mut self, f: impl FnOnce(&mut Painter<'_>)) {
-        let mut tmp = vec![0u32; self.n * self.n];
+        let need = self.n * self.n;
+        let mut tmp = FX_POOL.with(|p| p.borrow_mut().pop()).unwrap_or_default();
+        tmp.clear();
+        tmp.resize(need, 0);
         let mut sub = Painter { px: &mut tmp, n: self.n, scale: self.scale, bgra: self.bgra, behind: false };
         f(&mut sub);
         for (dst, &src) in self.px.iter_mut().zip(tmp.iter()) {
@@ -1950,6 +1986,10 @@ impl<'a> Painter<'a> {
                 (da + (sa * inv) / 255).min(255) as u8,
             ]);
         }
+        FX_POOL.with(|p| {
+            let mut v = p.borrow_mut();
+            if v.len() < 2 { v.push(tmp); }
+        });
     }
 
     #[inline]

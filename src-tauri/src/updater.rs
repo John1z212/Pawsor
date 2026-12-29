@@ -255,6 +255,30 @@ pub fn apply_update(target: &Path, staged: &Path) {
     let _ = Command::new(target).spawn();
 }
 
+pub fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+const NOTIFY_COOLDOWN_SECS: u64 = 24 * 3600;
+
+/// Chỉ hiện thông báo Windows tối đa 1 lần mỗi 24 giờ cho cùng 1 phiên bản mới (chống làm phiền nếu người dùng tắt bật app nhiều lần trong ngày).
+pub fn should_notify_update(dir: &Path, tag: &str, now_secs: u64) -> bool {
+    let Ok(raw) = fs::read_to_string(dir.join("last_update_notify.txt")) else {
+        return true;
+    };
+    let mut lines = raw.lines().map(str::trim);
+    let prev_tag = lines.next().unwrap_or("");
+    let prev_ts = lines.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    prev_tag != tag.trim() || now_secs.saturating_sub(prev_ts) >= NOTIFY_COOLDOWN_SECS
+}
+
+pub fn mark_update_notified(dir: &Path, tag: &str, now_secs: u64) {
+    let _ = fs::create_dir_all(dir);
+    let _ = fs::write(dir.join("last_update_notify.txt"), format!("{}\n{now_secs}", tag.trim()));
+}
+
 /// Dọn file `.old`, `.new` và file helper tạm trong `%TEMP%` còn sót sau lần tự cập nhật trước.
 pub fn cleanup_leftovers() {
     if let Ok(exe) = std::env::current_exe() {
@@ -332,6 +356,22 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"NEW_BINARY");
         assert!(!staged.exists());
         assert!(!backup_path(&target).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notify_throttle_respects_tag_and_24h_cooldown() {
+        let dir = std::env::temp_dir().join(format!("pawsor-notify-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(should_notify_update(&dir, "v1.8.2", 1_000_000));
+        mark_update_notified(&dir, "v1.8.2", 1_000_000);
+        // Cùng bản mới trong vòng 24 giờ -> không spam lại
+        assert!(!should_notify_update(&dir, "v1.8.2", 1_000_000 + 3600));
+        // Sang bản mới hơn -> thông báo ngay
+        assert!(should_notify_update(&dir, "v1.9.0", 1_000_000 + 3600));
+        // Sau 24 giờ vẫn chưa cập nhật -> nhắc nhẹ 1 lần nữa
+        assert!(should_notify_update(&dir, "v1.8.2", 1_000_000 + NOTIFY_COOLDOWN_SECS));
         let _ = fs::remove_dir_all(&dir);
     }
 }

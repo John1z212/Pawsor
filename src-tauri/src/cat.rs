@@ -53,9 +53,9 @@ struct Overlay {
     sheets: Option<Sheets>, pending: Option<Sheets>, load_id: Arc<AtomicU64>, load_tx: Sender<Loaded>, load_rx: Receiver<Loaded>,
     gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>, ptr_cursor: Option<HCURSOR>,
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
-    look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_real: bool,
+    look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_hcur_shape: Shape, last_hcur_replaced: bool, last_hcur_precise: bool, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
-    left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
+    left: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, in_fullscreen: bool, fullscreen: bool, dpi: u32,
     pet_pos: (f32, f32), pet_vel: (f32, f32), chase_active: bool,
     yaw: f32, look_yaw: f32, look_yaw_vel: f32, look_roll: f32, look_roll_vel: f32, turn_rate_smooth: f32,
     trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
@@ -91,8 +91,8 @@ impl Overlay {
         let data_dir = models.parent().map(PathBuf::from).unwrap_or_else(|| models.clone());
         Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None, ptr_cursor: None,
-            brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_real: false, shown: None, visible: false, clip: "",
-            left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
+            brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_hcur_shape: Shape::Normal, last_hcur_replaced: false, last_hcur_precise: false, last_real: false, shown: None, visible: false, clip: "",
+            left: false, swap_btn: GetSystemMetrics(SM_SWAPBUTTON) != 0, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, in_fullscreen: false, fullscreen: false, dpi,
             pet_pos: (pt.x as f32, pt.y as f32), pet_vel: (0.0, 0.0), chase_active: false,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., look_yaw_vel: 0., look_roll: 0., look_roll_vel: 0., turn_rate_smooth: 0.,
             trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
@@ -380,7 +380,7 @@ impl Overlay {
             let m = r.data.mouse;
             if m.usFlags.0 & 1 == 0 { self.raw.0 += m.lLastX; self.raw.1 += m.lLastY; }
             let (flags, data) = (m.Anonymous.Anonymous.usButtonFlags, m.Anonymous.Anonymous.usButtonData);
-            let (l, r) = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { (Btn::Right, Btn::Left) } else { (Btn::Left, Btn::Right) };
+            let (l, r) = if self.swap_btn { (Btn::Right, Btn::Left) } else { (Btn::Left, Btn::Right) };
             for (i, b) in [l, r, Btn::Middle, Btn::Back, Btn::Forward].into_iter().enumerate() {
                 if flags >> (i * 2) & 1 == 1 { if b == Btn::Left { self.left = true; } self.event(Ev::Down(b)); }
                 if flags >> (i * 2) & 2 == 2 { if b == Btn::Left { self.left = false; } self.event(Ev::Up(b)); }
@@ -473,7 +473,7 @@ impl Overlay {
         self.pos = pos;
 
         // lỡ mất tín hiệu nhả chuột (cửa sổ quyền admin) thì tự nhả
-        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        let key = if self.swap_btn { VK_RBUTTON } else { VK_LBUTTON };
         if self.left && GetAsyncKeyState(key.0 as i32) >= 0 { self.left = false; self.event(Ev::Up(Btn::Left)); }
 
         let dt = now.saturating_sub(self.last_step).clamp(1, 100) as f32 / 1000.;
@@ -526,27 +526,40 @@ impl Overlay {
             (pos, step_dist, false)
         };
 
-        let is = |id| LoadCursorW(None, id).is_ok_and(|c| c == ci.hCursor);
-        let shape = if is(IDC_WAIT) || is(IDC_APPSTARTING) { Shape::Busy } else if is(IDC_HAND) { Shape::Hand } else if is(IDC_NO) { Shape::No } else { Shape::Normal };
-        let file_drag = self.left && FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool());
-        let lpos = (draw_pos.0 * 96 / self.dpi.max(96) as i32, draw_pos.1 * 96 / self.dpi.max(96) as i32);
-        let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag, allow_idle_play: !self.last_real });
-        if let Some(s) = snd { self.play(s); }
-
         let over = GetAncestor(WindowFromPoint(ci.ptScreenPos), GA_ROOT);
-        let slow = now - self.checked >= 1000 || RELOADED.swap(false, Relaxed);
+        let reloaded = RELOADED.swap(false, Relaxed);
+        let slow = now - self.checked >= 1000 || reloaded;
+        if reloaded { self.last_hcur = HCURSOR::default(); }
         if slow || over != self.over {
-            self.fullscreen = self.s.pause_fullscreen && fullscreen_at(ci.ptScreenPos);
+            self.in_fullscreen = fullscreen_at(ci.ptScreenPos);
+            self.fullscreen = self.s.pause_fullscreen && self.in_fullscreen;
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             self.over = over;
         }
         if slow {
             self.checked = now;
+            self.swap_btn = GetSystemMetrics(SM_SWAPBUTTON) != 0;
             if self.look != Look::Native && cursor::arrow_hotspot() != self.hot { let l = self.look; self.look = Look::Native; self.look(l); }
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(MonitorFromPoint(ci.ptScreenPos, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            if dx != self.dpi { self.dpi = dx; self.sync_pointer(); self.load(); } // shortcut: qua màn hình khác tỉ lệ thì nạp lại ảnh (mất vài giây), nên nhớ đệm nếu có người dùng 2 màn hình lệch tỉ lệ
+            if dx != self.dpi { self.dpi = dx; self.sync_pointer(); self.load(); }
         }
+
+        // Chỉ phân loại HCURSOR (gọi LoadCursorW / GetIconInfo) khi con trỏ hệ thống thực sự đổi handle -> tiết kiệm ~18 syscall/khung hình!
+        if ci.hCursor != self.last_hcur {
+            self.last_hcur = ci.hCursor;
+            let is = |id| LoadCursorW(None, id).is_ok_and(|c| c == ci.hCursor);
+            self.last_hcur_kind = classify_blank_cursor(ci.hCursor);
+            self.last_hcur_shape = if is(IDC_WAIT) || is(IDC_APPSTARTING) { Shape::Busy } else if is(IDC_HAND) { Shape::Hand } else if is(IDC_NO) { Shape::No } else { Shape::Normal };
+            self.last_hcur_replaced = self.last_hcur_kind == BlankKind::PawsorBlank
+                || [IDC_ARROW, IDC_WAIT, IDC_UPARROW, IDC_NO, IDC_HAND, IDC_APPSTARTING, PCWSTR(32651 as _)].into_iter().any(is);
+            self.last_hcur_precise = [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
+        }
+        let shape = self.last_hcur_shape;
+        let file_drag = self.left && FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool());
+        let lpos = (draw_pos.0 * 96 / self.dpi.max(96) as i32, draw_pos.1 * 96 / self.dpi.max(96) as i32);
+        let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag, allow_idle_play: !self.last_real });
+        if let Some(s) = snd { self.play(s); }
 
         // xoay mượt góc điểm bấm quanh chấm chuột theo hướng mặt (360° liên tục cho GPU, 8 hướng cho sprite)
         let target = if self.rt_skin.is_some() { pose.want_yaw } else { pose.dir as f32 * std::f32::consts::FRAC_PI_4 };
@@ -571,24 +584,15 @@ impl Overlay {
         let eff_ptr = if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() };
         let use_native_ptr = eff_ptr == "off";
         let covered = band_above || above;
-        // Phân loại con trỏ trống: của Pawsor (hotspot đúng tỉ lệ 7:23) vs app cố ý giấu chuột bằng con trỏ trong suốt
-        if ci.hCursor != self.last_hcur {
-            self.last_hcur = ci.hCursor;
-            self.last_hcur_kind = classify_blank_cursor(ci.hCursor);
-        }
         let app_blank = self.last_hcur_kind == BlankKind::AppBlank;
-        // Chữ I, kéo giãn (khi bật keep_shapes) VÀ mọi con trỏ riêng có hình của app ngoài (bàn tay Maps/Figma, cọ vẽ...) đều là con trỏ thật
-        let replaced_sys = self.last_hcur_kind == BlankKind::PawsorBlank
-            || [IDC_ARROW, IDC_WAIT, IDC_UPARROW, IDC_NO, IDC_HAND, IDC_APPSTARTING, PCWSTR(32651 as _)].into_iter().any(is);
-        let precise_sys = [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
-        let raw_real = !app_blank && is_real_cursor(!ci.hCursor.is_invalid(), replaced_sys, precise_sys, self.s.keep_shapes);
+        let raw_real = !app_blank && is_real_cursor(!ci.hCursor.is_invalid(), self.last_hcur_replaced, self.last_hcur_precise, self.s.keep_shapes);
         let showing = ci.flags.0 & CURSOR_SHOWING.0 != 0;
         let mouse_still = now.saturating_sub(self.moved) >= 180;
         let real = resolve_real_cursor(raw_real, self.last_real, showing, !ci.hCursor.is_invalid(), app_blank, mouse_still);
         self.last_real = real;
         // Ẩn pet sau 450 ms khi app cố ý đặt con trỏ trong suốt (video/game `cursor: none`)
         // hoặc khi hệ thống giấu con trỏ trong app toàn màn hình (không ẩn vì tính năng "Hide pointer while typing" ở cửa sổ thường).
-        let hide_signal = app_blank || (!showing && fullscreen_at(ci.ptScreenPos));
+        let hide_signal = app_blank || (!showing && self.in_fullscreen);
         let cursor_hidden = hide_signal && !real;
         let hide_for_cursor = if cursor_hidden {
             let since = *self.hidden_since.get_or_insert(now);
@@ -650,10 +654,6 @@ impl Overlay {
 
         let ptr_style = if !self.s.chase && !use_native_ptr && !real { Some(eff_ptr) } else { None };
         let ptr_k = dpi_s * (self.s.pointer_size as f32 / 100.);
-        // Lấy sẵn ảnh con trỏ đã thu nhỏ từ bộ đệm (không giải mã hay thu nhỏ lại ở mỗi khung hình)
-        let custom_sp: Option<ScaledPointer> = if ptr_style == Some("custom") {
-            self.ptr_cache.scaled(ptr_k, true).cloned()
-        } else { None };
         let (ox, oy) = if self.s.chase {
             (0, 0)
         } else if self.dodge > 0.001 {
@@ -717,7 +717,9 @@ impl Overlay {
                 if !self.s.pet_name.is_empty() && matches!(pose.clip, "idle" | "sit") {
                     crate::rig_gl::draw_name_tag(&mut canvas.rt_buf, cat_n, &self.s.pet_name, true);
                 }
-                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref())));
+                // Mượn trực tiếp ảnh con trỏ đã thu nhỏ trong ptr_cache (0 clone, 0 cấp phát heap mỗi khung hình!)
+                let custom_sp = if ptr_style == Some("custom") { self.ptr_cache.scaled(ptr_k, true) } else { None };
+                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp)));
             }
             let settling = gpu.is_settling();
             if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); }
@@ -778,6 +780,7 @@ impl Overlay {
         let dot_hot = ptr_style.map(|_| ptr_hot);
         let next = (frame as *const Frame, dot_hot, (at.x, at.y));
         if let Some(canvas) = &mut self.canvas {
+            let custom_sp = if ptr_style == Some("custom") { self.ptr_cache.scaled(ptr_k, true) } else { None };
             if has_fx || show_tag {
                 let cat_n = canvas.cat_n;
                 canvas.rt_buf.fill(0);
@@ -788,13 +791,13 @@ impl Overlay {
                 if show_tag {
                     crate::rig_gl::draw_name_tag(&mut canvas.rt_buf, cat_n, &self.s.pet_name, true);
                 }
-                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref())));
+                canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp)));
                 self.shown = None;
             } else {
                 match self.shown {
                     Some(s) if s == next => {}
                     Some((f, d, _)) if (f, d) == (next.0, next.1) => { let _ = UpdateLayeredWindow(self.hwnd, None, Some(&at), None, None, None, COLORREF(0), None, ULW_ALPHA); }
-                    _ => canvas.present(self.hwnd, frame, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref()))),
+                    _ => canvas.present(self.hwnd, frame, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp))),
                 }
                 self.shown = Some(next);
             }
@@ -827,6 +830,7 @@ impl Overlay {
         }
         self.look = want;
         self.hot = cursor::arrow_hotspot();
+        self.last_hcur = HCURSOR::default();
     }
     /// Luồng riêng siêu nhẹ chỉ bơm GetMessageW cho WH_MOUSE_LL: giữ JoinHandle và chờ luồng cũ thoát hẳn trước khi tạo mới.
     fn start_wheel_hook(&mut self) {
@@ -915,8 +919,16 @@ unsafe fn fullscreen_at(p: POINT) -> bool {
     if r.left > m.left || r.top > m.top || r.right < m.right || r.bottom < m.bottom || GetWindowLongW(w, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 { return false; }
     let mut name = [0u16; 64];
     let n = GetClassNameW(w, &mut name) as usize;
-    // nền desktop, Alt+Tab, Task View cũng phủ kín màn hình nhưng không phải app
-    !["Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow", "ForegroundStaging", "MultitaskingViewFrame"].contains(&String::from_utf16_lossy(&name[..n]).as_str())
+    // nền desktop, Alt+Tab, Task View cũng phủ kín màn hình nhưng không phải app (so sánh trực tiếp UTF-16, 0 cấp phát heap!)
+    !is_desktop_shell_class(&name[..n])
+}
+
+fn is_desktop_shell_class(cls: &[u16]) -> bool {
+    const SHELL: [&str; 6] = [
+        "Progman", "WorkerW", "Windows.UI.Core.CoreWindow",
+        "XamlExplorerHostIslandWindow", "ForegroundStaging", "MultitaskingViewFrame",
+    ];
+    SHELL.iter().any(|s| cls.len() == s.len() && cls.iter().zip(s.bytes()).all(|(&u, b)| u == b as u16))
 }
 
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -941,7 +953,7 @@ extern "system" fn wheel_hook_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 fn ptr_pad(dpi: u32) -> usize { (48.0 * dpi as f32 / 96.0).ceil() as usize }
 
-struct Canvas { dc: HDC, bmp: HBITMAP, old: HGDIOBJ, bits: *mut u32, n: usize, cat_n: usize, pad: usize, rt_buf: Vec<u32> }
+struct Canvas { dc: HDC, bmp: HBITMAP, old: HGDIOBJ, bits: *mut u32, n: usize, cat_n: usize, pad: usize, rt_buf: Vec<u32>, dirty_margins: bool }
 
 impl Canvas {
     unsafe fn new(cat_n: usize, pad: usize) -> Option<Canvas> {
@@ -951,7 +963,9 @@ impl Canvas {
         let bmp = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
         let dc = CreateCompatibleDC(None);
         let old = SelectObject(dc, bmp.into());
-        Some(Canvas { dc, bmp, old, bits: bits.cast(), n, cat_n, pad, rt_buf: vec![0u32; cat_n * cat_n] })
+        let px = std::slice::from_raw_parts_mut(bits as *mut u32, n * n);
+        px.fill(0);
+        Some(Canvas { dc, bmp, old, bits: bits.cast(), n, cat_n, pad, rt_buf: vec![0u32; cat_n * cat_n], dirty_margins: false })
     }
 
     unsafe fn present(&mut self, hwnd: HWND, f: &Frame, at: POINT, ptr: Option<PtrDraw<'_>>) {
@@ -959,18 +973,23 @@ impl Canvas {
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
         px.fill(0);
         f.draw_at(px, self.n, self.pad, self.pad);
+        self.dirty_margins = ptr.is_some();
         self.present_raw(hwnd, at, ptr);
     }
 
     unsafe fn present_gpu(&mut self, hwnd: HWND, at: POINT, ptr: Option<PtrDraw<'_>>) {
         let _ = GdiFlush();
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
-        px.fill(0);
+        // Nếu khung trước và khung này đều không vẽ con trỏ ra vùng lề pad -> bỏ qua xóa trắng lề (~65% băng thông RAM!)
+        if self.dirty_margins || ptr.is_some() {
+            px.fill(0);
+        }
         for y in 0..self.cat_n {
             let dst = (y + self.pad) * self.n + self.pad;
             let src = y * self.cat_n;
             px[dst..dst + self.cat_n].copy_from_slice(&self.rt_buf[src..src + self.cat_n]);
         }
+        self.dirty_margins = ptr.is_some();
         self.present_raw(hwnd, at, ptr);
     }
 
@@ -1143,5 +1162,15 @@ mod tests {
         assert!(!should_accept_hook_wheel(1000, 980, 0));
         assert!(!should_accept_hook_wheel(1000, 0, 990));
         assert!(should_accept_hook_wheel(1050, 1000, 1000));
+    }
+
+    #[test]
+    fn desktop_shell_class_matches_utf16_without_alloc() {
+        let u16s = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert!(is_desktop_shell_class(&u16s("Progman")));
+        assert!(is_desktop_shell_class(&u16s("WorkerW")));
+        assert!(is_desktop_shell_class(&u16s("XamlExplorerHostIslandWindow")));
+        assert!(!is_desktop_shell_class(&u16s("Chrome_WidgetWin_1")));
+        assert!(!is_desktop_shell_class(&[]));
     }
 }

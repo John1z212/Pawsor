@@ -9,14 +9,16 @@ mod rig_gl;
 mod settings;
 mod sound;
 mod ui;
+mod updater;
 
 use settings::Settings;
-use std::{cell::RefCell, os::windows::process::CommandExt, path::PathBuf, process::{Child, Command}, sync::atomic::Ordering};
+use std::{cell::RefCell, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Child, Command}, sync::atomic::Ordering};
 use windows::{core::*, Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Registry::*, Threading::{CreateMutexW, CREATE_NO_WINDOW}}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 pub const WM_OPEN_SETTINGS: u32 = WM_APP + 1;
 pub const WM_RELOAD: u32 = WM_APP + 2;
 const WM_TOGGLE: u32 = WM_APP + 3;
+pub const WM_QUIT_DAEMON: u32 = WM_APP + 4;
 const WM_TRAY: u32 = WM_APP + 10;
 const ID_TOGGLE: usize = 101;
 const ID_OPEN: usize = 102;
@@ -174,6 +176,7 @@ extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_OPEN_SETTINGS => { DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(); }); return LRESULT(0); }
         WM_RELOAD => { DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.reload(); }); return LRESULT(0); }
         WM_TOGGLE => { DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.toggle(); }); return LRESULT(0); }
+        WM_QUIT_DAEMON => { unsafe { PostQuitMessage(0); } return LRESULT(0); }
         WM_TRAY => {
             match l.0 as u32 {
                 WM_LBUTTONUP => DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(); }),
@@ -211,6 +214,11 @@ extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, target, staged] = &args[..] {
+        if flag == "--apply-update" {
+            return updater::apply_update(Path::new(target), Path::new(staged));
+        }
+    }
     if let [_, flag, val] = &args[..] {
         if flag == "--watchdog" { return cursor::watchdog(val.parse().unwrap_or(0)); }
         if flag == "--settings" { return ui::run(data_dir(), val != "0"); }
@@ -242,6 +250,7 @@ fn main() {
     }));
 
     cursor::restore();
+    updater::cleanup_leftovers();
     if let Ok(exe) = std::env::current_exe() {
         let _ = Command::new(exe).args(["--watchdog", &std::process::id().to_string()]).spawn();
     }

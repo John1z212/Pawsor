@@ -62,7 +62,7 @@ pub fn clip_spec(name: &str) -> ClipSpec {
         "hold" => ClipSpec { ms: 700, looped: true, fx: "hold" },
         "file" => ClipSpec { ms: 620, looped: true, fx: "file" },
         "drag" => ClipSpec { ms: 620, looped: true, fx: "yarn" },
-        "roll" => ClipSpec { ms: 480, looped: true, fx: "roll" },
+        "roll" => ClipSpec { ms: 560, looped: true, fx: "roll" },
         "meow" => ClipSpec { ms: 900, looped: false, fx: "meow" },
         "purr" => ClipSpec { ms: 1100, looped: true, fx: "purr" },
         "dizzy" => ClipSpec { ms: 2600, looped: false, fx: "dizzy" },
@@ -91,6 +91,8 @@ fn bump(a: f32, b: f32, x: f32) -> f32 {
     if x > a && x < b { ((x - a) / (b - a) * PI).sin().powi(2) } else { 0.0 }
 }
 fn lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+fn wrap_ang(a: f32) -> f32 { (a + PI).rem_euclid(TAU) - PI }
+fn lerp_ang(a: f32, b: f32, k: f32) -> f32 { a + wrap_ang(b - a) * k }
 fn lerp3(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] { [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)] }
 
 pub fn mix(a: &Pose3D, b: &Pose3D, k: f32) -> Pose3D {
@@ -105,7 +107,7 @@ pub fn mix(a: &Pose3D, b: &Pose3D, k: f32) -> Pose3D {
         tail, grump: lerp(a.grump, b.grump, k), blink: lerp(a.blink, b.blink, k),
         eye: if k < 0.5 { a.eye } else { b.eye },
         open: lerp(a.open, b.open, k), blush: lerp(a.blush, b.blush, k), ear: lerp(a.ear, b.ear, k),
-        rx: lerp(a.rx, b.rx, k), ry: lerp(a.ry, b.ry, k), rz: lerp(a.rz, b.rz, k),
+        rx: lerp_ang(a.rx, b.rx, k), ry: lerp_ang(a.ry, b.ry, k), rz: lerp_ang(a.rz, b.rz, k),
         piv: lerp(a.piv, b.piv, k), lift: lerp(a.lift, b.lift, k), shadow: lerp(a.shadow, b.shadow, k),
         morph: lerp(a.morph, b.morph, k), fan: lerp(a.fan, b.fan, k),
     }
@@ -560,8 +562,8 @@ impl PoseBlender {
                 self.vel_h[i] = clamp_v((self.last.h[i] - self.prev.h[i]) * inv);
             }
             self.vel_lift = clamp_v((self.last.lift - self.prev.lift) * inv);
-            self.vel_rx = clamp_v((self.last.rx - self.prev.rx) * inv);
-            self.vel_rz = clamp_v((self.last.rz - self.prev.rz) * inv);
+            self.vel_rx = clamp_v(wrap_ang(self.last.rx - self.prev.rx) * inv);
+            self.vel_rz = clamp_v(wrap_ang(self.last.rz - self.prev.rz) * inv);
             self.from = self.last;
             self.clip = clip;
             self.skin_key = sk;
@@ -1671,13 +1673,14 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Capybara: Ngâm mình thư giãn trong bồn gỗ suối nước nóng Onsen bập bềnh + bốc hơi + thả quýt!
+            // Capybara: Ngâm bồn gỗ suối nước nóng Onsen XOÁY NƯỚC XOAY VÒNG 360° (ry = a) siêu chill + 2 quả quýt trôi xoay quanh!
             let mut p = sit();
             p.c[1] -= 0.12; p.p[1] -= 0.10; p.h[1] -= 0.10;
-            p.lift = 0.04 + 0.05 * a.sin();
-            p.rz = 0.10 * a.sin();
-            p.hr = -0.06 * a.sin();
-            p.eye = 2.0; p.blush = 0.95; p.fan = 0.12 * a.sin().abs(); p.morph = 1.0;
+            p.lift = 0.05 + 0.03 * (a * 2.0).sin();
+            p.ry = a;
+            p.rz = 0.07 * a.sin();
+            p.hr = -0.05 * a.sin();
+            p.eye = 2.0; p.blush = 0.95; p.fan = 0.14 * (a * 2.0).sin().abs(); p.morph = 1.0;
             p
         }
         "hop" => {
@@ -1888,16 +1891,16 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Corgi: LƯỚT VÁN TRƯỢT SIÊU NGẦU! Nhún chân lượn qua lại, tai & lưỡi bay phấp phới trong gió!
+            // Corgi: LƯỚT VÁN TRƯỢT XOAY 360° (Kick-Spin ry = a)! Đứng nhún siêu ngầu, ván trượt 3D & mông bánh mì xoay tít cùng chiều lăn chuột!
             let mut p = stand();
             let carve = a.sin();
-            p.lift = 0.26 + 0.03 * (a * 2.0).sin().abs();
-            p.rz = 0.16 * carve;
-            p.ry = 0.14 * carve;
-            p.rx = -0.06;
+            p.lift = 0.28 + 0.025 * (a * 2.0).sin();
+            p.ry = a;
+            p.rz = 0.12 * carve;
+            p.rx = -0.07;
             p.c[1] -= 0.04; p.h[1] -= 0.03;
-            p.ear = 0.45 + 0.15 * carve.abs();
-            p.fan = 1.0; p.eye = 2.0; p.blush = 0.90; p.shadow = 0.85;
+            p.ear = 0.55 + 0.12 * carve.abs();
+            p.fan = 1.0; p.eye = 2.0; p.blush = 0.92; p.shadow = 0.80;
             p
         }
         "hop" => {
@@ -2326,21 +2329,22 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Red Panda cuộn tròn sát người thành quả bóng đuôi sọc xoay LIÊN TỤC 360° mượt mà (không hạ chân / nhảy lên xuống khi lăn liên tục; bước nhảy vào/ra tự động do PoseBlender tạo đà mượt!)
+            // Red Panda cuộn tròn sát người thành quả bóng đuôi sọc lăn nhào tới/lùi LIÊN TỤC 360° (rx = a) giữa lốc lá phong — không giật, không đảo vòng!
             let mut p = stand();
-            p.p = [0.0, 0.42, -0.07]; p.c = [0.0, 0.44, 0.07];
-            p.r = [0.335, 0.315];
-            p.h = [0.0, 0.42, 0.25]; p.hp = 0.88;
+            p.p = [0.0, 0.42, -0.05]; p.c = [0.0, 0.44, 0.06];
+            p.r = [0.34, 0.32];
+            p.h = [0.0, 0.40, 0.24]; p.hp = 0.92;
             p.legs = [
-                [[-0.14, 0.36, 0.10], [-0.12, 0.24, 0.26]], [[0.14, 0.36, 0.10], [0.12, 0.24, 0.26]],
-                [[-0.15, 0.34, -0.08], [-0.14, 0.22, 0.12]], [[0.15, 0.34, -0.08], [0.14, 0.22, 0.12]],
+                [[-0.14, 0.36, 0.10], [-0.12, 0.24, 0.24]], [[0.14, 0.36, 0.10], [0.12, 0.24, 0.24]],
+                [[-0.15, 0.34, -0.08], [-0.14, 0.22, 0.10]], [[0.15, 0.34, -0.08], [0.14, 0.22, 0.10]],
             ];
+            // Đuôi xù 5 khoang sọc quấn ôm sát vòng lưng quả bóng tạo thành cuộn tròn gọn khít!
             p.tail = [
-                [0.0, 0.42, -0.16], [0.06, 0.54, -0.30], [0.10, 0.68, -0.24],
-                [0.10, 0.76, -0.06], [0.08, 0.76, 0.12], [0.05, 0.68, 0.26], [0.02, 0.56, 0.34],
+                [0.0, 0.42, -0.15], [0.04, 0.54, -0.29], [0.06, 0.68, -0.23],
+                [0.06, 0.76, -0.05], [0.05, 0.75, 0.13], [0.03, 0.66, 0.26], [0.0, 0.54, 0.33],
             ];
-            p.piv = 0.44;
-            p.lift = 0.32 + 0.025 * (a * 2.0).sin();
+            p.piv = 0.45;
+            p.lift = 0.30 + 0.02 * (a * 2.0).sin();
             p.rx = a;
             p.eye = 2.0; p.blush = 0.92; p.shadow = 0.60;
             p
@@ -2626,15 +2630,29 @@ mod tests {
             let max_l = samples.iter().map(|s| s.lift).fold(f32::MIN, f32::max);
             assert!(max_l - min_l < 0.18, "skin {skin} roll bobs too much vertically ({min_l}..{max_l}) when scrolling continuously");
             // Nếu model quay trọn vòng 360° ở trục rx/ry/rz thì mỗi bước 10% phải quay đều >= 0.40 rad (không bị khựng đứng!)
+            let mut full_spin = false;
             for (axis, get) in [("rx", (|s: &Pose3D| s.rx) as fn(&Pose3D) -> f32), ("ry", |s| s.ry), ("rz", |s| s.rz)] {
                 let sweep = (get(&p1) - get(&p0)).abs();
                 if sweep > PI * 1.5 {
+                    full_spin = true;
                     for w in samples.windows(2) {
                         let d = (get(&w[1]) - get(&w[0])).abs();
                         assert!(d >= 0.40, "skin {skin} roll {axis} stalled mid-loop: step={d}");
                     }
                 }
             }
+            if matches!(skin as i32, 2 | 6 | 7 | 8 | 9 | 10) {
+                assert!(full_spin, "skin {skin} roll must perform a full continuous 360-degree spin");
+            }
         }
+        // Kiểm tra hồi quy lỗi đảo vòng khi bắt đầu cuộn ngược (t=0.97) hoặc dừng cuộn (t=0.75 -> idle):
+        // PoseBlender PHẢI đi cung ngắn nhất (lerp_ang), không bao giờ quay ngược 350°!
+        let mut rb = PoseBlender::new();
+        let _ = rb.step_for(9.0, "idle", 0.0, 0.016);
+        let (mid_up, _) = rb.step_for(9.0, "roll", 0.97, 0.05);
+        assert!(wrap(mid_up.rx).abs() < 0.35, "entering reverse roll must take shortest arc, got rx={}", mid_up.rx);
+        for i in 0..8 { let _ = rb.step_for(9.0, "roll", (0.75 + i as f32 * 0.01) % 1.0, 0.02); }
+        let (exit_p, _) = rb.step_for(9.0, "idle", 0.0, 0.05);
+        assert!(wrap(exit_p.rx) < 0.0, "exiting roll from 270° must finish shortest arc forward (negative wrapped angle), got {}", wrap(exit_p.rx));
     }
 }

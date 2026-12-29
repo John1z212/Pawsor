@@ -219,13 +219,24 @@ float mantaKittyD(vec3 p){
   return smin(smin(body, head, .045), min(ears, tail), .028) * sc;
 }
 // ---- 5 MODEL MỚI SIÊU CUTE (6=Capybara, 7=Corgi, 8=Lop Bunny, 9=Red Panda, 10=Axolotl) ----
-vec3 capyTangPos(){ return vec3(uScarf.x*.28, .355 + uFan*.46 + uScarf.y*.36, .04 + uScarf.z*.24); }
+vec3 capyTangLocal(vec3 h){
+  // Quả quýt trên đầu Capybara vừa trượt quán tính (uKOff[0]) vừa NGHIÊNG LĂN giữ thăng bằng 3D (uKOff[1])!
+  vec3 pos = vec3(uKOff[0].x * .38, .355 + uFan * .46 + uKOff[0].y * .42, .04 + uKOff[0].z * .34);
+  vec3 q = h - pos;
+  float rz = uKOff[1].x, rx = uKOff[1].y;
+  float cz = cos(rz), sz = sin(rz);
+  q = vec3(q.x * cz - q.y * sz, q.x * sz + q.y * cz, q.z);
+  float cx = cos(rx), sx = sin(rx);
+  q = vec3(q.x, q.y * cx - q.z * sx, q.y * sx + q.z * cx);
+  return q;
+}
 float capyTangFruitD(vec3 h){
-  vec3 q = h - capyTangPos();
-  return ell(q, vec3(.142, .114, .142));
+  vec3 q = capyTangLocal(h);
+  float sq = 1.0 + clamp(uKOff[1].z, -.14, .14);
+  return ell(q, vec3(.142 * sq, .114 / sq, .142 * sq));
 }
 float capyTangLeafD(vec3 h){
-  vec3 q = h - capyTangPos();
+  vec3 q = capyTangLocal(h);
   float stem = cone(q, vec3(0., .10, 0.), vec3(.012, .168, 0.), .015, .010);
   vec3 ql = q - vec3(.064, .150, .01);
   vec3 lr = vec3(ql.x*.94 + ql.y*.34, -ql.x*.34 + ql.y*.94, ql.z);
@@ -241,9 +252,9 @@ float corgiEarD(vec3 m){
 }
 float corgiTongueD(vec3 h){
   if(uFan < .12) return 9.0;
-  float wag = sin(uTime * 14.0) * .016 * uFan;
+  float wag = sin(uTime * 14.0) * .016 * uFan + uKOff[2].x * .08;
   float len = .075 + .065 * clamp(uFan, 0., 1.);
-  return cone(h, vec3(0., -.145, .30), vec3(wag, -.155 - len, .34), .044, .036);
+  return cone(h, vec3(0., -.145, .30), vec3(wag, -.155 - len + uKOff[2].y * .06, .34), .044, .036);
 }
 float corgiBandanaD(vec3 p){
   // Khăn rằn đỏ quấn cổ Corgi + tam giác trước ngực + nút thắt bay nhẹ theo lò xo uScarf
@@ -251,24 +262,25 @@ float corgiBandanaD(vec3 p){
   vec3 q = p - nc;
   vec2 tr = vec2(length(q.xz) - .23, q.y);
   float ring = length(tr * vec2(1., 1.15)) - .068;
-  float bib = cone(p, nc + vec3(0., -.02, .20), nc + vec3(uScarf.x*.22, -.24 + uScarf.y*.16, .27 + uScarf.z*.18), .145, .022);
-  float knot = cone(p, nc + vec3(0., .01, -.22), nc + vec3(uScarf.x*.45, -.05 + uScarf.y*.35, -.38 + uScarf.z*.38), .055, .024);
+  float bib = cone(p, nc + vec3(0., -.02, .20), nc + vec3(uScarf.x*.26, -.24 + uScarf.y*.18, .27 + uScarf.z*.20), .145, .022);
+  float knot = cone(p, nc + vec3(0., .01, -.22), nc + vec3(uScarf.x*.52, -.05 + uScarf.y*.38, -.38 + uScarf.z*.42), .055, .024);
   return smin(ring, min(bib, knot), .028);
 }
-float lopEarsD(vec3 h){
-  // Đôi tai thỏ cụp dài bông xốp uốn Bezier C-vô-cực bay phấp phới theo uFan & lò xo uScarf!
-  vec3 m = vec3(abs(h.x), h.yz);
-  float sgn = h.x < 0. ? -1. : 1.;
-  float fly = clamp(uFan * .95 + max(0., uScarf.y) * .75, 0., 1.25);
-  float sway = sin(uTime * 3.2) * .035 + uScarf.x * .26 * sgn;
-  vec3 A = vec3(.215, .24, -.02);
-  vec3 B = vec3(.41 + fly * .22 + sway * .4, .06 + fly * .24, -.03 + uScarf.z * .18);
-  vec3 C = vec3(.37 + fly * .38 + sway, -.33 + fly * .46, .03 + uScarf.z * .32);
-  vec2 res = sdBezier(m, A, B, C);
+float oneLopEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
+  // 1 bên tai cụp Bezier C-vô-cực với 2 đốt lò xo ĐỘC LẬP (midOff giữa tai, tipOff chóp tai) -> cua gấp tai ngoài văng rộng, tai trong ôm má!
+  float fly = clamp(uFan * .95 + max(0., midOff.y) * .85, 0., 1.32);
+  float flyTip = clamp(uFan * 1.05 + max(0., tipOff.y) * 1.05, 0., 1.45);
+  float sway = sin(uTime * 3.2 + side * .9) * .032;
+  vec3 A = vec3(side * .215, .24, -.02);
+  vec3 B = vec3(side * (.41 + fly * .22) + midOff.x * .38 + sway * .4, .06 + fly * .24 + midOff.y * .18, -.03 + midOff.z * .28);
+  vec3 C = vec3(side * (.37 + flyTip * .38) + tipOff.x * .58 + sway, -.33 + flyTip * .48 + tipOff.y * .24, .03 + tipOff.z * .44);
+  vec2 res = sdBezier(h, A, B, C);
   float u = res.y;
-  // Tai phình mềm hình giọt nước tròn mịn (không nhọn, không gập khúc)
   float r = .052 + .068 * sin(pow(u, .75) * 3.14159265) + .022 * smoothstep(.55, .95, u);
   return (res.x - r) * .86;
+}
+float lopEarsD(vec3 h){
+  return min(oneLopEarD(h, -1.0, uKOff[0], uKOff[1]), oneLopEarD(h, 1.0, uKOff[2], uKOff[3]));
 }
 float rpEarD(vec3 m){
   // Tai gấu trúc đỏ tròn bầu mập mạp, viền lông trắng
@@ -278,22 +290,26 @@ float rpEarD(vec3 m){
   return ell(r, vec3(.145, .170, .065));
 }
 float axolotlGillsD(vec3 h){
-  // 6 nhánh mang tua rua đặc trưng (3 bên trái, 3 bên phải) cong mềm Bezier rung rinh liên tục theo nước & lò xo!
-  vec3 m = vec3(abs(h.x), h.yz);
+  // 6 NHÁNH MANG TUA RUA HOÀN TOÀN ĐỘC LẬP (3 trái uKOff[0..2], 3 phải uKOff[3..5]) vẫy mềm & lệch pha theo lực cua!
   float flare = 1.0 + uFan * .28;
   float d = 9.0;
-  for(int i=0; i<3; i++){
-    float fi = float(i) - 1.0; // -1, 0, +1
-    float wave = sin(uTime * 3.8 + float(i) * 1.15) * .045;
-    float waveZ = cos(uTime * 3.2 + float(i) * 1.0) * .035;
-    vec3 A = vec3(.33, .04 + fi * .10, -.04);
-    vec3 B = vec3((.52 + abs(fi) * .02) * flare, .07 + fi * .18 + wave * .5 + uScarf.y * .18, -.10 + uScarf.z * .22);
-    vec3 C = vec3((.66 - abs(fi) * .03) * flare, .09 + fi * .26 + wave + uScarf.y * .32, -.16 + waveZ + uScarf.z * .40);
-    vec2 res = sdBezier(m, A, B, C);
-    // Tua rua gợn nhẹ dọc theo nhánh mang tạo cảm giác lông tơ mịn của axolotl!
-    float frill = .012 * sin(res.y * 18.0);
-    float r = (.036 + .022 * sin(res.y * 3.14159) + frill) * (1.0 + uFan * .14);
-    d = min(d, (res.x - r) * .85);
+  for(int s=0; s<2; s++){
+    float side = s == 0 ? -1.0 : 1.0;
+    for(int i=0; i<3; i++){
+      int idx = s * 3 + i;
+      vec3 dyn = uKOff[idx];
+      float fi = float(i) - 1.0;
+      float ph = uTime * 3.8 + float(i) * 1.15 + side * .65;
+      float wave = sin(ph) * .048;
+      float waveZ = cos(ph * .85) * .038;
+      vec3 A = vec3(side * .33, .04 + fi * .10, -.04);
+      vec3 B = vec3(side * (.52 + abs(fi) * .02) * flare + dyn.x * .26, .07 + fi * .18 + wave * .5 + dyn.y * .22, -.10 + dyn.z * .26);
+      vec3 C = vec3(side * (.66 - abs(fi) * .03) * flare + dyn.x * .46, .09 + fi * .26 + wave + dyn.y * .38, -.16 + waveZ + dyn.z * .46);
+      vec2 res = sdBezier(h, A, B, C);
+      float frill = .012 * sin(res.y * 18.0);
+      float r = (.036 + .022 * sin(res.y * 3.14159) + frill) * (1.0 + uFan * .14);
+      d = min(d, (res.x - r) * .85);
+    }
   }
   return d;
 }
@@ -301,38 +317,42 @@ float headD(vec3 h){
   int sk = int(uSkin + .5);
   vec3 m=vec3(abs(h.x),h.yz);
   if(sk == 10){
-    // Đầu Axolotl rộng tròn hơi dẹt kiểu kỳ nhông chibi + 6 nhánh mang tua rua
-    float d = ell(h, vec3(.40, .265, .33));
-    d = smin(d, ell(m - vec3(.21, -.06, .08), vec3(.19, .135, .17)), .09);
+    // Đầu Axolotl rộng tròn hơi dẹt + độ đàn hồi má nhẹ (uKOff[6]) + 6 nhánh mang tua rua độc lập
+    vec3 jg = uKOff[6];
+    float d = ell(h, vec3(.40 + jg.x*.08, .265 - jg.y*.08, .33));
+    d = smin(d, ell(m - vec3(.21, -.06 + jg.y*.04, .08), vec3(.19, .135, .17)), .09);
     return smin(d, axolotlGillsD(h), .032);
   }
   if(sk == 9){
-    // Đầu Red Panda: tròn bầu + 2 chỏm lông má phúng phính + mõm ngắn + tai tròn gấu-cáo
-    float d = ell(h, vec3(.385, .32, .34));
-    d = smin(d, ell(m - vec3(.21, -.105, .07), vec3(.205, .150, .165)), .09);
+    // Đầu Red Panda: tròn bầu + 2 chỏm lông má phúng phính núng nính (uKOff[0]) + mõm ngắn + tai tròn
+    vec3 jg = uKOff[0];
+    float d = ell(h, vec3(.385 + jg.x*.07, .32 - jg.y*.07, .34));
+    d = smin(d, ell(m - vec3(.21 + jg.x*.05, -.105 + jg.y*.06, .07), vec3(.205, .150, .165)), .09);
     d = smin(d, ell(h - vec3(0., -.095, .245), vec3(.148, .102, .135)), .06);
     return smin(d, rpEarD(m), .042);
   }
   if(sk == 8){
-    // Đầu Thỏ Tai Cụp: cục mochi tròn căng + má phúng phính + đôi tai cụp dài Bezier
-    float d = ell(h, vec3(.365, .325, .345));
-    d = smin(d, ell(m - vec3(.185, -.105, .09), vec3(.20, .158, .17)), .10);
+    // Đầu Thỏ Tai Cụp: cục mochi tròn căng núng nính (uKOff[4]) + đôi tai cụp 2 đốt bất đối xứng!
+    vec3 jg = uKOff[4];
+    float d = ell(h, vec3(.365 + jg.x*.10, .325 - jg.y*.10, .345));
+    d = smin(d, ell(m - vec3(.185 + jg.x*.06, -.105 + jg.y*.07, .09), vec3(.20, .158, .17)), .10);
     d = smin(d, ell(h - vec3(0., -.085, .25), vec3(.105, .075, .095)), .055);
     return smin(d, lopEarsD(h), .032);
   }
   if(sk == 7){
-    // Đầu Corgi: tròn bầu + má bông trắng + mõm chó dễ thương + tai Corgi to + lưỡi hồng
+    // Đầu Corgi: tròn bầu + má bông trắng + mõm chó + tai Corgi to + lưỡi hồng rung lắc
     float d = ell(h, vec3(.365, .315, .335));
-    d = smin(d, ell(m - vec3(.18, -.095, .08), vec3(.195, .148, .17)), .09);
+    d = smin(d, ell(m - vec3(.18, -.095 + uKOff[2].y*.05, .08), vec3(.195, .148, .17)), .09);
     d = smin(d, ell(h - vec3(0., -.085, .255), vec3(.148, .108, .160)), .06);
     d = smin(d, corgiEarD(m), .045);
     if(uFan > .12) d = min(d, corgiTongueD(h));
     return d;
   }
   if(sk == 6){
-    // Đầu Capybara: mõm hộp bo tròn thương hiệu + tai tròn nhỏ xíu phía sau + quả quýt trên đỉnh đầu!
-    float d = ell(h, vec3(.345, .285, .355));
-    d = smin(d, ell(h - vec3(0., -.032, .265), vec3(.248, .198, .215)), .085);
+    // Đầu Capybara: mõm hộp bo tròn + má mochi núng nính (uKOff[2]) + tai nhỏ + quả quýt nghiêng giữ thăng bằng!
+    vec3 jg = uKOff[2];
+    float d = ell(h, vec3(.345 + jg.x*.09, .285 - jg.y*.09, .355));
+    d = smin(d, ell(h - vec3(0., -.032 + jg.y*.05, .265), vec3(.248 + jg.x*.05, .198 - jg.y*.04, .215)), .085);
     d = smin(d, ell(m - vec3(.235, .235 + uEar*.03, -.095), vec3(.076, .088, .050)), .035);
     d = min(d, min(capyTangFruitD(h), capyTangLeafD(h)));
     return d;
@@ -430,9 +450,11 @@ float map(vec3 p){
     // Cổ chồn sương dài uốn cong mềm nối ngực tới đầu
     d=smin(d, cone(p, uC, uH-vec3(0.,.04,.03), .150, .122), .07);
   } else if(sk == 7){
-    // Corgi: cặp mông bánh mì hình trái tim siêu tròn + ngực lông bông xù!
-    float cheekL = ell(p - (uP + vec3(-.115, .02, -.12)), vec3(.175, .185, .175));
-    float cheekR = ell(p - (uP + vec3(.115, .02, -.12)), vec3(.175, .185, .175));
+    // Corgi: cặp mông bánh mì hình trái tim NÚNG NÍNH ĐỘC LẬP (uKOff[0]) + ngực lông bông xù!
+    vec3 bj = uKOff[0];
+    float sq = 1.0 + clamp(bj.z, -.14, .14);
+    float cheekL = ell(p - (uP + vec3(-.115 + bj.x*.14, .02 + bj.y*.12, -.12)), vec3(.175*sq, .185/sq, .175));
+    float cheekR = ell(p - (uP + vec3(.115 + bj.x*.14, .02 - bj.y*.06 + abs(bj.y)*.10, -.12)), vec3(.175*sq, .185/sq, .175));
     float ruff = ell(p - (uC + vec3(0., -.03, .13)), vec3(.23, .20, .16));
     d = smin(d, min(cheekL, cheekR), .075);
     d = smin(d, ruff, .07);
@@ -481,11 +503,13 @@ float map(vec3 p){
     }
     tl=smin(tl, ell(p - uTail[18], vec3(.095, .095, .095)), .03);
   } else if(sk == 8){
-    // Đuôi bông tròn xoe như cục bông gòn của Thỏ Tai Cụp!
-    tl = ell(p - (uP + vec3(0., .02, -.24)), vec3(.155, .148, .155));
+    // Đuôi bông tròn xoe như cục bông gòn của Thỏ Tai Cụp nảy núng nính theo uKOff[4]!
+    vec3 bj = uKOff[4];
+    tl = ell(p - (uP + vec3(bj.x*.10, .02 + bj.y*.14, -.24)), vec3(.155, .148, .155));
   } else if(sk == 7){
-    // Đuôi cục bông nhỏ xíu vẫy tít mù của Corgi
-    tl = ell(p - uTail[3], vec3(.095, .092, .105));
+    // Đuôi cục bông nhỏ xíu vẫy núng nính cùng mông bánh mì Corgi!
+    vec3 bj = uKOff[0];
+    tl = ell(p - (uTail[3] + vec3(bj.x*.18, bj.y*.14, 0.)), vec3(.095, .092, .105));
   } else if(sk == 6){
     // Capybara hầu như không có đuôi (chỉ có mông bánh mì tròn mũm mĩm)
     tl = 9.0;
@@ -688,7 +712,7 @@ void main(){
     col = mix(col, vec3(.14,.09,.07), nos);
     // Quả quýt cam mọng nước bóng bẩy + lá xanh tươi trên đỉnh đầu!
     if(capyTangFruitD(h) < .018){
-      vec3 q = h - capyTangPos();
+      vec3 q = capyTangLocal(h);
       float spec = smoothstep(.055, .020, length(q - vec3(-.048, .058, .095)));
       col = mix(vec3(.96,.46,.06), vec3(1.0,.68,.16), lit);
       col = mix(col, vec3(1.0,.96,.88), spec * .75);
@@ -1215,6 +1239,12 @@ pub struct GpuRig {
     ear_vel: f32,
     tail_sway_pos: [f32; 2],
     tail_sway_vel: [f32; 2],
+    tail_chain_pos: [[f32; 2]; 6],
+    tail_chain_vel: [[f32; 2]; 6],
+    jiggle_pos: [f32; 3],
+    jiggle_vel: [f32; 3],
+    head_bob_pos: [f32; 2],
+    head_bob_vel: [f32; 2],
     ktail_pos: [[f32; 3]; 9],
     ktail_vel: [[f32; 3]; 9],
     yaw_init: bool,
@@ -1225,8 +1255,10 @@ pub struct GpuRig {
     eye_r: [f32; 3],
     rim_col: [f32; 3],
     rim_on: bool,
+    last_skin: i32,
     last_yaw: f32,
     last_lift: f32,
+    last_speed: f32,
     last_t: std::time::Instant,
     anim_time: f32,
 }
@@ -1302,10 +1334,14 @@ impl GpuRig {
                 bank_pos: 0.0, bank_vel: 0.0, bend_pos: 0.0, bend_vel: 0.0,
                 squash_pos: 0.0, squash_vel: 0.0, ear_pos: 0.0, ear_vel: 0.0,
                 tail_sway_pos: [0.0; 2], tail_sway_vel: [0.0; 2],
+                tail_chain_pos: [[0.0; 2]; 6], tail_chain_vel: [[0.0; 2]; 6],
+                jiggle_pos: [0.0; 3], jiggle_vel: [0.0; 3],
+                head_bob_pos: [0.0; 2], head_bob_vel: [0.0; 2],
                 ktail_pos: [[0.0; 3]; 9], ktail_vel: [[0.0; 3]; 9],
                 yaw_init: false, yaw_chest: 0.0, yaw_pelvis: 0.0, yaw_tail: 0.0,
                 eye_l: [-1.0; 3], eye_r: [-1.0; 3], rim_col: [1.0; 3], rim_on: true,
-                last_yaw: 0.0, last_lift: 0.0, last_t: std::time::Instant::now(), anim_time: 0.0,
+                last_skin: -1, last_yaw: 0.0, last_lift: 0.0, last_speed: 0.0,
+                last_t: std::time::Instant::now(), anim_time: 0.0,
             })
         }
     }
@@ -1356,10 +1392,25 @@ impl GpuRig {
         self.yaw_tail = yaw;
         self.last_yaw = yaw;
         self.speed_norm = 0.0;
+        self.last_speed = 0.0;
         self.turn_rate = 0.0;
+        self.reset_springs();
     }
 
-    /// Trả về true khi các lò xo thân/đuôi/tai hoặc chuỗi đốt sống trễ pha vẫn đang đuổi theo góc quay.
+    fn reset_springs(&mut self) {
+        self.scarf_pos = [0.0; 3]; self.scarf_vel = [0.0; 3];
+        self.bank_pos = 0.0; self.bank_vel = 0.0;
+        self.bend_pos = 0.0; self.bend_vel = 0.0;
+        self.squash_pos = 0.0; self.squash_vel = 0.0;
+        self.ear_pos = 0.0; self.ear_vel = 0.0;
+        self.tail_sway_pos = [0.0; 2]; self.tail_sway_vel = [0.0; 2];
+        self.tail_chain_pos = [[0.0; 2]; 6]; self.tail_chain_vel = [[0.0; 2]; 6];
+        self.jiggle_pos = [0.0; 3]; self.jiggle_vel = [0.0; 3];
+        self.head_bob_pos = [0.0; 2]; self.head_bob_vel = [0.0; 2];
+        self.ktail_pos = [[0.0; 3]; 9]; self.ktail_vel = [[0.0; 3]; 9];
+    }
+
+    /// Trả về true khi bất kỳ lò xo mềm (thân, mông, tai, mang, quýt, chuỗi đuôi) vẫn đang dao động núng nính.
     pub fn is_settling(&self) -> bool {
         let wrap = |a: f32| (a + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
         wrap(self.last_yaw - self.yaw_chest).abs() > 0.008
@@ -1369,9 +1420,12 @@ impl GpuRig {
             || self.bend_vel.abs() > 0.015 || self.bend_pos.abs() > 0.004
             || self.squash_vel.abs() > 0.015 || self.squash_pos.abs() > 0.004
             || self.ear_vel.abs() > 0.02 || self.ear_pos.abs() > 0.005
-            || self.tail_sway_vel[0].abs() > 0.02 || self.tail_sway_pos[0].abs() > 0.005
-            || self.tail_sway_vel[1].abs() > 0.02 || self.tail_sway_pos[1].abs() > 0.005
-            || self.ktail_vel.iter().any(|v| v[0].abs() > 0.02 || v[1].abs() > 0.02 || v[2].abs() > 0.02)
+            || self.jiggle_vel.iter().any(|v| v.abs() > 0.015) || self.jiggle_pos.iter().any(|v| v.abs() > 0.004)
+            || self.head_bob_vel.iter().any(|v| v.abs() > 0.015) || self.head_bob_pos.iter().any(|v| v.abs() > 0.004)
+            || self.tail_chain_vel.iter().any(|v| v[0].abs() > 0.018 || v[1].abs() > 0.018)
+            || self.tail_chain_pos.iter().any(|v| v[0].abs() > 0.004 || v[1].abs() > 0.004)
+            || self.ktail_vel.iter().any(|v| v[0].abs() > 0.018 || v[1].abs() > 0.018 || v[2].abs() > 0.018)
+            || self.ktail_pos.iter().any(|v| v[0].abs() > 0.004 || v[1].abs() > 0.004 || v[2].abs() > 0.004)
     }
 
     /// Dựng 1 khung hình vào bộ đệm `out` (BGRA premultiplied nếu `bgra == true`, ngược lại RGBA).
@@ -1388,88 +1442,138 @@ impl GpuRig {
             [piv[0] + dx * c + dz * s, pt[1], piv[2] - dx * s + dz * c]
         };
 
-        let ferret = skin > 2.5 && skin < 3.5;
+        let sk_i = (skin + 0.5) as i32;
+        if self.last_skin != sk_i {
+            self.reset_springs();
+            self.last_skin = sk_i;
+        }
         if !self.yaw_init {
             self.yaw_chest = yaw;
             self.yaw_pelvis = yaw;
             self.yaw_tail = yaw;
             self.yaw_init = true;
         }
-        // Chuỗi góc xoay trễ pha (Overlapping Action): đầu (yaw) quay trước -> ngực -> hông -> đuôi nối đuôi uốn thành vòng cung thật!
-        let (tau_c, tau_p, tau_t) = if ferret { (0.028f32, 0.115f32, 0.185f32) } else { (0.026f32, 0.082f32, 0.145f32) };
+
+        // HỒ SƠ VẬT LÝ MỀM DẺO RIÊNG BIỆT CHO TỪNG LOÀI (KHÔNG DÙNG CHUNG THÔNG SỐ MÈO!):
+        // (tau_chest, tau_pelvis, tau_tail, max_pelv_rad, bend_mul, bank_mul, sq_stiff, sq_damp, jg_stiff, jg_damp, jg_gain, ear_stiff, ear_damp)
+        let (tau_c, tau_p, tau_t, max_pelv, bend_mul, bank_mul, sq_k, sq_d, jg_k, jg_d, jg_gain, ear_k, ear_d) = match sk_i {
+            0 => (0.024f32, 0.082f32, 0.145f32, 0.90f32, 1.05f32, 1.05f32, 148.0f32, 11.4f32, 122.0f32, 8.2f32, 0.06f32, 165.0f32, 10.2f32), // Gấu: mèo nhanh nhẹn
+            1 => (0.026,    0.092,    0.155,    0.88,    1.00,    1.00,    122.0,    7.8,     102.0,    5.8,    0.13,    150.0,    8.8),        // Mèo Cam: béo mềm núng nính hơn
+            2 => (0.020,    0.072,    0.132,    0.94,    1.15,    1.18,    165.0,    8.2,     138.0,    6.6,    0.11,    175.0,    8.6),        // Chinese Tom: độ bật hoạt hình cao su
+            3 => (0.026,    0.125,    0.200,    1.25,    1.55,    1.15,    138.0,    9.2,     115.0,    7.0,    0.09,    160.0,    9.0),        // Draco Ferret: thân sợi mì siêu uốn dẻo
+            6 => (0.032,    0.096,    0.125,    0.76,    0.78,    0.68,    96.0,     5.8,     88.0,     4.6,    0.22,    135.0,    8.2),        // Capybara: cục mochi béo nặng núng nính như thạch!
+            7 => (0.025,    0.106,    0.145,    0.98,    1.18,    1.08,    118.0,    7.2,     84.0,     4.3,    0.24,    142.0,    6.0),        // Corgi: thân bánh mì dài + mông & tai núng nính!
+            8 => (0.024,    0.088,    0.130,    0.86,    0.95,    1.05,    104.0,    5.4,     98.0,     4.5,    0.24,    120.0,    5.8),        // Thỏ Tai Cụp: mochi siêu đàn hồi + tai cụp 2 đốt bất đối xứng!
+            9 => (0.024,    0.108,    0.195,    1.04,    1.28,    1.16,    132.0,    8.4,     108.0,    6.2,    0.14,    152.0,    7.6),        // Red Panda: dẻo dai lanh lợi + đuôi xù 6 đốt quất lả lướt!
+            10 => (0.026,   0.138,    0.225,    1.28,    1.65,    1.22,    112.0,    6.8,     94.0,     5.0,    0.18,    130.0,    6.8),        // Axolotl: mềm dẻo thủy sinh như lươn + 6 mang độc lập!
+            _ => (0.026,    0.088,    0.155,    0.92,    1.05,    1.00,    135.0,    9.5,     115.0,    7.5,    0.09,    155.0,    9.5),        // Kitsune / Manta
+        };
+
         self.yaw_chest += wrap(yaw - self.yaw_chest) * (1.0 - (-dt_s / tau_c).exp());
         self.yaw_pelvis += wrap(self.yaw_chest - self.yaw_pelvis) * (1.0 - (-dt_s / tau_p).exp());
         self.yaw_tail += wrap(self.yaw_pelvis - self.yaw_tail) * (1.0 - (-dt_s / tau_t).exp());
 
         let dyaw = wrap(yaw - self.last_yaw);
         let dlift_rate = ((p.lift - self.last_lift) / dt_s).clamp(-6.0, 6.0);
+        let spd = self.speed_norm;
+        let accel = ((spd - self.last_speed) / dt_s).clamp(-10.0, 10.0);
         let omega = if self.turn_rate.abs() > 0.02 { self.turn_rate } else { (dyaw / dt_s).clamp(-10.0, 10.0) };
 
-        // Hệ vật lý lò xo giảm chấn bậc 2 (liquid secondary motion) dùng chung cho cả 4 model 3D
         let step_spring = |pos: &mut f32, vel: &mut f32, target: f32, stiff: f32, damp: f32, lim: f32| {
             let acc = (target - *pos) * stiff - *vel * damp;
             *vel += acc * dt_s;
             *pos = (*pos + *vel * dt_s).clamp(-lim, lim);
-            if (*pos - target).abs() < 0.0008 && vel.abs() < 0.003 { *pos = target; *vel = 0.0; }
+            if (*pos - target).abs() < 0.0006 && vel.abs() < 0.0025 { *pos = target; *vel = 0.0; }
         };
-        let spd = self.speed_norm;
-        // 1. Nghiêng thân vào cua (corner banking)
-        step_spring(&mut self.bank_pos, &mut self.bank_vel, (-omega * (0.029 + 0.031 * spd)).clamp(-0.31, 0.31), 118.0, 11.8, 0.36);
+
+        // 1. Nghiêng thân vào cua (corner banking riêng từng loài)
+        step_spring(&mut self.bank_pos, &mut self.bank_vel, (-omega * (0.030 + 0.032 * spd) * bank_mul).clamp(-0.34, 0.34), 112.0, 10.2, 0.38);
         if p.rz.abs() < 0.35 { p.rz += self.bank_pos; }
 
-        // 2. Co giãn thân giữ thể tích theo vận tốc & lực nảy (squash & stretch)
-        let sq_t = (spd * 0.085 + dlift_rate * 0.024).clamp(-0.10, 0.145);
-        step_spring(&mut self.squash_pos, &mut self.squash_vel, sq_t, 145.0, 12.8, 0.16);
-        p.c[2] += self.squash_pos * 0.64;
+        // 2. Co giãn thân giữ thể tích + ĐỘ NÚNG NÍNH THẠCH MOCHI (under-damped soft-body jiggle!)
+        let sq_t = (spd * 0.090 + dlift_rate * 0.028 + accel * 0.008).clamp(-0.12, 0.16);
+        step_spring(&mut self.squash_pos, &mut self.squash_vel, sq_t, sq_k, sq_d, 0.18);
+        // Xung lực đáp đất / thắng gấp / cua gắt kích hoạt sóng núng nính mềm 3 trục!
+        let jg_tx = (-omega * 0.048 * (0.6 + spd)).clamp(-0.42, 0.42);
+        let jg_ty = (-dlift_rate * 0.085 - accel.abs() * 0.015).clamp(-0.42, 0.42);
+        let jg_tz = (-accel * 0.042 - spd * 0.06).clamp(-0.42, 0.42);
+        step_spring(&mut self.jiggle_pos[0], &mut self.jiggle_vel[0], jg_tx, jg_k, jg_d, 0.48);
+        step_spring(&mut self.jiggle_pos[1], &mut self.jiggle_vel[1], jg_ty, jg_k * 1.08, jg_d * 0.94, 0.48);
+        step_spring(&mut self.jiggle_pos[2], &mut self.jiggle_vel[2], jg_tz, jg_k, jg_d, 0.48);
+
+        p.c[2] += self.squash_pos * 0.64 + self.jiggle_pos[2] * jg_gain * 0.30;
         p.p[2] -= self.squash_pos * 0.52;
         p.h[2] += self.squash_pos * 0.52;
-        let r_mul = (1.0 - self.squash_pos * 0.36).clamp(0.89, 1.09);
+        // Bảo toàn thể tích khi núng nính: nén chiều dọc -> nở tròn chiều ngang!
+        let r_mul = (1.0 - self.squash_pos * 0.36 - self.jiggle_pos[1] * jg_gain * 0.45).clamp(0.86, 1.15);
         p.r[0] *= r_mul;
-        p.r[1] *= r_mul;
+        p.r[1] *= (1.0 - self.squash_pos * 0.32 + self.jiggle_pos[1] * jg_gain * 0.28).clamp(0.88, 1.14);
 
-        // 3. Uốn sống lưng theo chuỗi góc xoay trễ pha thực sự (bảo toàn 100% chiều dài xương sống & khớp hông/đuôi!)
-        let max_pelv = if ferret { 1.15f32 } else { 0.78f32 };
-        let d_head = wrap(yaw - self.yaw_chest).clamp(-0.65, 0.65);
+        // 3. Lò xo gật & lắc đầu theo phản lực (head follow-through bobble chuẩn Pixar!)
+        let hb_pitch = (-dlift_rate * 0.045 - accel * 0.022).clamp(-0.24, 0.24);
+        let hb_roll = (-omega * 0.028).clamp(-0.22, 0.22);
+        step_spring(&mut self.head_bob_pos[0], &mut self.head_bob_vel[0], hb_pitch, jg_k * 1.15, jg_d * 1.25, 0.28);
+        step_spring(&mut self.head_bob_pos[1], &mut self.head_bob_vel[1], hb_roll, jg_k * 1.10, jg_d * 1.20, 0.26);
+        p.hp = (p.hp + self.head_bob_pos[0]).clamp(-0.85, 1.05);
+        p.hr = (p.hr + self.head_bob_pos[1]).clamp(-0.65, 0.65);
+
+        // 4. Uốn sống lưng theo chuỗi góc xoay trễ pha thực sự (riêng từng loài: Axolotl 1.28 rad, Ferret 1.25, Red Panda 1.04, Corgi 0.98...)
+        let d_head = wrap(yaw - self.yaw_chest).clamp(-0.68, 0.68);
         let d_pelv = wrap(self.yaw_pelvis - self.yaw_chest).clamp(-max_pelv, max_pelv);
-        let d_tail = wrap(self.yaw_tail - self.yaw_pelvis).clamp(-1.25, 1.25);
-        let bend_t = (omega * 0.022 * if ferret { 1.45 } else { 0.95 }).clamp(-0.18, 0.18);
-        step_spring(&mut self.bend_pos, &mut self.bend_vel, bend_t, 125.0, 11.5, 0.22);
+        let d_tail = wrap(self.yaw_tail - self.yaw_pelvis).clamp(-1.35, 1.35);
+        let bend_t = (omega * 0.024 * bend_mul).clamp(-0.24, 0.24);
+        step_spring(&mut self.bend_pos, &mut self.bend_vel, bend_t, 118.0, 9.8, 0.28);
 
         let chest_piv = p.c;
         let p_mid_orig = [(p.p[0] + p.c[0]) * 0.5, (p.p[1] + p.c[1]) * 0.5, (p.p[2] + p.c[2]) * 0.5];
-        // Xoay hông, 2 chân sau và gốc đuôi quanh khớp ngực theo góc trễ d_pelv -> tạo vòng chữ U/C thật khi cua 90-180°
         p.p = rot_y_around(p.p, chest_piv, d_pelv);
         for i in [2, 3] {
             p.legs[i][0] = rot_y_around(p.legs[i][0], chest_piv, d_pelv);
             p.legs[i][1] = rot_y_around(p.legs[i][1], chest_piv, d_pelv * 0.85);
         }
-        // Xoay đầu dẫn trước quanh khớp ngực theo d_head
         p.h = rot_y_around(p.h, chest_piv, d_head * 0.62);
         p.hy = (p.hy + d_head * 0.58).clamp(-1.05, 1.05);
-        // Điểm giữa sống lưng nằm đúng trên cung tròn nối ngực -> hông
         let mut mid = rot_y_around(p_mid_orig, chest_piv, d_pelv * 0.48);
-        mid[0] -= self.bend_pos * 0.35;
-        mid[1] += (spd * 0.032 + p.lift * 0.095 + d_pelv.abs() * if ferret { 0.055 } else { 0.025 }).clamp(0.0, 0.095);
+        mid[0] -= self.bend_pos * 0.42;
+        mid[1] += (spd * 0.032 + p.lift * 0.095 + d_pelv.abs() * (0.025 * bend_mul)).clamp(0.0, 0.11);
 
-        // 4. Độ nảy tai lò xo (spring ears)
-        let ear_t = (spd * 0.21 - dlift_rate * 0.058).clamp(-0.31, 0.36);
-        step_spring(&mut self.ear_pos, &mut self.ear_vel, ear_t, 160.0, 10.6, 0.40);
+        // 5. Độ nảy tai lò xo (riêng từng loài: Corgi & Thỏ nảy mềm hơn!)
+        let ear_t = (spd * 0.22 - dlift_rate * 0.068 - accel * 0.025).clamp(-0.34, 0.42);
+        step_spring(&mut self.ear_pos, &mut self.ear_vel, ear_t, ear_k, ear_d, 0.45);
         p.ear = (p.ear + self.ear_pos).clamp(-0.65, 1.25);
 
-        // 5. Đuôi bám gốc hông + uốn trễ chuỗi d_tail + quất lò xo quán tính
+        // 6. CHUỖI LÒ XO ĐUÔI 6 ĐỐT NỐI TIẾP (Coupled Multi-Link Tail Whip Chain!) cho toàn bộ loài có đuôi dài (Gấu, Mèo Cam, Tom, Ferret, Red Panda, Axolotl!)
         for pt in &mut p.tail {
             *pt = rot_y_around(*pt, chest_piv, d_pelv);
         }
         let tail_root = p.tail[0];
-        let tx_t = (-omega * (0.048 + 0.026 * spd)).clamp(-0.34, 0.34);
-        let ty_t = (-dlift_rate * 0.036 - spd * 0.055).clamp(-0.26, 0.26);
-        step_spring(&mut self.tail_sway_pos[0], &mut self.tail_sway_vel[0], tx_t, 78.0, 7.8, 0.38);
-        step_spring(&mut self.tail_sway_pos[1], &mut self.tail_sway_vel[1], ty_t, 85.0, 8.5, 0.30);
-        for (i, pt) in p.tail.iter_mut().enumerate().skip(1) {
-            let w = (i as f32 / 6.0).powf(1.25);
-            *pt = rot_y_around(*pt, tail_root, d_tail * w);
-            pt[0] += self.tail_sway_pos[0] * w;
-            pt[1] += self.tail_sway_pos[1] * w;
+        let (t_stiff0, t_damp0, t_whip) = match sk_i {
+            9 => (96.0f32, 6.2f32, 1.42f32),  // Red Panda: đuôi xù dày quất vòng cung siêu lả lướt!
+            10 => (78.0,   5.2,    1.55),     // Axolotl: vây đuôi thủy sinh uốn sóng như dải lụa dưới nước!
+            3 => (92.0,    6.0,    1.35),     // Draco Ferret: đuôi chồn sương uốn chữ S dẻo!
+            1 => (86.0,    5.8,    1.18),     // Mèo Cam: đuôi béo lười vẫy chậm mềm
+            2 => (124.0,   7.2,    1.25),     // Chinese Tom: đuôi bật nhanh kiểu hoạt hình
+            _ => (108.0,   6.8,    1.15),     // Gấu
+        };
+        let tx_drive = (-omega * (0.056 + 0.030 * spd) * t_whip).clamp(-0.44, 0.44);
+        let ty_drive = (-dlift_rate * 0.044 - spd * 0.055 - accel * 0.015).clamp(-0.32, 0.32);
+        for seg in 0..6 {
+            let f = (seg as f32 + 1.0) / 6.0;
+            // Đốt sau nối tiếp đốt trước và khuếch đại biên độ dần ra chóp đuôi -> gốc dẫn trước, chóp đuôi xù quất vồng mềm ra xa!
+            let (tgt_x, tgt_y) = if seg == 0 {
+                (tx_drive * 0.30, ty_drive * 0.30)
+            } else {
+                (self.tail_chain_pos[seg - 1][0] * 1.12 + tx_drive * (0.18 + 0.52 * f),
+                 self.tail_chain_pos[seg - 1][1] * 1.10 + ty_drive * (0.18 + 0.48 * f))
+            };
+            let stiff = (t_stiff0 * (1.0 - f * 0.36)).max(36.0);
+            let damp = (t_damp0 * (1.0 - f * 0.34)).max(3.4);
+            step_spring(&mut self.tail_chain_pos[seg][0], &mut self.tail_chain_vel[seg][0], tgt_x, stiff, damp, 0.56);
+            step_spring(&mut self.tail_chain_pos[seg][1], &mut self.tail_chain_vel[seg][1], tgt_y, stiff * 1.05, damp, 0.42);
+            let pt = &mut p.tail[seg + 1];
+            *pt = rot_y_around(*pt, tail_root, d_tail * f.powf(1.2));
+            pt[0] += self.tail_chain_pos[seg][0] * (0.35 + 0.65 * f);
+            pt[1] += self.tail_chain_pos[seg][1] * (0.35 + 0.65 * f);
         }
 
         let body_yaw = self.yaw_chest;
@@ -1493,66 +1597,122 @@ impl GpuRig {
         let hr_m = rig::trans3(rig::mul3(rig::ry_m(p.hy), rig::mul3(rig::rx_m(p.hp), rig::rz_m(p.hr))));
         let hr: [f32; 9] = [hr_m[0][0], hr_m[0][1], hr_m[0][2], hr_m[1][0], hr_m[1][1], hr_m[1][2], hr_m[2][0], hr_m[2][1], hr_m[2][2]];
 
-        // 6. Vật lý lò xo thực cho phụ kiện phụ (khăn Draco, quả quýt Capybara, khăn rằn Corgi, tai cụp Thỏ, mang Axolotl!)
-        let sk_i = (skin + 0.5) as i32;
-        if matches!(sk_i, 3 | 6 | 7 | 8 | 10) {
-            let breeze = t * TAU;
-            let (target, stiff, damp) = match sk_i {
-                6 => ([
-                    (-omega * 0.055).clamp(-0.36, 0.36),
-                    (-dlift_rate * 0.075 + 0.03 * (breeze * 2.0).sin().abs()).clamp(-0.22, 0.42),
-                    (-spd * 0.14 - p.lift * 0.12).clamp(-0.34, 0.18),
-                ], 112.0f32, 7.6f32),
-                7 => ([
-                    (-omega * 0.068).clamp(-0.40, 0.40) + 0.04 * (breeze * 2.0).sin(),
-                    (-dlift_rate * 0.055).clamp(-0.28, 0.32),
-                    (-0.06 - spd * 0.22 - p.lift * 0.24).clamp(-0.42, 0.08),
-                ], 105.0, 8.6),
-                8 => ([
-                    (-omega * 0.075).clamp(-0.44, 0.44),
-                    (-dlift_rate * 0.095 + spd * 0.14).clamp(-0.24, 0.46),
-                    (-spd * 0.26 - p.lift * 0.28).clamp(-0.44, 0.10),
-                ], 78.0, 6.2),
-                10 => ([
-                    (-omega * 0.062).clamp(-0.38, 0.38) + 0.05 * (breeze * 1.5).sin(),
-                    (-dlift_rate * 0.065).clamp(-0.28, 0.32),
-                    (-0.05 - spd * 0.24).clamp(-0.42, 0.08),
-                ], 84.0, 7.2),
-                _ => ([
-                    (-omega * 0.072).clamp(-0.44, 0.44) + 0.07 * (breeze * 1.5).sin(),
-                    (-dlift_rate * 0.058).clamp(-0.31, 0.36) + 0.052 * (breeze * 2.0).cos(),
-                    (-0.08 - omega.abs() * 0.04 - spd * 0.18 - p.lift * 0.30).clamp(-0.44, 0.06),
-                ], 98.0, 8.8),
-            };
-            for i in 0..3 {
-                let acc = (target[i] - self.scarf_pos[i]) * stiff - self.scarf_vel[i] * damp;
-                self.scarf_vel[i] += acc * dt_s;
-                self.scarf_pos[i] = (self.scarf_pos[i] + self.scarf_vel[i] * dt_s).clamp(-0.48, 0.48);
-            }
-        }
-        // 7. Vật lý 9 lò xo độc lập cho 9 đuôi Hồ Ly: mỗi đuôi có độ cứng & độ trễ riêng để quất lệch pha, vuốt theo gió khi chạy và bung mềm khi dừng!
-        if skin > 3.5 && skin < 4.5 {
-            for idx in 0..9 {
-                let kf = (idx as f32 - 4.0) / 4.0;
-                let ak = kf.abs();
-                // Đuôi giữa phản ứng nhanh hơn, đuôi ngoài mềm và trễ hơn -> tạo làn sóng quất nối đuôi siêu dẻo!
-                let stiff = 64.0 - ak * 24.0;
-                let damp = 6.8 - ak * 1.6;
-                let lag_bias = 1.0 + ak * 0.45;
+        // 7. VẬT LÝ LÒ XO PHỤ KIỆN & MÔ MỀM BẤT ĐỐI XỨNG ĐỘC QUYỀN CHO TỪNG LOÀI (nạp vào uScarf & uKOff[0..8]!)
+        let breeze = t * TAU;
+        match sk_i {
+            // Draco Ferret: khăn len Slytherin bay dẻo theo gió & vận tốc
+            3 => {
                 let target = [
-                    (-omega * (0.068 + 0.032 * spd) * lag_bias + self.tail_sway_pos[0] * 0.55).clamp(-0.52, 0.52),
-                    (-dlift_rate * 0.055 * lag_bias - spd * 0.06 * ak + p.lift * 0.08).clamp(-0.34, 0.36),
-                    (-spd * (0.28 + 0.14 * ak) - omega.abs() * 0.035 - p.lift * 0.18).clamp(-0.55, 0.10),
+                    (-omega * 0.078).clamp(-0.46, 0.46) + 0.075 * (breeze * 1.5).sin(),
+                    (-dlift_rate * 0.062).clamp(-0.32, 0.38) + 0.055 * (breeze * 2.0).cos(),
+                    (-0.08 - omega.abs() * 0.045 - spd * 0.22 - p.lift * 0.30).clamp(-0.46, 0.06),
                 ];
-                for j in 0..3 {
-                    let acc = (target[j] - self.ktail_pos[idx][j]) * stiff - self.ktail_vel[idx][j] * damp;
-                    self.ktail_vel[idx][j] += acc * dt_s;
-                    self.ktail_pos[idx][j] = (self.ktail_pos[idx][j] + self.ktail_vel[idx][j] * dt_s).clamp(-0.58, 0.58);
+                for i in 0..3 { step_spring(&mut self.scarf_pos[i], &mut self.scarf_vel[i], target[i], 92.0, 7.6, 0.50); }
+            }
+            // Hồ Ly: 9 lò xo độc lập cho 9 đuôi Bezier
+            4 => {
+                for idx in 0..9 {
+                    let ak = ((idx as f32 - 4.0) / 4.0).abs();
+                    let stiff = 64.0 - ak * 24.0;
+                    let damp = 6.8 - ak * 1.6;
+                    let lag_bias = 1.0 + ak * 0.45;
+                    let target = [
+                        (-omega * (0.068 + 0.032 * spd) * lag_bias + self.tail_chain_pos[2][0] * 0.45).clamp(-0.52, 0.52),
+                        (-dlift_rate * 0.055 * lag_bias - spd * 0.06 * ak + p.lift * 0.08).clamp(-0.34, 0.36),
+                        (-spd * (0.28 + 0.14 * ak) - omega.abs() * 0.035 - p.lift * 0.18).clamp(-0.55, 0.10),
+                    ];
+                    for j in 0..3 { step_spring(&mut self.ktail_pos[idx][j], &mut self.ktail_vel[idx][j], target[j], stiff, damp, 0.58); }
                 }
             }
+            // Capybara: [0]=quýt trượt quán tính, [1]=quýt NGHIÊNG LĂN 3D suýt rớt rồi giữ thăng bằng!, [2]=má/bụng mochi núng nính!
+            6 => {
+                let slip_t = [
+                    (-omega * 0.072).clamp(-0.46, 0.46),
+                    (-dlift_rate * 0.095 + 0.03 * (breeze * 2.0).sin().abs()).clamp(-0.26, 0.48),
+                    (-spd * 0.18 - accel * 0.035).clamp(-0.40, 0.26),
+                ];
+                let tilt_t = [
+                    (-omega * 0.095).clamp(-0.58, 0.58),          // nghiêng lăn trái-phải theo cua!
+                    (-accel * 0.048 - spd * 0.14).clamp(-0.45, 0.45), // chúi/ngửa khi thắng gấp!
+                    (-dlift_rate * 0.035).clamp(-0.16, 0.16),     // nén nhẹ khi rơi xuống đỉnh đầu!
+                ];
+                for j in 0..3 {
+                    step_spring(&mut self.ktail_pos[0][j], &mut self.ktail_vel[0][j], slip_t[j], 94.0, 5.6, 0.52);
+                    step_spring(&mut self.ktail_pos[1][j], &mut self.ktail_vel[1][j], tilt_t[j], 72.0, 4.4, 0.65);
+                    self.ktail_pos[2][j] = self.jiggle_pos[j];
+                }
+            }
+            // Corgi: [0]=LÒ XO MÔNG BÁNH MÌ NÚNG NÍNH ĐỘC LẬP, uScarf=khăn rằn đỏ, [2]=má & lưỡi rung lắc!
+            7 => {
+                let butt_t = [
+                    (-omega * 0.088 + 0.18 * spd * (breeze * 2.0).sin()).clamp(-0.52, 0.52),
+                    (-dlift_rate * 0.095 + 0.14 * spd * (breeze * 4.0).sin().abs()).clamp(-0.44, 0.48),
+                    (-accel * 0.038 - spd * 0.08).clamp(-0.24, 0.24),
+                ];
+                for j in 0..3 {
+                    step_spring(&mut self.ktail_pos[0][j], &mut self.ktail_vel[0][j], butt_t[j], 82.0, 4.2, 0.56);
+                    self.ktail_pos[2][j] = self.jiggle_pos[j];
+                }
+                let band_t = [
+                    (-omega * 0.072).clamp(-0.42, 0.42) + 0.045 * (breeze * 2.0).sin(),
+                    (-dlift_rate * 0.062).clamp(-0.28, 0.34),
+                    (-0.06 - spd * 0.24 - p.lift * 0.26).clamp(-0.44, 0.10),
+                ];
+                for j in 0..3 { step_spring(&mut self.scarf_pos[j], &mut self.scarf_vel[j], band_t[j], 96.0, 7.2, 0.48); }
+            }
+            // Thỏ Tai Cụp: 4 LÒ XO BẤT ĐỐI XỨNG CHO 2 TAI CỤP (trái giữa[0], trái chóp[1], phải giữa[2], phải chóp[3]) + [4]=mochi đuôi bông núng nính!
+            8 => {
+                for (side_i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+                    let base = side_i * 2;
+                    // Khi cua (omega > 0 quay trái -> tai phải là tai ngoài văng rộng ra, tai trái ôm má!)
+                    let outer = (omega * side).max(0.0);
+                    let inner = (-omega * side).max(0.0);
+                    let mid_t = [
+                        (side * (outer * 0.065 - inner * 0.032) - omega * 0.035).clamp(-0.48, 0.48),
+                        (-dlift_rate * 0.11 + spd * 0.18 + outer * 0.045).clamp(-0.32, 0.56),
+                        (-spd * 0.28 - p.lift * 0.26 - outer * 0.035).clamp(-0.50, 0.14),
+                    ];
+                    for j in 0..3 {
+                        step_spring(&mut self.ktail_pos[base][j], &mut self.ktail_vel[base][j], mid_t[j], 76.0, 5.2, 0.58);
+                        // Chóp tai đuổi theo thân tai với độ mềm & trễ lớn hơn -> tạo sóng vẩy lụa cực mềm!
+                        let tip_t = (self.ktail_pos[base][j] * 1.28 + mid_t[j] * 0.25).clamp(-0.62, 0.62);
+                        step_spring(&mut self.ktail_pos[base + 1][j], &mut self.ktail_vel[base + 1][j], tip_t, 52.0, 4.0, 0.66);
+                    }
+                }
+                self.ktail_pos[4] = self.jiggle_pos;
+            }
+            // Red Panda: [0]=má bông núng nính (đuôi xù đã chạy chuỗi 6 đốt ở trên!)
+            9 => {
+                self.ktail_pos[0] = self.jiggle_pos;
+            }
+            // Axolotl: 6 LÒ XO HOÀN TOÀN ĐỘC LẬP CHO 6 NHÁNH MANG TUA RUA (3 trái [0..2], 3 phải [3..5]) + [6]=má mềm thủy sinh!
+            10 => {
+                for side_i in 0..2 {
+                    let side = if side_i == 0 { -1.0f32 } else { 1.0 };
+                    for b in 0..3 {
+                        let idx = side_i * 3 + b;
+                        let outer = (omega * side).max(0.0);
+                        let inner = (-omega * side).max(0.0);
+                        let lag = 1.0 + b as f32 * 0.22;
+                        let target = [
+                            (side * (outer * 0.055 - inner * 0.030) - omega * 0.032 * lag).clamp(-0.48, 0.48),
+                            (-dlift_rate * 0.075 * lag + 0.04 * (breeze * 1.5 + b as f32).sin()).clamp(-0.34, 0.38),
+                            (-0.06 - spd * (0.26 + b as f32 * 0.06) - outer * 0.035).clamp(-0.52, 0.12),
+                        ];
+                        let stiff = 74.0 - b as f32 * 14.0;
+                        let damp = 5.4 - b as f32 * 0.8;
+                        for j in 0..3 {
+                            step_spring(&mut self.ktail_pos[idx][j], &mut self.ktail_vel[idx][j], target[j], stiff, damp, 0.56);
+                        }
+                    }
+                }
+                self.ktail_pos[6] = self.jiggle_pos;
+            }
+            _ => {}
         }
         self.last_yaw = yaw;
         self.last_lift = p.lift;
+        self.last_speed = spd;
 
         unsafe {
             self.ensure_size(n as i32);
@@ -2071,29 +2231,32 @@ impl<'a> Painter<'a> {
         self.line(x0 + ux * 4.0 * s - px * 5.0 * s, y0 + uy * 4.0 * s - py * 5.0 * s, x0 + ux * 4.0 * s + px * 5.0 * s, y0 + uy * 4.0 * s + py * 5.0 * s, (4.0 * s).max(1.5), [248, 206, 68]);
     }
 
-    fn skateboard(&mut self, cx: f32, cy: f32, hw: f32, tilt: f32, rot: f32) {
+    fn skateboard_3d(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, rot: f32) {
         let s = self.scale;
-        let (c, sn) = (tilt.cos(), tilt.sin());
-        let (ux, uy) = (c, sn);
-        let (px, py) = (-sn, c);
+        let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let raw_len = dx.hypot(dy);
+        let (ux, uy) = if raw_len > 1.0 { (dx / raw_len, dy / raw_len) } else { (1.0, 0.0) };
+        let hw = (raw_len * 0.5).clamp(20.0 * s, 60.0 * s);
+        let (ax0, ay0) = (cx - ux * hw, cy - uy * hw);
+        let (ax1, ay1) = (cx + ux * hw, cy + uy * hw);
         let ink = [32, 34, 42];
-        // 2 bánh xe quay lăn bên dưới ván
-        for side in [-0.56f32, 0.56] {
-            let wx = cx + ux * hw * side + px * 9.5 * s;
-            let wy = cy + uy * hw * side + py * 9.5 * s;
-            let wr = (6.6 * s).max(2.4);
+        // 2 bánh xe vàng quay tít bám ngay dưới trục ván xoay 3D
+        for side in [-0.54f32, 0.54] {
+            let wx = cx + ux * hw * side;
+            let wy = cy + uy * hw * side + 9.2 * s;
+            let wr = (6.4 * s).max(2.3);
             self.circle(wx, wy, wr + 2.4 * s, [255, 255, 255], 1.0);
             self.circle(wx, wy, wr + 1.1 * s, ink, 1.0);
             self.circle(wx, wy, wr, [252, 206, 62], 1.0);
             self.line(wx - rot.cos() * wr * 0.55, wy - rot.sin() * wr * 0.55, wx + rot.cos() * wr * 0.55, wy + rot.sin() * wr * 0.55, (1.8 * s).max(0.9), ink);
         }
-        // Mặt ván trượt màu xanh bạc hà + sọc san hô cực ngầu
-        let (x0, y0) = (cx - ux * hw, cy - uy * hw);
-        let (x1, y1) = (cx + ux * hw, cy + uy * hw);
-        self.line(x0, y0, x1, y1, (14.5 * s).max(5.0), [255, 255, 255]);
-        self.line(x0, y0, x1, y1, (11.8 * s).max(4.0), ink);
-        self.line(x0, y0, x1, y1, (8.6 * s).max(3.0), [94, 212, 188]);
-        self.line(x0 + ux * 6.0 * s, y0 + uy * 6.0 * s, x1 - ux * 6.0 * s, y1 - uy * 6.0 * s, (3.2 * s).max(1.2), [248, 108, 104]);
+        // Mặt ván trượt xanh bạc hà + sọc san hô xoay 3D cùng Corgi
+        self.line(ax0, ay0, ax1, ay1, (14.8 * s).max(5.0), [255, 255, 255]);
+        self.line(ax0, ay0, ax1, ay1, (12.0 * s).max(4.0), ink);
+        self.line(ax0, ay0, ax1, ay1, (8.8 * s).max(3.0), [94, 212, 188]);
+        let inset = (hw * 0.16).min(6.0 * s);
+        self.line(ax0 + ux * inset, ay0 + uy * inset, ax1 - ux * inset, ay1 - uy * inset, (3.2 * s).max(1.2), [248, 108, 104]);
     }
 
     fn onsen_tub(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, front: bool) {
@@ -2102,7 +2265,7 @@ impl<'a> Painter<'a> {
         let wood1 = [184, 126, 74];
         let wood2 = [156, 100, 54];
         let hoop = [98, 66, 46];
-        let h_tub = 32.0 * s;
+        let h_tub = 37.0 * s;
         if !front {
             // Mặt nước suối nước nóng xanh trong phía sau Capybara
             let (x0, x1) = ((cx - rx - 4.0 * s).floor() as i32, (cx + rx + 4.0 * s).ceil() as i32);
@@ -2657,34 +2820,54 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 6 => {
-                    // Capybara: NGÂM BỒN GỖ SUỐI NƯỚC NÓNG ONSEN + 2 quả quýt trôi bồng bềnh + hơi ấm bốc nghi ngút!
+                    // Capybara: NGÂM BỒN GỖ ONSEN XOÁY NƯỚC 360°! Capy xoay tròn vô tri giữa dòng xoáy bọt trắng + 2 quả quýt trôi xoay quanh!
                     let [tx, ty] = ground_pl.px([0.0, 0.36, 0.02], s);
                     let (rx, ry) = (54.0 * s, 18.0 * s);
-                    p.draw_behind(|u| { u.onsen_tub(tx, ty, rx, ry, false); });
+                    let a = t * TAU;
+                    p.draw_behind(|u| {
+                        u.onsen_tub(tx, ty, rx, ry, false);
+                        // Vòng xoáy nước trắng-xanh xoay tít trên mặt hồ phía sau Capybara
+                        u.arc(tx, ty, rx * 0.82, ry * 0.72, a * 2.0, a * 2.0 + 2.2, (2.6 * s).max(1.0), [228, 248, 255]);
+                        u.arc(tx, ty, rx * 0.62, ry * 0.52, a * 2.0 + std::f32::consts::PI, a * 2.0 + std::f32::consts::PI + 2.0, (2.2 * s).max(0.9), [255, 255, 255]);
+                        for i in 0..2 {
+                            let ang = a + i as f32 * std::f32::consts::PI;
+                            if ang.sin() < 0.0 {
+                                u.tangerine(tx + ang.cos() * 40.0 * s, ty + ang.sin() * 11.0 * s, 7.2 * s);
+                            }
+                        }
+                    });
+                    // Quả quýt ở nửa vòng phía trước trôi ngay sát mép nước trước bụng Capybara
+                    for i in 0..2 {
+                        let ang = a + i as f32 * std::f32::consts::PI;
+                        if ang.sin() >= 0.0 {
+                            p.tangerine(tx + ang.cos() * 40.0 * s, ty + ang.sin() * 10.0 * s + 1.5 * s, 7.6 * s);
+                        }
+                    }
                     p.onsen_tub(tx, ty, rx, ry, true);
+                    p.arc(tx, ty + 2.0 * s, rx * 0.86, ry * 0.78, a * 2.0 + 0.4, a * 2.0 + 2.1, (2.4 * s).max(1.0), [232, 250, 255]);
                     for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
-                        let bob = (t * TAU * 2.0 + i as f32 * 2.4).sin() * 3.2 * s;
-                        p.tangerine(tx + side * 34.0 * s, ty + 4.0 * s + bob, 7.5 * s);
                         let k = (t + i as f32 * 0.5) % 1.0;
                         let vis = sm(0.05, 0.25, k) * (1.0 - sm(0.75, 0.95, k));
                         if vis > 0.08 {
-                            p.steam_wisp(tx + side * 44.0 * s, ty - (12.0 + k * 28.0) * s, 9.0 * vis * s, t * TAU * 2.0 + i as f32);
+                            p.steam_wisp(tx + side * 44.0 * s, ty - (12.0 + k * 28.0) * s, 9.0 * vis * s, a * 2.0 + i as f32);
                         }
                     }
                 }
                 7 => {
-                    // Corgi: LƯỚT VÁN TRƯỢT SIÊU NGẦU! Ván trượt xanh bạc hà + sọc san hô + bánh vàng quay tít ngay dưới 4 tất trắng!
-                    let [sx, sy] = ground_pl.px([0.0, 0.16, 0.0], s);
-                    let tilt = 0.14 * (t * TAU).sin();
-                    p.draw_behind(|u| { u.skateboard(sx, sy, 58.0 * s, tilt, t * TAU * 3.0); });
-                    for i in 0..2 {
-                        let k = (t * 2.0 + i as f32 * 0.5) % 1.0;
-                        let lx = sx - (54.0 + k * 18.0) * s;
-                        let ly = sy + (i as f32 * 10.0 - 5.0) * s;
-                        p.line(lx, ly, lx - 14.0 * s, ly, (2.6 * s).max(1.1), [252, 206, 62]);
-                    }
-                    let [gx, gy] = up_pl.px([0.50, 0.90, 0.20], s);
-                    p.spark4(gx, gy, 8.5 * s, t * TAU * 2.0, [252, 206, 62]);
+                    // Corgi: LƯỚT VÁN TRƯỢT XOAY 360° (Kick-Spin)! Ván trượt 3D xoay tròn ngay dưới 4 tất trắng + vòng gió vàng-bạc hà quay tít!
+                    let board_pl = Placement::new(&Pose3D { rx: 0.0, ry: pose.ry, rz: 0.0, lift: pose.lift, ..*pose }, yaw);
+                    let [bx0, by0] = board_pl.px([0.0, 0.03, -0.78], s);
+                    let [bx1, by1] = board_pl.px([0.0, 0.03, 0.78], s);
+                    let [cx, cy] = ground_pl.px([0.0, 0.14, 0.0], s);
+                    let a = t * TAU * 2.0;
+                    p.draw_behind(|u| {
+                        u.arc(cx, cy + 4.0 * s, 58.0 * s, 21.0 * s, a, a + 2.6, (3.2 * s).max(1.2), [94, 212, 188]);
+                        u.arc(cx, cy + 4.0 * s, 50.0 * s, 17.0 * s, a + std::f32::consts::PI, a + std::f32::consts::PI + 2.2, (2.6 * s).max(1.0), [252, 206, 62]);
+                        u.skateboard_3d(bx0, by0, bx1, by1, t * TAU * 3.0);
+                    });
+                    p.arc(cx, cy - 8.0 * s, 56.0 * s, 18.0 * s, a + 0.8, a + 2.5, (2.4 * s).max(1.0), [248, 122, 114]);
+                    let [gx, gy] = up_pl.px([0.52 * a.cos(), 0.88, 0.25 * a.sin()], s);
+                    p.spark4(gx, gy, 8.5 * s, a, [252, 206, 62]);
                 }
                 8 => {
                     // Thỏ Tai Cụp: TRỰC THĂNG TAI CỤP bay lơ lửng + vòng gió cánh quạt hồng-vàng + cánh hoa anh đào rơi!
@@ -3371,6 +3554,30 @@ mod tests {
                 }
             }
             let _ = rp_roll.save(std::path::Path::new(&out_dir).join("redpanda_roll_phases.png"));
+            // Kết xuất chuỗi 4 pha xoay 360° của Capybara (hàng 1) & Corgi (hàng 2) để kiểm tra mắt thật!
+            let mut cc_roll = image::RgbaImage::from_pixel((n * 4) as u32, (n * 2) as u32, image::Rgba([34, 38, 46, 255]));
+            for (row, skin) in [6.0f32, 7.0f32].into_iter().enumerate() {
+                for (idx, t_phase) in [0.05f32, 0.30, 0.55, 0.80].into_iter().enumerate() {
+                    let pose = rig::eval_skin_clip(skin, "roll", t_phase);
+                    gpu.snap_yaw(0.35);
+                    gpu.render(&pose, 0.35, skin, "roll", t_phase, &mut buf, n, false);
+                    let (ox, oy) = (idx * n, row * n);
+                    for y in 0..n {
+                        for x in 0..n {
+                            let px = buf[y * n + x];
+                            let a = (px >> 24) as u32;
+                            if a == 0 { continue; }
+                            let dst = cc_roll.get_pixel_mut((ox + x) as u32, (oy + y) as u32);
+                            let inv = 255 - a;
+                            dst[0] = ((px & 0xff) + (dst[0] as u32 * inv) / 255).min(255) as u8;
+                            dst[1] = (((px >> 8) & 0xff) + (dst[1] as u32 * inv) / 255).min(255) as u8;
+                            dst[2] = (((px >> 16) & 0xff) + (dst[2] as u32 * inv) / 255).min(255) as u8;
+                            dst[3] = 255;
+                        }
+                    }
+                }
+            }
+            let _ = cc_roll.save(std::path::Path::new(&out_dir).join("capy_corgi_roll_phases.png"));
             if let Ok(packs_dir) = std::env::var("PAWSOR_BAKE_ICONS") {
                 let ico_n = 128usize;
                 let mut ibuf = vec![0u32; ico_n * ico_n];
@@ -3443,5 +3650,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn per_species_soft_body_and_asymmetric_physics() {
+        let Some(mut gpu) = GpuRig::new_wgl() else { return };
+        let n = 64usize;
+        let mut buf = vec![0u32; n * n];
+        let mut step_turn = |g: &mut GpuRig, skin: f32, steps: usize, omega: f32, spd: f32| {
+            g.snap_yaw(0.0);
+            let pose = rig::eval_skin_clip(skin, "run", 0.25);
+            for i in 0..steps {
+                g.last_t = std::time::Instant::now() - std::time::Duration::from_millis(16);
+                g.set_motion(spd, omega);
+                g.render(&pose, (i as f32 + 1.0) * 0.14, skin, "", 0.25, &mut buf, n, false);
+            }
+        };
+
+        // 1. Thỏ Tai Cụp: 2 tai cụp (trái [0..1] vs phải [2..3]) PHẢI bay bất đối xứng rõ rệt khi cua gấp!
+        step_turn(&mut gpu, 8.0, 12, 8.5, 1.2);
+        assert!((gpu.ktail_pos[0][0].abs() - gpu.ktail_pos[2][0].abs()).abs() > 0.02, "bunny left/right lop ears should swing asymmetrically on sharp turn: {:?} vs {:?}", gpu.ktail_pos[0], gpu.ktail_pos[2]);
+        assert!(gpu.ktail_pos[1][0].is_finite() && gpu.ktail_pos[3][0].is_finite());
+
+        // 2. Capybara: quả quýt vừa trượt ([0]) vừa nghiêng giữ thăng bằng ([1]) + có độ núng nính mochi ([2])!
+        step_turn(&mut gpu, 6.0, 12, 8.5, 1.2);
+        let capy_bend = gpu.bend_pos.abs();
+        assert!(gpu.ktail_pos[0][0].abs() > 0.05 && gpu.ktail_pos[1][0].abs() > 0.05, "capybara tangerine should slip & tilt: {:?} / {:?}", gpu.ktail_pos[0], gpu.ktail_pos[1]);
+
+        // 3. Corgi: lò xo mông bánh mì ([0]) núng nính mạnh khi chạy & cua!
+        step_turn(&mut gpu, 7.0, 12, 8.5, 1.2);
+        assert!(gpu.ktail_pos[0][0].abs() > 0.08, "corgi heart-butt jiggle should activate: {:?}", gpu.ktail_pos[0]);
+
+        // 4. Red Panda: chuỗi đuôi 6 đốt quất nối tiếp (chóp đốt 5 biên độ lớn hơn gốc đốt 0!)
+        step_turn(&mut gpu, 9.0, 14, 8.5, 1.2);
+        assert!(gpu.tail_chain_pos[5][0].abs() > gpu.tail_chain_pos[0][0].abs(), "red panda multi-link tail tip should whip further than root: {:?}", gpu.tail_chain_pos);
+
+        // 5. Axolotl: 6 nhánh mang trái ([0..2]) vs phải ([3..5]) bất đối xứng + độ uốn thân sâu hơn Capybara rõ rệt!
+        step_turn(&mut gpu, 10.0, 12, 8.5, 1.2);
+        let axo_bend = gpu.bend_pos.abs();
+        assert!(axo_bend > capy_bend * 1.4, "axolotl spine should bend much more fluidly than capybara ({axo_bend} vs {capy_bend})");
+        assert!((gpu.ktail_pos[0][0].abs() - gpu.ktail_pos[3][0].abs()).abs() > 0.015, "axolotl left/right gills should react asymmetrically: {:?} vs {:?}", gpu.ktail_pos[0], gpu.ktail_pos[3]);
     }
 }

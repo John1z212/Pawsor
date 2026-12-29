@@ -686,6 +686,13 @@ impl Overlay {
                 let loops = (pet_step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
                 self.phase_ms = (self.phase_ms + loops * spec.ms as f32) % spec.ms as f32;
                 self.phase_ms
+            } else if spec.looped && pose.clip == "roll" {
+                // Tích phân pha cuộn liên tục theo dt và chiều cuộn: đổi chiều lên/xuống quay ngược mượt từ đúng góc hiện tại, tuyệt đối không nhảy cóc 180°!
+                let ms = spec.ms.max(1) as f32;
+                if self.phase_clip != "roll" { self.phase_clip = "roll"; self.phase_ms = 0.; }
+                let dir = if pose.reverse { -1.0 } else { 1.0 };
+                self.phase_ms = (self.phase_ms + dir * dt * 1000.0).rem_euclid(ms);
+                self.phase_ms
             } else {
                 self.phase_clip = pose.clip;
                 let raw = (now - pose.since) as f32;
@@ -693,7 +700,7 @@ impl Overlay {
                 self.phase_ms
             };
             let mut t = (phase / spec.ms as f32).clamp(0., 1.);
-            if pose.reverse { t = 1.0 - t; }
+            if pose.reverse && pose.clip != "roll" { t = 1.0 - t; }
             let (mut pose3d, blending) = self.blender.step_for(skin, pose.clip, t, dt);
             pose3d.hy = (pose3d.hy + self.look_yaw).clamp(-0.95, 0.95);
             pose3d.hr = (pose3d.hr + self.look_roll).clamp(-0.52, 0.52);

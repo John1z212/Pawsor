@@ -6,7 +6,7 @@
 
 [English](README.md) | **Tiếng Việt**
 
-Con trỏ chuột mèo 3D cho Windows, đóng gói trong 1 file `.exe` Rust duy nhất (~6.6 MB).
+Con trỏ chuột thú cưng 3D cho Windows, đóng gói trong 1 file `.exe` Rust duy nhất.
 
 [![Release](https://img.shields.io/github/v/release/John1z212/Pawsor?label=T%E1%BA%A3i%20v%E1%BB%81&style=flat-square&color=0c0c0e)](https://github.com/John1z212/Pawsor/releases/latest)
 [![Platform](https://img.shields.io/badge/h%E1%BB%87%20%C4%91i%E1%BB%81u%20h%C3%A0nh-Windows%2010%2F11%20x64-0c0c0e?style=flat-square)](https://github.com/John1z212/Pawsor/releases/latest)
@@ -14,26 +14,34 @@ Con trỏ chuột mèo 3D cho Windows, đóng gói trong 1 file `.exe` Rust duy 
 
 <br>
 
-<img src="docs/assets/demo.gif" alt="Demo Pawsor: đi bộ, click, chạy nhanh, né ô gõ chữ và Chinese Tom" width="760">
+<img src="docs/assets/demo.gif" alt="Demo Pawsor: đi bộ, click, chạy nhanh, né ô gõ chữ và hiệu ứng thú cưng" width="760">
 
 </div>
 
-Pawsor thay con trỏ chuột Windows bằng mèo 3D dựng trực tiếp trên GPU (`Win32` + `OpenGL 3.3` + `egui`). Không dùng Electron, không cần WebView2, không cần cài đặt hay DLL ngoài.
+Pawsor thay (hoặc cho chạy đuổi theo!) con trỏ chuột Windows bằng thú cưng 3D dựng trực tiếp trên GPU (`Win32` + `OpenGL 3.3` + `egui`). Không dùng Electron, không cần WebView2, không cần cài đặt hay DLL ngoài.
 
-## 4 model có sẵn
+## 9 thú cưng 3D có sẵn
 
 <div align="center">
-  <img src="docs/assets/models-showcase.png" alt="4 model có sẵn: Gấu, Mèo Cam, Chinese Tom và Draco Ferret" width="880">
+  <img src="docs/assets/models-showcase.png" alt="9 thú cưng 3D có sẵn: Gấu, Mèo Cam, Chinese Tom, Draco Ferret, Capybara, Corgi, Thỏ Tai Cụp, Red Panda và Axolotl" width="760">
 </div>
+
+- **Gấu** (Mèo Tuxedo), **Mèo Cam**, **Chinese Tom** (nón lá & cầu tú cổ trang)
+- **Draco Ferret** (chồn sương trắng, khăn len vật lý lò xo, Golden Snitch & cỏ 3 lá)
+- **Capybara** (mặt chill vô tri, quả quýt 3D nảy lò xo trên đỉnh đầu, hơi suối nước nóng)
+- **Corgi** (mông bánh mì hình trái tim lắc dẻo, khăn rằn đỏ chấm bi, ngủ sploot, bóng tennis)
+- **Thỏ Tai Cụp** (nhảy bật lò xo, đôi tai cụp Bezier bay theo quán tính, rửa mặt bằng 2 tay, dâu tây)
+- **Red Panda** (đuôi xù 5 khoang sọc, chiêu đứng 2 chân giơ 2 tay dọa `RAWR!`, lá phong mùa thu)
+- **Axolotl** (bơi uốn chữ S lơ lửng trong không khí, 6 nhánh mang tua rua rung rinh, ngủ trong bong bóng)
 
 ## Điểm nổi bật
 
-- **Dựng 3D thời gian thực trên GPU:** Gấu, Mèo Cam, Chinese Tom và **Draco Ferret** (chồn sương trắng có bộ 26 hoạt ảnh chồn sương riêng + khăn len Slytherin vật lý lò xo) chạy bằng GLSL SDF raymarching, xoay mượt 360°, bước chân bám quãng đường, liếc đầu đón hướng và chuyển dáng mượt Quintic C2. Khớp tần số quét màn hình lúc di chuyển và tự hạ xuống 20-30 FPS khi đứng yên hoặc ngủ.
-- **26 phản ứng theo thao tác chuột & hệ thống:** đi bộ, chạy nhanh khi lia chuột, phanh trượt khi dừng gấp, đập chân trái/phải khi click, nhảy vồ khi double click, lăn cuộn len (hoặc cầu tú cho Tom) khi kéo chuột, tha tài liệu khi kéo file, cuộn tròn lăn theo con lăn, rừ rừ, chóng mặt, cụng mép màn hình, ngồi, nằm và ngủ.
-- **6 kiểu điểm ngắm click:** Tai mèo, Sao, Chân hồng, Chữ thập, Vòng tâm và Chấm tròn kèm thanh chỉnh cỡ 50%-150%. Mũi ngắm luôn khóa cứng vào đúng pixel click thật của Windows.
-- **Không cản trở lúc làm việc:** tự lùi né khi rê vào ô gõ chữ (`I-beam`) hoặc viền kéo giãn, tự chuyển sang con trỏ phần cứng `HCURSOR` khi đè lên Start Menu / UAC / cửa sổ Admin nên không bao giờ mất chuột, và có tùy chọn tự ẩn khi mở app toàn màn hình.
-- **Nhẹ và nằm gọn dưới khay hệ thống:** đóng cửa sổ Cài đặt sẽ tắt hẳn tiến trình UI (0 MB RAM UI). Khi bật tự khởi động cùng Windows (`--autostart`), app chạy ngầm thẳng xuống tray. Bấm `Ctrl + Alt + M` ở bất cứ đâu để bật/tắt nhanh.
-- **Chạy offline, an toàn:** không kết nối mạng, không thu thập dữ liệu, không cần quyền Admin, có tiến trình `--watchdog` tự trả lại con trỏ Windows gốc nếu app bị tắt đột ngột.
+- **Dựng 3D thời gian thực trên GPU & vật lý mượt:** GLSL SDF raymarching với xương sống 4 đốt xoay trễ pha, dáng di chuyển riêng cho từng loài, chuyển dáng Quintic C2 và lò xo giảm chấn bậc 2 (tai, đuôi, khăn len, quả quýt, mang tua rua). Khớp tần số quét màn hình lúc di chuyển và tự hạ xuống 20–30 FPS khi nghỉ.
+- **27 phản ứng theo thao tác chuột & hệ thống:** đi/nhảy/bơi, chạy nhanh, phanh trượt, đập chân khi click, nhảy vồ khi double click, kéo đồ chơi riêng từng loài, tha tài liệu khi kéo file, cuộn lăn theo con lăn, tự chơi đồ chơi khi rảnh (`play`), thả tim, chóng mặt, cụng mép màn hình, ngồi, nằm và ngủ.
+- **Chế độ chạy đuổi (Free Chase) & Chấm Laser:** cho pet chạy tự do đuổi theo con trỏ mà vẫn giữ mũi tên phần cứng 0 ms — kèm chế độ chấm Laser đỏ để pet quay đầu nhìn chăm chăm vào tia laser.
+- **Cá nhân hóa sâu:** chỉnh riêng màu mắt trái/phải (mắt 2 màu), đổi màu viền sticker, đặt thẻ tên pet, và **8 kiểu điểm ngắm click** (Tai mèo, Chấm Laser, Sao, Chân hồng, Chữ thập, Vòng tâm, Chấm tròn, hoặc tự nhập file `.cur`/`.ani`/`.png`/`.webp`/`.gif` và chỉnh điểm bấm trực tiếp).
+- **Không cản trở lúc làm việc & an toàn:** tự né khi rê vào ô gõ chữ (`I-beam`) hoặc viền kéo giãn, tự chuyển sang con trỏ phần cứng `HCURSOR` khi đè lên Start Menu / UAC / cửa sổ Admin, tự ẩn trong game/video toàn màn hình, tự báo ngay trong app khi có phiên bản mới, và có tiến trình `--watchdog` tự trả lại con trỏ Windows gốc nếu app bị tắt đột ngột.
+- **Nhẹ và nằm gọn dưới khay hệ thống:** đóng cửa sổ Cài đặt sẽ tắt hẳn tiến trình UI (0 MB RAM UI). Bấm `Ctrl + Alt + M` ở bất cứ đâu để bật/tắt nhanh.
 
 ## Giao diện & Điểm ngắm
 
@@ -44,31 +52,31 @@ Pawsor thay con trỏ chuột Windows bằng mèo 3D dựng trực tiếp trên 
 <br>
 
 <div align="center">
-  <img src="docs/assets/pointers.png" alt="6 kiểu điểm ngắm có sẵn" width="840">
+  <img src="docs/assets/pointers.png" alt="Các kiểu điểm ngắm có sẵn" width="840">
 </div>
 
 ## Cài đặt & Sử dụng
 
 1. Tải file **`Pawsor.exe`** tại [Releases mới nhất](https://github.com/John1z212/Pawsor/releases/latest).
 2. Mở thẳng `Pawsor.exe` để chạy.
-3. Chọn model, bấm **Bật con trỏ** (hoặc nhấn `Ctrl + Alt + M`), rồi đóng cửa sổ khi chỉnh xong.
+3. Chọn pet yêu thích, bấm **Bật con trỏ** (hoặc nhấn `Ctrl + Alt + M`), rồi đóng cửa sổ khi chỉnh xong.
 
 Cài đặt và model tự import được lưu ở `%APPDATA%\vn.pawsor.app`. Chuột phải biểu tượng ở khay hệ thống để mở lại Cài đặt hoặc Thoát.
 
 <details>
-<summary><strong>Xem đầy đủ 26 động tác & thao tác kích hoạt</strong></summary>
+<summary><strong>Xem đầy đủ 27 động tác & thao tác kích hoạt</strong></summary>
 
 | Thao tác | Phản ứng |
 | :--- | :--- |
-| Di chậm / lia nhanh | Đi bộ, chạy nhanh và phanh trượt khi dừng gấp |
+| Di chậm / lia nhanh | Đi bộ / nhảy / bơi, chạy nhanh và phanh trượt khi dừng gấp |
 | Click trái / phải / giữa / đúp | Đập chân trái, đập chân phải, đập 2 chân, nhảy vồ |
-| Spam click liên tục | Xù lông khè (`CAO NI MA!` trên Chinese Tom) |
-| Giữ im / Kéo chuột / Kéo file | Rình lắc mông, lăn cuộn len hoặc cầu tú, tha tờ giấy |
-| Lăn chuột / Nút Back-Forward | Cuộn tròn lăn, nhảy lò cò |
-| Lắc nhẹ / Lắc mạnh / Xoay tròn | Rừ rừ, chóng mặt té, đuổi đuôi |
-| Đẩy mép màn hình / Đổi âm lượng | Cụng đầu, kêu meo (`CHING CHENG!` trên Chinese Tom) |
-| Rê link / Đang tải / Vùng cấm | Đưa chân chỉ, ngồi chờ (`☯` trên Tom), lắc đầu (`-999!` trên Tom) |
-| Để yên 6s / 25s / lâu hơn | Ngồi xuống, nằm xuống, ngủ khò, vươn vai khi dậy |
+| Spam click liên tục | Phản ứng giận / dọa riêng từng loài (Red Panda đứng `RAWR!`, Thỏ giậm chân `THUMP!`, Capybara `CHILL!`...) |
+| Giữ im / Kéo chuột / Kéo file | Rình lắc mông, kéo đồ chơi riêng, tha tờ giấy |
+| Lăn chuột / Nút Back-Forward | Cuộn tròn lăn / thả trôi, nhảy vui vẻ |
+| Lắc nhẹ / Lắc mạnh / Xoay tròn | Thả tim khoái chí, chóng mặt té, xoay vòng |
+| Đẩy mép màn hình / Đổi âm lượng | Cụng đầu, bong bóng tiếng kêu |
+| Rê link / Đang tải / Vùng cấm | Đưa tay chỉ, ngồi chờ, lắc đầu |
+| Để yên 6s / 13s / 25s / lâu hơn | Ngồi thư giãn, tự chơi đồ chơi, nằm xuống, ngủ khò, vươn vai khi dậy |
 
 </details>
 
@@ -82,8 +90,8 @@ Gói `.zip` đầy đủ: nén kèm `pack.json`, các tấm sprite và file âm 
 ```json
 {
   "format": 1,
-  "id": "meo-xam",
-  "name": "Mèo Xám",
+  "id": "pet-cua-ban",
+  "name": "Pet Của Bạn",
   "author": "ten-ban",
   "frame": 320,
   "anchor": [160, 262],
@@ -115,11 +123,11 @@ Do `Pawsor.exe` là file độc lập chưa ký chứng chỉ số (code-signing
 
 ## Tự build từ mã nguồn
 
-Cần Rust (`x86_64-pc-windows-gnu` hoặc `x86_64-pc-windows-msvc`) trên Windows:
+Cần Rust (`x86_64-pc-windows-msvc` hoặc `x86_64-pc-windows-gnu`) trên Windows:
 
 ```powershell
 cd src-tauri
-cargo test
+cargo test -- --test-threads=1
 cargo build --release
 ```
 

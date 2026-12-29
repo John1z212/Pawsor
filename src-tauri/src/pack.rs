@@ -4,11 +4,16 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::{Cursor, Read}, path::Path};
 
 pub const BUILTIN: &str = "gau";
-pub const BUILTINS: [&str; 4] = ["gau", "cam", "tom", "draco"];
+pub const BUILTINS: [&str; 9] = ["gau", "cam", "tom", "draco", "capybara", "corgi", "bunny", "redpanda", "axolotl"];
 static GAU_ICON: &[u8] = include_bytes!("../../packs/gau/icon.png");
 static CAM_ICON: &[u8] = include_bytes!("../../packs/cam/icon.png");
 static TOM_ICON: &[u8] = include_bytes!("../../packs/tom/icon.png");
 static DRACO_ICON: &[u8] = include_bytes!("../../packs/draco/icon.png");
+static CAPYBARA_ICON: &[u8] = include_bytes!("../../packs/capybara/icon.png");
+static CORGI_ICON: &[u8] = include_bytes!("../../packs/corgi/icon.png");
+static BUNNY_ICON: &[u8] = include_bytes!("../../packs/bunny/icon.png");
+static REDPANDA_ICON: &[u8] = include_bytes!("../../packs/redpanda/icon.png");
+static AXOLOTL_ICON: &[u8] = include_bytes!("../../packs/axolotl/icon.png");
 static MEOW_WAV: &[u8] = include_bytes!("../../packs/gau/meow.wav");
 static HISS_WAV: &[u8] = include_bytes!("../../packs/gau/hiss.wav");
 static PURR_WAV: &[u8] = include_bytes!("../../packs/gau/purr.wav");
@@ -19,17 +24,27 @@ const MAX_FILE: u64 = 64 << 20;
 
 pub fn is_builtin(id: &str) -> bool { BUILTINS.contains(&id) }
 pub fn builtin_icon(id: &str) -> Option<&'static [u8]> {
-    match id { "gau" => Some(GAU_ICON), "cam" => Some(CAM_ICON), "tom" => Some(TOM_ICON), "draco" => Some(DRACO_ICON), _ => None }
+    match id {
+        "gau" => Some(GAU_ICON), "cam" => Some(CAM_ICON), "tom" => Some(TOM_ICON), "draco" => Some(DRACO_ICON),
+        "capybara" => Some(CAPYBARA_ICON), "corgi" => Some(CORGI_ICON), "bunny" => Some(BUNNY_ICON),
+        "redpanda" => Some(REDPANDA_ICON), "axolotl" => Some(AXOLOTL_ICON),
+        _ => None,
+    }
 }
 pub fn builtin_sound(model: &str, name: &str) -> Option<&'static [u8]> {
-    if model == "draco" {
+    if matches!(model, "draco" | "capybara" | "corgi" | "bunny" | "redpanda" | "axolotl") {
         return match name { "meow" => Some(DRACO_DOOK_WAV), "rage" => Some(DRACO_HISS_WAV), "purr" => Some(DRACO_CHUCKLE_WAV), _ => None };
     }
     match name { "meow" => Some(MEOW_WAV), "rage" => Some(HISS_WAV), "purr" => Some(PURR_WAV), _ => None }
 }
 
 pub fn builtin_pack(id: &str) -> Option<Pack> {
-    let name = match id { "gau" => "Gấu", "cam" => "Mèo Cam", "tom" => "Chinese Tom", "draco" => "Draco Ferret", _ => return None };
+    let name = match id {
+        "gau" => "Gấu", "cam" => "Mèo Cam", "tom" => "Chinese Tom", "draco" => "Draco Ferret",
+        "capybara" => "Capybara", "corgi" => "Corgi", "bunny" => "Thỏ Tai Cụp",
+        "redpanda" => "Red Panda", "axolotl" => "Axolotl",
+        _ => return None,
+    };
     let clips = crate::rig::ALL_CLIPS.into_iter().map(|c| {
         let sp = crate::rig::clip_spec(c);
         (c.to_string(), Clip { sheet: format!("{c}.rt"), frames: 60, ms: sp.ms, looped: sp.looped })
@@ -59,7 +74,7 @@ pub struct Pack {
 fn one() -> u32 { 1 }
 
 impl Pack {
-    /// Trả về mã skin GPU 3D (0..5) nếu là model 3D thời gian thực (tích hợp hoặc gói nhập ngoài gắn `gpu_skin`).
+    /// Trả về mã skin GPU 3D (0..10) nếu là model 3D thời gian thực (tích hợp hoặc gói nhập ngoài gắn `gpu_skin`).
     pub fn gpu_skin_id(&self) -> Option<f32> {
         match self.gpu_skin.as_deref() {
             Some("gau") => Some(0.0),
@@ -68,6 +83,11 @@ impl Pack {
             Some("draco") => Some(3.0),
             Some("kitsune") => Some(4.0),
             Some("manta") => Some(5.0),
+            Some("capybara") => Some(6.0),
+            Some("corgi") => Some(7.0),
+            Some("bunny") => Some(8.0),
+            Some("redpanda") => Some(9.0),
+            Some("axolotl") => Some(10.0),
             _ => None,
         }
     }
@@ -354,8 +374,14 @@ pub mod tests {
         assert_eq!(builtin_pack("cam").unwrap().name, "Mèo Cam");
         assert_eq!(builtin_pack("tom").unwrap().name, "Chinese Tom");
         assert_eq!(builtin_pack("draco").unwrap().name, "Draco Ferret");
-        assert!(builtin_icon("gau").is_some() && builtin_icon("cam").is_some() && builtin_icon("tom").is_some() && builtin_icon("draco").is_some());
+        assert_eq!(builtin_pack("capybara").unwrap().name, "Capybara");
+        assert_eq!(builtin_pack("corgi").unwrap().name, "Corgi");
+        assert_eq!(builtin_pack("bunny").unwrap().name, "Thỏ Tai Cụp");
+        assert_eq!(builtin_pack("redpanda").unwrap().name, "Red Panda");
+        assert_eq!(builtin_pack("axolotl").unwrap().name, "Axolotl");
         for m in BUILTINS {
+            assert!(builtin_icon(m).is_some(), "missing icon for {m}");
+            assert!(builtin_pack(m).and_then(|pk| pk.gpu_skin_id()).is_some(), "missing gpu_skin for {m}");
             assert!(builtin_sound(m, "meow").is_some() && builtin_sound(m, "rage").is_some() && builtin_sound(m, "purr").is_some());
         }
         for c in crate::rig::ALL_CLIPS { assert_eq!(p.nearest(c), c); }
@@ -375,7 +401,7 @@ pub mod tests {
         let d = tmp("zip"); let s = png(64, 32);
         assert_eq!(import("a.zip", &zip_of(&[("pack.json", &json("i.png", 2)), ("i.png", &s)]), &d).unwrap(), "meo-cam");
         import("a.zip", &zip_of(&[("x/pack.json", &json("i.png", 2)), ("x/i.png", &s)]), &d).unwrap();
-        let l = list(&d); assert_eq!(l.len(), 5); assert_eq!((l[4].name.as_str(), l[4].nearest("sleep")), ("Mèo Cam", "idle"));
+        let l = list(&d); assert_eq!(l.len(), BUILTINS.len() + 1); assert_eq!((l[BUILTINS.len()].name.as_str(), l[BUILTINS.len()].nearest("sleep")), ("Mèo Cam", "idle"));
     }
     #[test] fn imports_single_image_and_gif() {
         let d = tmp("img");

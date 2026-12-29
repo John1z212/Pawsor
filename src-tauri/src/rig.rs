@@ -166,18 +166,6 @@ fn sleep_pose() -> Pose3D {
     p
 }
 
-fn ball_pose() -> Pose3D {
-    let mut p = STAND;
-    p.p = [0.0, 0.40, -0.12]; p.c = [0.0, 0.40, 0.10]; p.r = [0.36, 0.34]; p.h = [0.0, 0.50, 0.24]; p.hp = 0.55;
-    p.legs = [
-        [[-0.16, 0.32, 0.18], [-0.12, 0.16, 0.40]], [[0.16, 0.32, 0.18], [0.12, 0.16, 0.40]],
-        [[-0.18, 0.28, -0.10], [-0.16, 0.10, 0.16]], [[0.18, 0.28, -0.10], [0.16, 0.10, 0.16]],
-    ];
-    p.rl = [0.12, 0.12, 0.18, 0.18]; p.eye = 1.0;
-    p.tail = [[0.0, 0.24, -0.44], [0.10, 0.12, -0.44], [0.22, 0.06, -0.32], [0.30, 0.05, -0.14], [0.32, 0.08, 0.04], [0.30, 0.14, 0.20], [0.24, 0.22, 0.32]];
-    p
-}
-
 fn rear_pose() -> Pose3D {
     let mut p = STAND;
     p.p = [0.0, 0.42, -0.22]; p.c = [0.0, 0.84, -0.04]; p.h = [0.0, 1.20, 0.14]; p.grump = 1.0;
@@ -400,7 +388,26 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             p.legs[0][1][1] += 0.05 * (t * TAU).sin(); p.legs[1][1][1] -= 0.05 * (t * TAU).sin();
             p.hr = 0.10 * (t * TAU).sin(); p.grump = 0.55; wag(&mut p, 0.14, t, 1.0); p
         }
-        "roll" => { let mut p = ball_pose(); p.rx = t * TAU; p.piv = 0.40; p }
+        "roll" => {
+            // Gấu: Xiếc đứng thăng bằng chạy 4 chân siêu nhanh trên đỉnh quả cầu len đỏ khổng lồ!
+            let a = t * TAU;
+            let mut p = STAND;
+            p.lift = 0.54 + 0.04 * (a * 2.0).sin().abs();
+            p.rz = 0.14 * a.sin();
+            p.rx = 0.06 * (a * 2.0).cos();
+            p.hr = -0.10 * a.sin();
+            p.blush = 0.65;
+            p.grump = 0.35;
+            p.shadow = 0.80;
+            let ph = [0.0f32, 0.5, 0.5, 0.0];
+            for i in 0..4 {
+                let (sw, lv) = stride_wave((t * 2.0 + ph[i]) % 1.0);
+                p.legs[i][1][2] += sw * 0.24;
+                p.legs[i][1][1] += lv * 0.14;
+            }
+            wag(&mut p, 0.26, t, 2.0);
+            p
+        }
         "meow" => {
             let mut m = STAND; m.open = 1.0; m.hp = -0.28; m.h[1] += 0.04; m.grump = 0.9; m.c[1] += 0.03;
             keys(t, &[(0.0, STAND), (0.16, m), (0.70, m), (1.0, STAND)])
@@ -543,7 +550,7 @@ impl PoseBlender {
 
     pub fn step_for(&mut self, skin: f32, clip: &'static str, t: f32, dt: f32) -> (Pose3D, bool) {
         let dt = dt.clamp(0.001, 0.05);
-        let sk = if skin > 4.5 { 3 } else if skin > 3.5 { 2 } else if skin > 2.5 { 1 } else { 0 };
+        let sk = skin_rig_key(skin);
         if clip != self.clip || sk != self.skin_key {
             let inv = (1.0 / self.prev_dt.max(0.008)).min(60.0);
             let clamp_v = |v: f32| v.clamp(-2.4, 2.4);
@@ -561,16 +568,12 @@ impl PoseBlender {
             self.blend = 0.0;
             self.dur = match clip {
                 "left" | "right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.085,
+                "roll" => 0.105,
                 "sit" | "lie" | "sleep" | "wake" | "idle" => 0.21,
                 _ => 0.135,
             };
         }
-        let target = match sk {
-            3 => eval_manta_clip(clip, t),
-            2 => eval_kitsune_clip(clip, t),
-            1 => eval_ferret_clip(clip, t),
-            _ => eval_clip(clip, t),
-        };
+        let target = eval_skin_clip(skin, clip, t);
         let mut out = if self.blend < 1.0 {
             self.blend = (self.blend + dt / self.dur).min(1.0);
             let u = self.blend;
@@ -820,18 +823,21 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Lăn tròn kiểu sợi mì dẻo (barrel-roll): thu gọn 4 chân + cuộn đuôi liền khít theo mông
+            // Draco Ferret: Cưỡi chổi bay Quidditch Hogwarts lướt xoắn trong mây, khăn len Slytherin bay phần phật!
             let mut p = F_STAND;
-            p.p = [0.0, 0.34, -0.30]; p.c = [0.0, 0.34, 0.20]; p.h = [0.0, 0.48, 0.44];
+            p.p = [0.0, 0.26, -0.50]; p.c = [0.0, 0.30, 0.26]; p.h = [0.0, 0.54, 0.58];
             p.legs = [
-                [[-0.12, 0.30, 0.22], [-0.14, 0.16, 0.32]], [[0.12, 0.30, 0.22], [0.14, 0.16, 0.32]],
-                [[-0.13, 0.30, -0.30], [-0.14, 0.16, -0.36]], [[0.13, 0.30, -0.30], [0.14, 0.16, -0.36]],
+                [[-0.12, 0.25, 0.28], [-0.14, 0.14, 0.46]], [[0.12, 0.25, 0.28], [0.14, 0.14, 0.46]],
+                [[-0.13, 0.24, -0.50], [-0.15, 0.12, -0.66]], [[0.13, 0.24, -0.50], [0.15, 0.12, -0.66]],
             ];
             p.tail = [
-                [0.0, 0.34, -0.38], [0.06, 0.30, -0.54], [0.14, 0.28, -0.68],
-                [0.20, 0.34, -0.78], [0.18, 0.44, -0.82], [0.10, 0.54, -0.78], [0.02, 0.60, -0.70],
+                [0.0, 0.26, -0.58], [0.04 * a.sin(), 0.24, -0.76], [0.08 * a.sin(), 0.26, -0.92],
+                [0.12 * a.sin(), 0.30, -1.04], [0.10 * a.sin(), 0.38, -1.10], [0.04 * a.sin(), 0.46, -1.10], [0.0, 0.52, -1.04],
             ];
-            p.rz = a; p.piv = 0.34; p.eye = 2.0; p.blush = 0.85;
+            p.lift = 0.38 + 0.08 * a.sin();
+            p.rz = 0.24 * a.sin();
+            p.rx = -0.10 + 0.08 * a.cos();
+            p.eye = 2.0; p.open = 0.55; p.blush = 0.90; p.ear = 0.55; p.shadow = 0.65;
             p
         }
         "meow" => {
@@ -1155,10 +1161,10 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Quả cầu cáo lửa xoay tròn 360° kèm 9 đuôi quấn lửa hồ ly!
+            // Hồ Ly: Lơ lửng giữa vòng lửa hồ ly song sắc đỏ-xanh, 9 đuôi bung trọn 100% xoay uy nghiêm!
             let mut p = K_STAND;
-            p.fan = 0.95; p.eye = 2.0; p.lift = 0.16; p.rx = a; p.piv = 0.42;
-            p.p = [0.0, 0.38, -0.12]; p.c = [0.0, 0.40, 0.10]; p.h = [0.0, 0.56, 0.24];
+            p.fan = 1.0; p.eye = 2.0; p.blush = 0.85;
+            p.lift = 0.34 + 0.06 * a.sin(); p.ry = a; p.rz = 0.08 * a.sin(); p.shadow = 0.70;
             p
         }
         "hop" => {
@@ -1374,8 +1380,10 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            let mut p = make_manta(a, 0.10, 1.0, 0.24, false);
-            p.rz = a;
+            // Manta: Lượn vòng xoắn đại dương nghiêng cánh cực đã cùng bé mèo cưỡi lưng & đàn cá nhảy!
+            let mut p = make_manta(a, 0.22, 2.0, 0.28, true);
+            p.ry = a;
+            p.rz = 0.36 * a.sin();
             p.eye = 2.0;
             p
         }
@@ -1473,6 +1481,1042 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
+pub fn skin_rig_key(skin: f32) -> u8 {
+    ((skin + 0.5) as i32).clamp(0, 15) as u8
+}
+
+/// Đánh giá dáng 3D đúng theo mã skin GPU (0..10), trong đó mỗi loài có bộ động tác & tuyệt chiêu cuộn chuột riêng biệt!
+pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
+    match (skin + 0.5) as i32 {
+        1 if name == "roll" => {
+            // Mèo Cam (1 Braincell): Nằm ngửa chổng 4 chân đạp xe đạp trên không tung hứng 3 con cá vàng xoay vòng!
+            let t = t.clamp(0.0, 1.0);
+            let a = t * TAU;
+            let mut p = lie_pose();
+            p.rz = PI + 0.12 * a.sin();
+            p.piv = 0.36;
+            p.lift = 0.18 + 0.04 * (a * 2.0).sin().abs();
+            p.eye = 2.0; p.blush = 0.90; p.open = 0.45 * (a * 2.0).sin().abs(); p.grump = 0.0;
+            for (i, leg) in p.legs.iter_mut().enumerate() {
+                let ph = a * 2.0 + i as f32 * std::f32::consts::FRAC_PI_2;
+                leg[1][1] += 0.20 + 0.14 * ph.sin();
+                leg[1][2] += 0.14 * ph.cos();
+            }
+            p
+        }
+        2 if name == "roll" => {
+            // Chinese Tom: Khinh công trực thăng nón lá + thiền bay xoay vòng 360° trên vòng Bát Quái phát sáng!
+            let t = t.clamp(0.0, 1.0);
+            let a = t * TAU;
+            let mut p = sit_pose();
+            p.lift = 0.40 + 0.06 * a.sin();
+            p.ry = a;
+            p.rz = 0.06 * a.sin();
+            p.legs[0][1] = [-0.08, 0.54, 0.34]; p.legs[1][1] = [0.08, 0.54, 0.34];
+            p.eye = 2.0; p.blush = 0.85; p.grump = 0.0; p.shadow = 0.68;
+            p
+        }
+        3 => eval_ferret_clip(name, t),
+        4 => eval_kitsune_clip(name, t),
+        5 => eval_manta_clip(name, t),
+        6 => eval_capybara_clip(name, t),
+        7 => eval_corgi_clip(name, t),
+        8 => eval_bunny_clip(name, t),
+        9 => eval_redpanda_clip(name, t),
+        10 => eval_axolotl_clip(name, t),
+        _ => eval_clip(name, t),
+    }
+}
+
+/// Bộ 27 hoạt ảnh riêng cho Capybara (chuột lang nước béo tròn chill đội quả quýt lò xo trên đầu).
+pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
+    let t = t.clamp(0.0, 1.0);
+    let a = t * TAU;
+    const NUB: [[f32; 3]; 7] = [
+        [0.0, 0.42, -0.44], [0.0, 0.42, -0.45], [0.0, 0.41, -0.46], [0.0, 0.41, -0.47],
+        [0.0, 0.40, -0.48], [0.0, 0.40, -0.48], [0.0, 0.40, -0.49],
+    ];
+    let stand = || -> Pose3D {
+        Pose3D {
+            p: [0.0, 0.44, -0.28], c: [0.0, 0.48, 0.18], r: [0.335, 0.315], h: [0.0, 0.78, 0.44],
+            hy: 0.0, hp: 0.02, hr: 0.0,
+            legs: [
+                [[-0.17, 0.36, 0.22], [-0.17, 0.075, 0.24]], [[0.17, 0.36, 0.22], [0.17, 0.075, 0.24]],
+                [[-0.18, 0.34, -0.32], [-0.18, 0.075, -0.32]], [[0.18, 0.34, -0.32], [0.18, 0.075, -0.32]],
+            ],
+            rl: [0.125, 0.125, 0.145, 0.145], tail: NUB, grump: 0.0, blink: 0.0, eye: 0.0,
+            open: 0.0, blush: 0.35, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.36, lift: 0.0, shadow: 1.12, morph: 0.0, fan: 0.0,
+        }
+    };
+    let sit = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.34, -0.22]; p.c = [0.0, 0.66, 0.06]; p.r = [0.38, 0.32]; p.h = [0.0, 0.96, 0.34];
+        p.legs = [
+            [[-0.16, 0.52, 0.16], [-0.15, 0.075, 0.30]], [[0.16, 0.52, 0.16], [0.15, 0.075, 0.30]],
+            [[-0.24, 0.24, -0.14], [-0.26, 0.075, 0.14]], [[0.24, 0.24, -0.14], [0.26, 0.075, 0.14]],
+        ];
+        p.blush = 0.55;
+        p
+    };
+    let lie = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.28, -0.28]; p.c = [0.0, 0.30, 0.18]; p.r = [0.35, 0.32]; p.h = [0.0, 0.54, 0.48];
+        p.legs = [
+            [[-0.18, 0.22, 0.22], [-0.16, 0.075, 0.46]], [[0.18, 0.22, 0.22], [0.16, 0.075, 0.46]],
+            [[-0.22, 0.20, -0.28], [-0.26, 0.075, -0.12]], [[0.22, 0.20, -0.28], [0.26, 0.075, -0.12]],
+        ];
+        p.hp = 0.08; p.blush = 0.50;
+        p
+    };
+    let waddle = |amp: f32, lift_h: f32, fast: bool| -> Pose3D {
+        let mut p = stand();
+        let ph = if fast { [0.0, 0.16, 0.52, 0.68] } else { [0.0, 0.5, 0.5, 0.0] };
+        for i in 0..4 {
+            let (sw, lv) = stride_wave((t + ph[i]) % 1.0);
+            p.legs[i][1][2] += sw * amp;
+            p.legs[i][1][1] += lv * lift_h;
+        }
+        // Dáng đi lạch bạch béo tròn cực thư thái, quả quýt trên đầu nảy nhẹ theo nhịp bước
+        p.rz = 0.095 * a.sin();
+        let b = (a * 2.0).sin().abs();
+        p.c[1] += b * if fast { 0.055 } else { 0.028 };
+        p.p[1] += b * if fast { 0.045 } else { 0.022 };
+        p.h[1] += b * if fast { 0.040 } else { 0.018 };
+        p.fan = b * if fast { 0.16 } else { 0.06 };
+        if fast { p.lift = 0.06 * b; p.rx = 0.05; }
+        p
+    };
+    match name {
+        "idle" => {
+            let mut p = stand();
+            let br = a.sin();
+            p.c[1] += 0.016 * br; p.r[0] += 0.010 * br; p.h[1] += 0.012 * br;
+            p.hy = 0.10 * (a * 0.5).sin();
+            p.ear = 0.18 * bump(0.60, 0.72, t);
+            p.blink = bump(0.42, 0.56, t);
+            p.fan = 0.02 * (a * 2.0).sin().abs();
+            p
+        }
+        "walk" => waddle(0.18, 0.075, false),
+        "run" => waddle(0.28, 0.115, true),
+        "sit" => {
+            // Ngồi thiền ngâm suối nước nóng siêu zen + quả quýt thăng bằng hoàn hảo
+            let mut p = sit();
+            let br = a.sin();
+            p.c[1] += 0.018 * br; p.h[1] += 0.014 * br;
+            p.eye = 1.0; p.blush = 0.75; p.morph = 1.0; // morph=1.0 hiện hơi ấm suối nước nóng
+            p
+        }
+        "lie" => { let mut p = mix(&stand(), &lie(), quintic(t)); p.blink = sm(0.55, 0.95, t); p }
+        "sleep" => {
+            let mut p = lie();
+            let br = a.sin();
+            p.c[1] += 0.018 * br; p.r[0] += 0.014 * br; p.h[1] -= 0.06; p.hp = 0.16; p.eye = 1.0; p.blush = 0.7;
+            p
+        }
+        "wake" => {
+            let mut p = mix(&lie(), &stand(), quintic(sm(0.15, 0.80, t)));
+            p.open = bump(0.20, 0.55, t) * 0.65;
+            p.fan = bump(0.50, 0.85, t) * 0.22;
+            p
+        }
+        "play" => {
+            // Tung hứng quả quýt 3D trên đỉnh đầu bằng những cú hất mũi siêu cute!
+            let mut p = sit();
+            let bounce = (a * 2.0).sin().abs();
+            let nudge = bump(0.0, 0.16, (t * 2.0) % 1.0);
+            p.hp = -0.22 * nudge + 0.06 * bounce;
+            p.h[1] += 0.06 * nudge;
+            p.fan = 0.92 * bounce; // Quả quýt 3D nảy cao tít trên đầu rồi rơi đúng đỉnh đầu!
+            p.eye = 2.0; p.blush = 0.85; p.open = 0.25 * nudge;
+            p.legs[0][1][1] += 0.12 * bounce; p.legs[1][1][1] += 0.12 * bounce;
+            p
+        }
+        "left" | "right" => {
+            let idx = if name == "left" { 0 } else { 1 };
+            let mut p = stand();
+            let k = bump(0.18, 0.82, t);
+            p.legs[idx][1][1] += 0.22 * bump(0.12, 0.48, t);
+            p.legs[idx][1][2] += 0.26 * k;
+            p.fan = 0.24 * bump(0.38, 0.85, t);
+            p.hp = 0.14 * k;
+            p
+        }
+        "both" | "double" => {
+            let mut p = stand();
+            let k = bump(0.15, 0.82, t);
+            p.lift = 0.18 * bump(0.10, 0.55, t);
+            p.legs[0][1][2] += 0.26 * k; p.legs[1][1][2] += 0.26 * k;
+            p.fan = 0.48 * bump(0.22, 0.88, t);
+            p.open = 0.35 * k;
+            p
+        }
+        "hold" => {
+            let mut p = stand();
+            p.c[1] -= 0.08; p.h[1] -= 0.08; p.p[0] = 0.06 * (a * 3.0).sin(); p.fan = 0.08 * a.sin().abs();
+            p
+        }
+        "drag" | "file" => {
+            // Capybara ôm chặt tài liệu / quả quýt bằng 2 chân trước, 2 chân sau lạch bạch bước tới!
+            let mut p = stand();
+            p.p = [0.0, 0.42, -0.44]; p.c = [0.0, 0.38, 0.02]; p.h = [0.0, 0.64, 0.24];
+            p.hp = 0.14; p.hr = 0.08 * a.sin(); p.fan = 0.10 * (a * 2.0).sin().abs();
+            p.legs[0] = [[-0.17, 0.34, 0.06], [-0.14, 0.22 + 0.04 * a.sin(), 0.42]];
+            p.legs[1] = [[0.17, 0.34, 0.06], [0.14, 0.22 - 0.04 * a.sin(), 0.42]];
+            for i in [2, 3] {
+                let ph = a + (i - 2) as f32 * PI;
+                p.legs[i][0] = [if i == 2 { -0.18 } else { 0.18 }, 0.34, -0.46];
+                p.legs[i][1] = [if i == 2 { -0.18 } else { 0.18 }, 0.075 + ph.sin().max(0.0) * 0.09, -0.46 + ph.cos() * 0.14];
+            }
+            p
+        }
+        "roll" => {
+            // Capybara: Ngâm mình thư giãn trong bồn gỗ suối nước nóng Onsen bập bềnh + bốc hơi + thả quýt!
+            let mut p = sit();
+            p.c[1] -= 0.12; p.p[1] -= 0.10; p.h[1] -= 0.10;
+            p.lift = 0.04 + 0.05 * a.sin();
+            p.rz = 0.10 * a.sin();
+            p.hr = -0.06 * a.sin();
+            p.eye = 2.0; p.blush = 0.95; p.fan = 0.12 * a.sin().abs(); p.morph = 1.0;
+            p
+        }
+        "hop" => {
+            let mut p = stand();
+            let k = bump(0.12, 0.82, t);
+            p.lift = 0.32 * k; p.rx = -0.14 * k; p.fan = 0.55 * bump(0.20, 0.92, t); p.eye = 2.0;
+            p
+        }
+        "purr" => {
+            let mut p = sit();
+            p.eye = 2.0; p.blush = 0.95; p.rz = 0.10 * (a * 2.0).sin(); p.hy = 0.18 * a.sin();
+            p.fan = 0.14 * (a * 2.0).sin().abs();
+            p
+        }
+        "dizzy" => {
+            let mut p = stand();
+            p.eye = 3.0; p.rz = 0.24 * (a * 3.0).sin(); p.hr = 0.28 * (a * 2.0).cos();
+            p.fan = 0.32 * (a * 3.0).sin().abs(); p.open = 0.45;
+            p
+        }
+        "rage" => {
+            // Bị chọc điên vẫn giữ thần thái vô tri, chỉ phồng má và hơi rùng mình!
+            let mut p = stand();
+            let k = bump(0.08, 0.90, t);
+            p.r[0] += 0.055 * k; p.r[1] += 0.055 * k;
+            p.grump = 0.9 * k; p.blush = 0.95; p.fan = 0.25 * (a * 6.0).sin().abs() * k;
+            p.rz = 0.06 * (a * 8.0).sin() * k;
+            p
+        }
+        "meow" => {
+            let mut p = sit();
+            let k = bump(0.12, 0.82, t);
+            p.open = 0.55 * k; p.hp = -0.15 * k; p.fan = 0.28 * k; p.blush = 0.85;
+            p
+        }
+        "skid" => {
+            let mut p = stand();
+            let k = bump(0.0, 0.82, t);
+            p.rx = -0.22 * k; p.c[1] -= 0.08 * k; p.fan = 0.42 * k; p.open = 0.4 * k;
+            p
+        }
+        "bump" => {
+            let mut p = stand();
+            let k = bump(0.10, 0.78, t);
+            p.c[2] -= 0.14 * k; p.eye = 3.0; p.open = 0.65 * k; p.fan = 0.62 * k;
+            p
+        }
+        "chase" => { let mut p = waddle(0.24, 0.09, true); p.ry = a; p.rz = 0.14; p }
+        "hand" => {
+            let mut p = sit();
+            p.legs[1][1] = [0.24, 0.62 + 0.08 * (a * 2.0).sin(), 0.46];
+            p.hy = -0.14; p.blush = 0.7;
+            p
+        }
+        "no" => { let mut p = sit(); p.hy = 0.34 * (a * 2.0).sin(); p.grump = 0.5; p }
+        "loading" => { let mut p = sit(); p.hr = 0.12 * a.sin(); p.fan = 0.16 * (a * 2.0).sin().abs(); p }
+        _ => stand(),
+    }
+}
+
+/// Bộ 27 hoạt ảnh riêng cho Corgi (chân ngắn, mông bánh mì lắc dẻo, lưỡi hồng hớn hở, ngủ nằm sấp sploot).
+pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
+    let t = t.clamp(0.0, 1.0);
+    let a = t * TAU;
+    const NUB: [[f32; 3]; 7] = [
+        [0.0, 0.48, -0.52], [0.0, 0.50, -0.56], [0.0, 0.52, -0.59], [0.0, 0.53, -0.61],
+        [0.0, 0.54, -0.62], [0.0, 0.55, -0.63], [0.0, 0.56, -0.64],
+    ];
+    let stand = || -> Pose3D {
+        Pose3D {
+            p: [0.0, 0.40, -0.36], c: [0.0, 0.44, 0.24], r: [0.285, 0.275], h: [0.0, 0.78, 0.46],
+            hy: 0.0, hp: -0.02, hr: 0.0,
+            legs: [
+                [[-0.15, 0.30, 0.26], [-0.15, 0.075, 0.28]], [[0.15, 0.30, 0.26], [0.15, 0.075, 0.28]],
+                [[-0.16, 0.28, -0.36], [-0.16, 0.075, -0.36]], [[0.16, 0.28, -0.36], [0.16, 0.075, -0.36]],
+            ],
+            rl: [0.125, 0.125, 0.145, 0.145], tail: NUB, grump: 0.0, blink: 0.0, eye: 0.0,
+            open: 0.0, blush: 0.45, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.36, lift: 0.0, shadow: 1.08, morph: 0.0, fan: 0.55,
+        }
+    };
+    let sit = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.32, -0.26]; p.c = [0.0, 0.66, 0.08]; p.r = [0.34, 0.28]; p.h = [0.0, 0.98, 0.32];
+        p.legs = [
+            [[-0.14, 0.52, 0.18], [-0.13, 0.075, 0.30]], [[0.14, 0.52, 0.18], [0.13, 0.075, 0.30]],
+            [[-0.22, 0.20, -0.16], [-0.25, 0.075, 0.10]], [[0.22, 0.20, -0.16], [0.25, 0.075, 0.10]],
+        ];
+        p.fan = 0.85; p.blush = 0.6;
+        p
+    };
+    // Dáng nằm sấp SPLOOT thương hiệu của Corgi: 2 chân sau duỗi thẳng tắp về phía sau mông bánh mì!
+    let sploot = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.22, -0.34]; p.c = [0.0, 0.24, 0.22]; p.r = [0.295, 0.275]; p.h = [0.0, 0.48, 0.48];
+        p.legs = [
+            [[-0.16, 0.18, 0.26], [-0.15, 0.075, 0.56]], [[0.16, 0.18, 0.26], [0.15, 0.075, 0.56]],
+            [[-0.15, 0.18, -0.44], [-0.16, 0.075, -0.78]], [[0.15, 0.18, -0.44], [0.16, 0.075, -0.78]],
+        ];
+        p.hp = 0.12; p.fan = 0.35;
+        p
+    };
+    let trot = |amp: f32, lift_h: f32, fast: bool| -> Pose3D {
+        let mut p = stand();
+        let ph = if fast { [0.0, 0.14, 0.50, 0.64] } else { [0.0, 0.5, 0.5, 0.0] };
+        for i in 0..4 {
+            let (sw, lv) = stride_wave((t + ph[i]) % 1.0);
+            p.legs[i][1][2] += sw * amp;
+            p.legs[i][1][1] += lv * lift_h;
+        }
+        // ĐẶC SẢN CORGI: mông bánh mì lắc mạnh sang 2 bên + lưỡi hồng hớn hở vẫy theo nhịp chạy!
+        let wiggle = a.sin();
+        p.p[0] = wiggle * if fast { 0.13 } else { 0.10 };
+        p.rz = -wiggle * if fast { 0.11 } else { 0.085 };
+        for pt in &mut p.tail { pt[0] += wiggle * 0.16; }
+        let b = (a * 2.0).sin().abs();
+        p.c[1] += b * if fast { 0.065 } else { 0.030 };
+        p.p[1] += b * if fast { 0.075 } else { 0.035 };
+        p.h[1] += b * if fast { 0.045 } else { 0.020 };
+        p.ear = 0.24 * b;
+        p.fan = 1.0; // thè lưỡi hớn hở khi chạy
+        if fast { p.lift = 0.09 * b; p.rx = 0.07; }
+        p
+    };
+    match name {
+        "idle" => {
+            let mut p = stand();
+            let pant = (a * 3.0).sin();
+            p.c[1] += 0.016 * pant; p.h[1] += 0.012 * pant;
+            p.fan = 0.78 + 0.18 * pant; // thở hổn hển thè lưỡi dễ thương
+            let wag = (a * 4.0).sin();
+            p.p[0] = 0.035 * wag;
+            for pt in &mut p.tail { pt[0] += 0.08 * wag; }
+            p.ear = 0.18 * bump(0.55, 0.70, t);
+            p.blink = bump(0.45, 0.56, t);
+            p
+        }
+        "walk" => trot(0.22, 0.085, false),
+        "run" => trot(0.32, 0.13, true),
+        "sit" => {
+            let mut p = sit();
+            let pant = (a * 3.0).sin();
+            p.c[1] += 0.018 * pant; p.hr = 0.18 * a.sin(); p.ear = 0.16 * pant.abs();
+            p.fan = 0.88 + 0.12 * pant;
+            p
+        }
+        "lie" => { let mut p = mix(&stand(), &sploot(), quintic(t)); p.blink = sm(0.6, 0.95, t); p }
+        "sleep" => {
+            let mut p = sploot();
+            let br = a.sin();
+            p.c[1] += 0.016 * br; p.h[1] -= 0.08; p.hp = 0.20; p.hr = -0.14; p.eye = 1.0; p.fan = 0.0;
+            p
+        }
+        "wake" => {
+            // Vươn vai kiểu chó play-bow (mông chổng cao, ngực hạ thấp duỗi 2 chân trước!)
+            let mut p = stand();
+            let bow = bump(0.18, 0.72, t);
+            p.c[1] -= 0.16 * bow; p.h[1] -= 0.18 * bow; p.p[1] += 0.12 * bow;
+            p.legs[0][1][2] += 0.26 * bow; p.legs[1][1][2] += 0.26 * bow;
+            p.open = 0.7 * bump(0.25, 0.60, t); p.fan = 0.9;
+            p
+        }
+        "play" => {
+            // Hào hứng vờn bóng tennis nảy tưng tưng: cúi play-bow + nhảy vồ + lắc mông tít mù!
+            let mut p = stand();
+            let hop = (a * 2.0).sin().abs();
+            let sway = (a * 2.0).sin();
+            p.p[0] = 0.14 * sway; p.c[1] -= 0.10 * (1.0 - hop); p.p[1] += 0.08 * (1.0 - hop);
+            p.lift = 0.18 * hop; p.hy = 0.35 * sway; p.fan = 1.0; p.eye = 2.0; p.blush = 0.85;
+            p.legs[0][1][1] += 0.18 * hop; p.legs[1][1][1] += 0.18 * hop;
+            p
+        }
+        "left" | "right" => {
+            let idx = if name == "left" { 0 } else { 1 };
+            let mut p = stand();
+            let k = bump(0.16, 0.80, t);
+            p.legs[idx][1][1] += 0.24 * bump(0.10, 0.45, t);
+            p.legs[idx][1][2] += 0.28 * k;
+            p.fan = 1.0; p.hp = 0.12 * k;
+            p
+        }
+        "both" | "double" => {
+            let mut p = stand();
+            let k = bump(0.12, 0.82, t);
+            p.lift = 0.24 * bump(0.08, 0.50, t);
+            p.legs[0][1][2] += 0.32 * k; p.legs[1][1][2] += 0.32 * k;
+            p.open = 0.65 * k; p.fan = 1.0;
+            p
+        }
+        "hold" => {
+            // Tư thế play-bow rình vồ bóng cực đặc trưng của chó Corgi!
+            let mut p = stand();
+            p.c[1] -= 0.14; p.h[1] -= 0.14; p.p[1] += 0.10;
+            p.p[0] = 0.12 * (a * 3.0).sin(); p.fan = 1.0; p.ear = 0.25;
+            p
+        }
+        "drag" | "file" => {
+            // Corgi kéo khúc xương / tha tờ tài liệu bằng 2 chân trước, mông bánh mì lắc hớn hở phía sau!
+            let mut p = stand();
+            p.p = [0.07 * a.sin(), 0.40, -0.46]; p.c = [0.0, 0.34, 0.04]; p.h = [0.0, 0.62, 0.24];
+            p.hp = 0.12; p.hr = 0.09 * a.sin(); p.fan = if name == "file" { 0.0 } else { 0.85 };
+            p.legs[0] = [[-0.15, 0.28, 0.08], [-0.12, 0.20 + 0.04 * a.sin(), 0.44]];
+            p.legs[1] = [[0.15, 0.28, 0.08], [0.12, 0.20 - 0.04 * a.sin(), 0.44]];
+            for i in [2, 3] {
+                let ph = a + (i - 2) as f32 * PI;
+                p.legs[i][0] = [if i == 2 { -0.16 } else { 0.16 }, 0.28, -0.48];
+                p.legs[i][1] = [if i == 2 { -0.16 } else { 0.16 }, 0.075 + ph.sin().max(0.0) * 0.10, -0.48 + ph.cos() * 0.15];
+            }
+            p
+        }
+        "roll" => {
+            // Corgi: LƯỚT VÁN TRƯỢT SIÊU NGẦU! Nhún chân lượn qua lại, tai & lưỡi bay phấp phới trong gió!
+            let mut p = stand();
+            let carve = a.sin();
+            p.lift = 0.26 + 0.03 * (a * 2.0).sin().abs();
+            p.rz = 0.16 * carve;
+            p.ry = 0.14 * carve;
+            p.rx = -0.06;
+            p.c[1] -= 0.04; p.h[1] -= 0.03;
+            p.ear = 0.45 + 0.15 * carve.abs();
+            p.fan = 1.0; p.eye = 2.0; p.blush = 0.90; p.shadow = 0.85;
+            p
+        }
+        "hop" => {
+            let mut p = stand();
+            let k = bump(0.10, 0.82, t);
+            p.lift = 0.36 * k; p.rx = -0.18 * k; p.ear = 0.45 * k; p.fan = 1.0; p.eye = 2.0;
+            p
+        }
+        "purr" => {
+            // Vui sướng lắc mông bánh mì siêu nhanh + mắt cười ^ ^
+            let mut p = sit();
+            let wag = (a * 5.0).sin();
+            p.p[0] = 0.10 * wag; p.rz = 0.10 * wag; p.eye = 2.0; p.blush = 0.95; p.fan = 1.0;
+            p
+        }
+        "dizzy" => {
+            let mut p = stand();
+            p.eye = 3.0; p.rz = 0.26 * (a * 3.0).sin(); p.hr = 0.30 * (a * 2.0).cos(); p.fan = 1.0;
+            p
+        }
+        "rage" => {
+            let mut p = stand();
+            let bark = bump(0.12, 0.42, t) + bump(0.52, 0.82, t);
+            p.c[1] += 0.08 * bark; p.h[2] += 0.10 * bark; p.open = 0.92 * bark;
+            p.grump = 0.95; p.ear = -0.25; p.fan = 0.0;
+            p
+        }
+        "meow" => {
+            let mut p = sit();
+            let bark = bump(0.15, 0.78, t);
+            p.hp = -0.24 * bark; p.open = 0.85 * bark; p.fan = 0.2; p.ear = 0.3 * bark;
+            p
+        }
+        "skid" => {
+            let mut p = stand();
+            let k = bump(0.0, 0.82, t);
+            p.rx = -0.26 * k; p.c[1] -= 0.10 * k; p.ear = 0.55 * k; p.fan = 1.0;
+            p
+        }
+        "bump" => {
+            let mut p = stand();
+            let k = bump(0.10, 0.78, t);
+            p.c[2] -= 0.15 * k; p.eye = 3.0; p.open = 0.55 * k; p.ear = -0.35 * k;
+            p
+        }
+        "chase" => { let mut p = trot(0.28, 0.10, true); p.ry = a; p.rz = 0.18; p }
+        "hand" => {
+            let mut p = sit();
+            p.legs[1][1] = [0.22, 0.68 + 0.08 * (a * 2.0).sin(), 0.46];
+            p.hr = 0.16; p.fan = 1.0;
+            p
+        }
+        "no" => { let mut p = sit(); p.hy = 0.40 * (a * 2.0).sin(); p.grump = 0.7; p.fan = 0.0; p }
+        "loading" => { let mut p = sit(); p.hr = 0.22 * a.sin(); p.ear = 0.25 * (a * 2.0).sin(); p }
+        _ => stand(),
+    }
+}
+
+/// Bộ 27 hoạt ảnh riêng cho Thỏ Tai Cụp (Holland Lop Bunny: nhảy bật lò xo, tai cụp bay phấp phới, rửa mặt bằng 2 tay, giậm chân thump).
+pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
+    let t = t.clamp(0.0, 1.0);
+    let a = t * TAU;
+    const PUFF: [[f32; 3]; 7] = [
+        [0.0, 0.34, -0.44], [0.0, 0.34, -0.45], [0.0, 0.35, -0.46], [0.0, 0.35, -0.47],
+        [0.0, 0.35, -0.48], [0.0, 0.35, -0.48], [0.0, 0.35, -0.49],
+    ];
+    let stand = || -> Pose3D {
+        Pose3D {
+            p: [0.0, 0.38, -0.22], c: [0.0, 0.50, 0.14], r: [0.345, 0.275], h: [0.0, 0.84, 0.30],
+            hy: 0.0, hp: 0.02, hr: 0.0,
+            legs: [
+                [[-0.13, 0.40, 0.18], [-0.12, 0.075, 0.24]], [[0.13, 0.40, 0.18], [0.12, 0.075, 0.24]],
+                [[-0.20, 0.26, -0.20], [-0.21, 0.075, -0.10]], [[0.20, 0.26, -0.20], [0.21, 0.075, -0.10]],
+            ],
+            rl: [0.105, 0.105, 0.155, 0.155], tail: PUFF, grump: 0.0, blink: 0.0, eye: 0.0,
+            open: 0.0, blush: 0.65, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.36, lift: 0.0, shadow: 1.0, morph: 0.0, fan: 0.0,
+        }
+    };
+    let sit = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.34, -0.18]; p.c = [0.0, 0.62, 0.06]; p.r = [0.36, 0.28]; p.h = [0.0, 0.96, 0.24];
+        p.legs[0][1] = [-0.10, 0.44, 0.34]; p.legs[1][1] = [0.10, 0.44, 0.34];
+        p.blush = 0.78;
+        p
+    };
+    // Dáng ngủ "bánh bao thỏ" (bunny loaf): cuộn tròn xoe như cục mochi!
+    let loaf = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.28, -0.16]; p.c = [0.0, 0.30, 0.14]; p.r = [0.365, 0.32]; p.h = [0.0, 0.56, 0.34];
+        p.legs = [
+            [[-0.14, 0.20, 0.14], [-0.10, 0.075, 0.22]], [[0.14, 0.20, 0.14], [0.10, 0.075, 0.22]],
+            [[-0.22, 0.18, -0.16], [-0.20, 0.075, -0.06]], [[0.22, 0.18, -0.16], [0.20, 0.075, -0.06]],
+        ];
+        p.hp = 0.12; p.blush = 0.75;
+        p
+    };
+    // ĐẶC SẢN THỎ: nhảy bật lò xo 2 chân đồng bộ (hop-hop) + đôi tai cụp dài bay văng theo quán tính!
+    let bunny_hop = |height: f32, stretch: f32| -> Pose3D {
+        let mut p = stand();
+        // 0..0.18: nén lấy đà; 0.18..0.76: bật bay vòng cung; 0.76..1.0: tiếp đất êm
+        let air = bump(0.14, 0.80, t);
+        let sq = bump(0.0, 0.20, t) + bump(0.76, 1.0, t) * 0.7;
+        p.lift = height * air;
+        p.c[1] -= 0.08 * sq; p.p[1] -= 0.06 * sq; p.h[1] -= 0.07 * sq;
+        p.r[0] += 0.035 * sq - 0.025 * air; p.r[1] += 0.025 * sq - 0.020 * air;
+        p.c[2] += stretch * air; p.p[2] -= stretch * 0.8 * air;
+        p.rx = if t < 0.48 { -0.22 * air } else { 0.18 * air };
+        // Chân trước vươn tới, chân sau đạp bung ra sau khi ở trên không
+        p.legs[0][1][2] += 0.26 * air; p.legs[1][1][2] += 0.26 * air;
+        p.legs[0][1][1] += 0.12 * air; p.legs[1][1][1] += 0.12 * air;
+        p.legs[2][1][2] -= 0.30 * air; p.legs[3][1][2] -= 0.30 * air;
+        p.legs[2][1][1] += 0.08 * air; p.legs[3][1][1] += 0.08 * air;
+        // Tai cụp bay phấp phới bật tung ra hai bên khi nhảy và lắc nhẹ khi đáp!
+        p.fan = (air * 0.95 + sq * 0.20).clamp(0.0, 1.0);
+        p
+    };
+    match name {
+        "idle" => {
+            // Đứng thở nhẹ + định kỳ giơ 2 tay nhỏ lên rửa mặt siêu dễ thương!
+            let mut p = stand();
+            let wash = bump(0.55, 0.92, t);
+            let rub = (t * TAU * 7.0).sin() * wash;
+            p.c[1] += 0.018 * a.sin() + 0.08 * wash;
+            p.h[1] += 0.014 * a.sin() + 0.08 * wash;
+            p.hp = 0.20 * wash;
+            p.legs[0][1] = [lerp(-0.12, -0.14, wash), lerp(0.075, 0.72 + 0.06 * rub, wash), lerp(0.24, 0.46, wash)];
+            p.legs[1][1] = [lerp(0.12, 0.14, wash), lerp(0.075, 0.72 - 0.06 * rub, wash), lerp(0.24, 0.46, wash)];
+            p.fan = 0.14 * wash + 0.05 * (a * 2.0).sin().abs();
+            p.blink = bump(0.20, 0.30, t).max(wash * 0.85);
+            p
+        }
+        "walk" => bunny_hop(0.20, 0.08),
+        "run" => bunny_hop(0.36, 0.15),
+        "sit" => {
+            let mut p = sit();
+            let br = a.sin();
+            p.c[1] += 0.016 * br; p.hr = 0.16 * a.sin(); p.fan = 0.12 * br.abs();
+            p.blink = bump(0.45, 0.56, t);
+            p
+        }
+        "lie" => { let mut p = mix(&stand(), &loaf(), quintic(t)); p.blink = sm(0.55, 0.95, t); p }
+        "sleep" => {
+            let mut p = loaf();
+            let br = a.sin();
+            p.c[1] += 0.018 * br; p.r[0] += 0.015 * br; p.eye = 1.0; p.fan = 0.0;
+            p
+        }
+        "wake" => {
+            let mut p = mix(&loaf(), &stand(), quintic(sm(0.15, 0.75, t)));
+            p.lift = 0.14 * bump(0.60, 0.95, t);
+            p.fan = 0.65 * bump(0.55, 0.95, t);
+            p.open = 0.5 * bump(0.20, 0.52, t);
+            p
+        }
+        "play" => {
+            // Nhảy tưng tưng bắt dâu tây & cà rốt mini, tai cụp bay phấp phới!
+            let mut p = bunny_hop(0.26, 0.09);
+            p.hy = 0.36 * (a * 2.0).sin(); p.eye = 2.0; p.blush = 0.9; p.fan = (0.35 + 0.65 * (a * 2.0).sin().abs()).min(1.0);
+            p
+        }
+        "hop" => {
+            // BINKY JUMP: cú nhảy xoắn giữa không trung nổi tiếng của thỏ khi siêu vui!
+            let mut p = bunny_hop(0.46, 0.14);
+            let air = bump(0.15, 0.85, t);
+            p.ry = 0.65 * (a * 2.0).sin() * air;
+            p.rz = 0.25 * a.sin() * air;
+            p.fan = 1.0; p.eye = 2.0; p.blush = 0.95;
+            p
+        }
+        "left" | "right" => {
+            let idx = if name == "left" { 0 } else { 1 };
+            let mut p = stand();
+            let k = bump(0.15, 0.80, t);
+            p.legs[idx][1][1] += 0.26 * bump(0.10, 0.48, t);
+            p.legs[idx][1][2] += 0.28 * k;
+            p.fan = 0.48 * k;
+            p
+        }
+        "both" | "double" => {
+            let mut p = bunny_hop(0.30, 0.10);
+            p.open = 0.45 * bump(0.18, 0.72, t); p.fan = 0.95;
+            p
+        }
+        "hold" => {
+            let mut p = stand();
+            p.c[1] -= 0.10; p.h[1] -= 0.10; p.p[0] = 0.07 * (a * 3.0).sin(); p.fan = 0.30;
+            p
+        }
+        "drag" | "file" => {
+            // Thỏ Tai Cụp ôm cà rốt / tờ tài liệu bằng 2 tay trước, nhún nhảy lúp xúp đáng yêu!
+            let mut p = stand();
+            let hop = (a * 2.0).sin().abs();
+            p.p = [0.0, 0.36, -0.34]; p.c = [0.0, 0.42, 0.04]; p.h = [0.0, 0.72, 0.20];
+            p.lift = 0.10 * hop; p.hr = 0.08 * a.sin(); p.fan = 0.28 * hop;
+            p.legs[0] = [[-0.13, 0.36, 0.08], [-0.11, 0.26 + 0.05 * a.sin(), 0.42]];
+            p.legs[1] = [[0.13, 0.36, 0.08], [0.11, 0.26 - 0.05 * a.sin(), 0.42]];
+            for i in [2, 3] {
+                p.legs[i][0] = [if i == 2 { -0.20 } else { 0.20 }, 0.26, -0.32];
+                p.legs[i][1] = [if i == 2 { -0.21 } else { 0.21 }, 0.075 + 0.08 * hop, -0.22 - 0.14 * hop];
+            }
+            p
+        }
+        "roll" => {
+            // Thỏ Tai Cụp: TRỰC THĂNG TAI CỤP! Dang rộng 2 tai dài quay vù vù nâng cả người bay bổng giữa cánh hoa anh đào!
+            let mut p = sit();
+            p.lift = 0.46 + 0.06 * (a * 2.0).sin();
+            p.ry = a;
+            p.rz = 0.06 * a.sin();
+            p.fan = 1.25 + 0.10 * (a * 4.0).sin();
+            p.legs[2][1][1] += 0.10; p.legs[3][1][1] += 0.10;
+            p.eye = 2.0; p.blush = 0.95; p.shadow = 0.62;
+            p
+        }
+        "purr" => {
+            let mut p = sit();
+            p.eye = 2.0; p.blush = 0.95; p.rz = 0.12 * (a * 2.0).sin(); p.fan = 0.40 * (a * 2.0).sin().abs();
+            p
+        }
+        "dizzy" => {
+            let mut p = stand();
+            p.eye = 3.0; p.rz = 0.28 * (a * 3.0).sin(); p.fan = 0.85; p.open = 0.4;
+            p
+        }
+        "rage" => {
+            // ĐẶC SẢN THỎ GIẬN: Giậm chân sau cái RẦM (bunny thump!) + phồng má!
+            let mut p = stand();
+            let thump = bump(0.12, 0.38, t) + bump(0.54, 0.80, t);
+            p.legs[2][1][1] += 0.26 * bump(0.05, 0.24, t) + 0.26 * bump(0.46, 0.66, t);
+            p.lift = 0.10 * thump; p.grump = 0.95; p.fan = 0.72 * thump; p.blush = 0.9;
+            p
+        }
+        "meow" => {
+            let mut p = sit();
+            let k = bump(0.14, 0.80, t);
+            p.lift = 0.16 * k; p.fan = 0.88 * k; p.open = 0.5 * k; p.eye = 2.0;
+            p
+        }
+        "skid" => {
+            let mut p = stand();
+            let k = bump(0.0, 0.82, t);
+            p.rx = -0.24 * k; p.c[1] -= 0.08 * k; p.fan = 0.92 * k;
+            p
+        }
+        "bump" => {
+            let mut p = stand();
+            let k = bump(0.10, 0.78, t);
+            p.c[2] -= 0.15 * k; p.eye = 3.0; p.fan = 0.95 * k; p.open = 0.5 * k;
+            p
+        }
+        "chase" => { let mut p = bunny_hop(0.24, 0.08); p.ry = a; p.rz = 0.16; p }
+        "hand" => {
+            let mut p = sit();
+            p.legs[1][1] = [0.22, 0.72 + 0.08 * (a * 2.0).sin(), 0.44];
+            p.fan = 0.35; p.hr = 0.15;
+            p
+        }
+        "no" => { let mut p = sit(); p.hy = 0.42 * (a * 2.0).sin(); p.fan = 0.55; p.grump = 0.6; p }
+        "loading" => { let mut p = sit(); p.hr = 0.18 * a.sin(); p.fan = 0.28 * (a * 2.0).sin().abs(); p }
+        _ => stand(),
+    }
+}
+
+/// Bộ 27 hoạt ảnh riêng cho Red Panda (Gấu trúc đỏ đuôi xù sọc cam-nâu + chiêu đứng 2 chân giơ 2 tay lên trời "dọa" siêu cute!).
+pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
+    let t = t.clamp(0.0, 1.0);
+    let a = t * TAU;
+    const RP_TAIL: [[f32; 3]; 7] = [
+        [0.0, 0.42, -0.40], [0.0, 0.39, -0.60], [0.01, 0.42, -0.78], [0.03, 0.50, -0.94],
+        [0.05, 0.62, -1.04], [0.07, 0.74, -1.08], [0.08, 0.84, -1.04],
+    ];
+    let stand = || -> Pose3D {
+        Pose3D {
+            p: [0.0, 0.44, -0.30], c: [0.0, 0.50, 0.20], r: [0.295, 0.275], h: [0.0, 0.86, 0.40],
+            hy: 0.0, hp: 0.02, hr: 0.0,
+            legs: [
+                [[-0.15, 0.38, 0.22], [-0.15, 0.075, 0.26]], [[0.15, 0.38, 0.22], [0.15, 0.075, 0.26]],
+                [[-0.17, 0.36, -0.32], [-0.17, 0.075, -0.34]], [[0.17, 0.36, -0.32], [0.17, 0.075, -0.34]],
+            ],
+            rl: [0.135, 0.135, 0.155, 0.155], tail: RP_TAIL, grump: 0.0, blink: 0.0, eye: 0.0,
+            open: 0.0, blush: 0.45, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.40, lift: 0.0, shadow: 1.06, morph: 0.0, fan: 0.0,
+        }
+    };
+    let sit = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.36, -0.22]; p.c = [0.0, 0.72, 0.06]; p.r = [0.36, 0.28]; p.h = [0.0, 1.06, 0.26];
+        p.legs = [
+            [[-0.15, 0.58, 0.14], [-0.14, 0.38, 0.36]], [[0.15, 0.58, 0.14], [0.14, 0.38, 0.36]],
+            [[-0.22, 0.24, -0.14], [-0.26, 0.075, 0.16]], [[0.22, 0.24, -0.14], [0.26, 0.075, 0.16]],
+        ];
+        p.tail = [[0.0, 0.22, -0.44], [0.22, 0.16, -0.62], [0.46, 0.14, -0.66], [0.68, 0.14, -0.58], [0.84, 0.16, -0.42], [0.90, 0.20, -0.22], [0.86, 0.24, -0.04]];
+        p
+    };
+    // CHIÊU THƯƠNG HIỆU NGOÀI ĐỜI CỦA RED PANDA: Đứng thẳng tắp trên 2 chân sau, GIƠ CAO 2 TAY LÊN TRỜI "DỌA" (nhưng lại cưng xỉu!)
+    let tpose_threat = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.42, -0.18]; p.c = [0.0, 0.92, -0.02]; p.r = [0.33, 0.29]; p.h = [0.0, 1.30, 0.08];
+        p.legs = [
+            [[-0.18, 0.90, 0.04], [-0.46, 1.36, 0.18]], [[0.18, 0.90, 0.04], [0.46, 1.36, 0.18]],
+            [[-0.18, 0.32, -0.16], [-0.20, 0.075, 0.06]], [[0.18, 0.32, -0.16], [0.20, 0.075, 0.06]],
+        ];
+        p.tail = [[0.0, 0.24, -0.38], [0.06, 0.20, -0.58], [0.16, 0.20, -0.78], [0.26, 0.24, -0.94], [0.34, 0.32, -1.04], [0.38, 0.42, -1.06], [0.36, 0.52, -1.02]];
+        p.blush = 0.85; p.open = 0.65;
+        p
+    };
+    // Ngủ cuộn tròn lấy chiếc đuôi sọc khổng lồ đắp làm chăn qua mũi!
+    let blanket_sleep = || -> Pose3D {
+        let mut p = stand();
+        p.p = [0.0, 0.28, -0.22]; p.c = [0.0, 0.30, 0.16]; p.r = [0.34, 0.30]; p.h = [0.06, 0.48, 0.38];
+        p.hp = 0.20; p.hr = -0.15; p.hy = 0.20; p.eye = 1.0;
+        p.legs = [
+            [[-0.16, 0.20, 0.16], [-0.14, 0.075, 0.40]], [[0.16, 0.20, 0.16], [0.14, 0.075, 0.40]],
+            [[-0.22, 0.20, -0.22], [-0.26, 0.075, -0.02]], [[0.22, 0.20, -0.22], [0.26, 0.075, -0.02]],
+        ];
+        p.tail = [[0.0, 0.24, -0.44], [0.30, 0.24, -0.48], [0.54, 0.26, -0.30], [0.60, 0.28, 0.00], [0.52, 0.30, 0.28], [0.34, 0.32, 0.48], [0.10, 0.32, 0.56]];
+        p
+    };
+    let bound = |amp: f32, lift_h: f32, fast: bool| -> Pose3D {
+        let mut p = stand();
+        let ph = if fast { [0.0, 0.12, 0.50, 0.62] } else { [0.0, 0.5, 0.5, 0.0] };
+        for i in 0..4 {
+            let (sw, lv) = stride_wave((t + ph[i]) % 1.0);
+            p.legs[i][1][2] += sw * amp;
+            p.legs[i][1][1] += lv * lift_h;
+        }
+        let b = (a * 2.0).sin().abs();
+        p.c[1] += b * if fast { 0.08 } else { 0.035 };
+        p.p[1] += b * if fast { 0.07 } else { 0.030 };
+        p.h[1] += b * if fast { 0.05 } else { 0.020 };
+        for (i, q) in p.tail.iter_mut().enumerate().skip(1) {
+            let f = i as f32 / 6.0;
+            q[0] += (a - f * 2.2).sin() * 0.22 * f;
+            q[1] += (a * 2.0 - f * 2.0).cos() * 0.08 * f;
+        }
+        if fast { p.lift = 0.12 * b; p.rx = 0.08; }
+        p
+    };
+    match name {
+        "idle" => {
+            let mut p = stand();
+            let br = a.sin();
+            p.c[1] += 0.016 * br; p.h[1] += 0.012 * br;
+            for (i, q) in p.tail.iter_mut().enumerate().skip(1) {
+                let f = i as f32 / 6.0;
+                q[0] += (a - f * 1.8).sin() * 0.18 * f;
+            }
+            p.blink = bump(0.45, 0.56, t);
+            p
+        }
+        "walk" => bound(0.24, 0.10, false),
+        "run" => bound(0.36, 0.16, true),
+        "sit" => {
+            let mut p = sit();
+            let br = a.sin();
+            p.c[1] += 0.018 * br; p.hr = 0.14 * a.sin();
+            p.legs[0][1][1] += 0.03 * br; p.legs[1][1][1] += 0.03 * br;
+            p.blink = bump(0.48, 0.58, t);
+            p
+        }
+        "lie" => { let mut p = mix(&stand(), &blanket_sleep(), quintic(t)); p.eye = if t > 0.65 { 1.0 } else { 0.0 }; p }
+        "sleep" => {
+            let mut p = blanket_sleep();
+            let br = a.sin();
+            p.c[1] += 0.018 * br; p.r[0] += 0.014 * br;
+            p
+        }
+        "wake" => {
+            let mut p = mix(&blanket_sleep(), &stand(), quintic(sm(0.15, 0.80, t)));
+            p.open = 0.6 * bump(0.25, 0.58, t);
+            p
+        }
+        "play" => {
+            // Đứng 2 chân vồ bắt lá phong đỏ rơi từ trên cao!
+            let mut p = mix(&sit(), &tpose_threat(), 0.72);
+            let reach = (a * 2.0).sin();
+            p.legs[0][1][1] += 0.18 * reach.max(0.0);
+            p.legs[1][1][1] += 0.18 * (-reach).max(0.0);
+            p.hy = 0.30 * reach; p.hp = -0.22; p.eye = 2.0; p.blush = 0.88; p.open = 0.25;
+            p
+        }
+        "rage" => {
+            // CHIÊU TỦ ĐỂ ĐỜI: Đứng dựng thẳng 2 chân giơ 2 tay lên trời "dọa" kèm lắc qua lắc lại siêu cưng!
+            let k = sm(0.05, 0.18, t) * (1.0 - sm(0.86, 0.98, t));
+            let mut p = mix(&stand(), &tpose_threat(), k);
+            p.rz = 0.14 * (a * 4.0).sin() * k;
+            p.legs[0][1][1] += 0.08 * (a * 6.0).sin() * k;
+            p.legs[1][1][1] -= 0.08 * (a * 6.0).sin() * k;
+            p.grump = 0.55 * k;
+            p
+        }
+        "double" | "both" => {
+            let k = bump(0.12, 0.85, t);
+            let mut p = mix(&stand(), &tpose_threat(), k * 0.92);
+            p.lift = 0.16 * bump(0.15, 0.55, t);
+            p
+        }
+        "left" | "right" => {
+            let idx = if name == "left" { 0 } else { 1 };
+            let mut p = stand();
+            let k = bump(0.16, 0.82, t);
+            p.legs[idx][1][1] += 0.30 * bump(0.10, 0.48, t);
+            p.legs[idx][1][2] += 0.30 * k;
+            p
+        }
+        "hold" => {
+            let mut p = stand();
+            p.c[1] -= 0.12; p.h[1] -= 0.12; p.p[0] = 0.09 * (a * 3.0).sin();
+            p
+        }
+        "drag" | "file" => {
+            // Red Panda đứng hơi chồm tới, 2 chân trước đen ôm chặt tờ tài liệu / lá phong, đuôi sọc vẫy giữ thăng bằng!
+            let mut p = stand();
+            p.p = [0.0, 0.42, -0.42]; p.c = [0.0, 0.42, 0.04]; p.h = [0.0, 0.72, 0.22];
+            p.hp = 0.14; p.hr = 0.09 * a.sin();
+            p.legs[0] = [[-0.15, 0.36, 0.08], [-0.12, 0.26 + 0.05 * a.sin(), 0.44]];
+            p.legs[1] = [[0.15, 0.36, 0.08], [0.12, 0.26 - 0.05 * a.sin(), 0.44]];
+            for i in [2, 3] {
+                let ph = a + (i - 2) as f32 * PI;
+                p.legs[i][0] = [if i == 2 { -0.17 } else { 0.17 }, 0.34, -0.44];
+                p.legs[i][1] = [if i == 2 { -0.17 } else { 0.17 }, 0.075 + ph.sin().max(0.0) * 0.10, -0.44 + ph.cos() * 0.14];
+            }
+            for (i, q) in p.tail.iter_mut().enumerate() {
+                let f = i as f32 / 6.0;
+                q[2] -= 0.10;
+                q[0] += (a - f * 1.8).sin() * 0.18 * f;
+            }
+            p
+        }
+        "roll" => {
+            // Red Panda cuộn tròn sát người thành quả bóng đuôi sọc xoay LIÊN TỤC 360° mượt mà (không hạ chân / nhảy lên xuống khi lăn liên tục; bước nhảy vào/ra tự động do PoseBlender tạo đà mượt!)
+            let mut p = stand();
+            p.p = [0.0, 0.42, -0.07]; p.c = [0.0, 0.44, 0.07];
+            p.r = [0.335, 0.315];
+            p.h = [0.0, 0.42, 0.25]; p.hp = 0.88;
+            p.legs = [
+                [[-0.14, 0.36, 0.10], [-0.12, 0.24, 0.26]], [[0.14, 0.36, 0.10], [0.12, 0.24, 0.26]],
+                [[-0.15, 0.34, -0.08], [-0.14, 0.22, 0.12]], [[0.15, 0.34, -0.08], [0.14, 0.22, 0.12]],
+            ];
+            p.tail = [
+                [0.0, 0.42, -0.16], [0.06, 0.54, -0.30], [0.10, 0.68, -0.24],
+                [0.10, 0.76, -0.06], [0.08, 0.76, 0.12], [0.05, 0.68, 0.26], [0.02, 0.56, 0.34],
+            ];
+            p.piv = 0.44;
+            p.lift = 0.32 + 0.025 * (a * 2.0).sin();
+            p.rx = a;
+            p.eye = 2.0; p.blush = 0.92; p.shadow = 0.60;
+            p
+        }
+        "hop" => {
+            let mut p = stand();
+            let k = bump(0.10, 0.82, t);
+            p.lift = 0.38 * k; p.rx = -0.20 * k; p.eye = 2.0;
+            p
+        }
+        "purr" => {
+            let mut p = sit();
+            p.eye = 2.0; p.blush = 0.92; p.rz = 0.12 * (a * 2.0).sin();
+            p
+        }
+        "dizzy" => { let mut p = stand(); p.eye = 3.0; p.rz = 0.28 * (a * 3.0).sin(); p.open = 0.45; p }
+        "meow" => {
+            let k = bump(0.12, 0.85, t);
+            let mut p = mix(&sit(), &tpose_threat(), k * 0.55);
+            p.open = 0.72 * k; p.eye = 2.0;
+            p
+        }
+        "skid" => { let mut p = stand(); let k = bump(0.0, 0.82, t); p.rx = -0.26 * k; p.c[1] -= 0.10 * k; p }
+        "bump" => { let mut p = stand(); let k = bump(0.10, 0.78, t); p.c[2] -= 0.15 * k; p.eye = 3.0; p.open = 0.55 * k; p }
+        "chase" => { let mut p = bound(0.30, 0.12, true); p.ry = a; p.rz = 0.18; p }
+        "hand" => {
+            let mut p = sit();
+            p.legs[1][1] = [0.28, 0.92 + 0.08 * (a * 2.0).sin(), 0.40];
+            p.hr = 0.15;
+            p
+        }
+        "no" => { let mut p = sit(); p.hy = 0.42 * (a * 2.0).sin(); p.grump = 0.55; p }
+        "loading" => { let mut p = sit(); p.hr = 0.16 * a.sin(); p }
+        _ => stand(),
+    }
+}
+
+/// Bộ 27 hoạt ảnh riêng cho Axolotl (kỳ nhông Mexico hồng pastel bơi uốn chữ S trong không khí, mang tua rua rung rinh, ngủ trong bong bóng).
+pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
+    let t = t.clamp(0.0, 1.0);
+    let a = t * TAU;
+    let swim = |amp: f32, freq: f32, hover: f32, tuck: f32| -> Pose3D {
+        let ph = a * freq;
+        let sx = (ph).sin() * amp;
+        let mx = (ph - 0.9).sin() * amp * 1.15;
+        let mut tail = [[0.0f32; 3]; 7];
+        for (i, q) in tail.iter_mut().enumerate() {
+            let f = i as f32 / 6.0;
+            let wave = (ph - 1.3 - f * 2.8).sin() * (amp * 1.65 + 0.06) * (0.35 + f * 0.95);
+            *q = [mx * (1.0 - f * 0.4) + wave, 0.42 + 0.04 * (ph - f * 2.0).cos(), -0.34 - f * 0.76];
+        }
+        let leg_back = tuck * 0.20;
+        Pose3D {
+            p: [mx, 0.42, -0.34], c: [sx * 0.55, 0.46, 0.18], r: [0.22, 0.24],
+            h: [sx * 0.25, 0.52, 0.50],
+            hy: -sx * 0.8, hp: 0.0, hr: sx * 0.35,
+            legs: [
+                [[-0.18, 0.38, 0.16], [-0.30, 0.22, 0.18 - leg_back + 0.06 * ph.sin()]],
+                [[0.18, 0.38, 0.16], [0.30, 0.22, 0.18 - leg_back - 0.06 * ph.sin()]],
+                [[-0.17, 0.36, -0.28], [-0.28, 0.22, -0.32 - leg_back - 0.06 * ph.sin()]],
+                [[0.17, 0.36, -0.28], [0.28, 0.22, -0.32 - leg_back + 0.06 * ph.sin()]],
+            ],
+            rl: [0.068, 0.068, 0.072, 0.072], tail, grump: 0.0, blink: 0.0, eye: 0.0,
+            open: 0.0, blush: 0.72, ear: 0.0, rx: 0.0, ry: 0.0, rz: sx * 0.28,
+            piv: 0.42, lift: hover + 0.065 * a.sin(), shadow: 0.82, morph: 0.0, fan: 0.0,
+        }
+    };
+    match name {
+        "idle" => {
+            let mut p = swim(0.06, 1.0, 0.22, 0.0);
+            p.blink = bump(0.45, 0.56, t);
+            p.fan = 0.12 * a.sin().abs();
+            p
+        }
+        "walk" => swim(0.11, 1.0, 0.24, 0.45),
+        "run" => {
+            let mut p = swim(0.18, 2.0, 0.28, 0.95);
+            p.rx = 0.08; p.fan = 0.35;
+            p
+        }
+        "sit" => {
+            // Đứng lơ lửng hơi dựng đầu thổi bong bóng xà phòng siêu ngáo!
+            let mut p = swim(0.04, 1.0, 0.16, 0.0);
+            p.rx = -0.18; p.hp = -0.12; p.open = 0.35 * bump(0.25, 0.65, t);
+            p
+        }
+        "lie" | "sleep" => {
+            // Cuộn tròn mềm mại ngủ bồng bềnh bên trong bong bóng nước lớn!
+            let mut p = swim(0.03, 1.0, 0.26, 0.2);
+            p.eye = 1.0; p.blush = 0.88; p.rz = 0.16 * a.sin();
+            for (i, q) in p.tail.iter_mut().enumerate().skip(1) {
+                let f = i as f32 / 6.0;
+                let ang = f * 2.2;
+                *q = [0.36 * ang.sin(), 0.42, -0.34 - 0.38 * ang.cos() + 0.12 * f];
+            }
+            p
+        }
+        "wake" => {
+            let mut p = swim(0.10, 1.0, 0.24, 0.0);
+            p.open = 0.65 * bump(0.20, 0.60, t); p.rx = -0.22 * bump(0.15, 0.65, t);
+            p
+        }
+        "play" => {
+            // Bơi lượn nhảy đớp bong bóng phát sáng!
+            let mut p = swim(0.15, 2.0, 0.30, 0.3);
+            let snap = bump(0.20, 0.55, (t * 2.0) % 1.0);
+            p.lift += 0.18 * snap; p.hp = -0.26 * snap; p.open = 0.75 * snap; p.eye = 2.0; p.blush = 0.92;
+            p
+        }
+        "left" | "right" => {
+            let side = if name == "left" { -1.0f32 } else { 1.0 };
+            let mut p = swim(0.08, 1.0, 0.24, 0.1);
+            let k = bump(0.15, 0.80, t);
+            p.h[2] += 0.18 * k; p.rz = side * 0.24 * k; p.open = 0.4 * k;
+            p
+        }
+        "both" | "double" => {
+            let mut p = swim(0.12, 2.0, 0.28, 0.2);
+            let k = bump(0.12, 0.82, t);
+            p.lift += 0.24 * k; p.open = 0.65 * k; p.fan = 0.8 * k;
+            p
+        }
+        "hop" => {
+            // Cú nhảy vòng cung cá heo bung giọt nước lấp lánh!
+            let mut p = swim(0.10, 1.0, 0.22, 0.8);
+            let k = bump(0.10, 0.85, t);
+            p.lift += 0.42 * k; p.rx = if t < 0.5 { -0.42 * k } else { 0.36 * k }; p.eye = 2.0;
+            p
+        }
+        "roll" => {
+            // Axolotl xoay ngư lôi LIÊN TỤC 360° mượt đều không giật/khựng khi cuộn chuột liên tục!
+            let mut p = swim(0.10, 2.0, 0.34, 0.95);
+            p.rz = a;
+            p.fan = 0.65; p.eye = 2.0; p.blush = 0.95;
+            p
+        }
+        "purr" => { let mut p = swim(0.14, 2.0, 0.28, 0.1); p.eye = 2.0; p.blush = 0.98; p.rz = 0.18 * (a * 2.0).sin(); p }
+        "dizzy" => { let mut p = swim(0.14, 2.0, 0.24, 0.2); p.eye = 3.0; p.ry = a * 2.0; p.rz = 0.28 * (a * 3.0).sin(); p.open = 0.5; p }
+        "rage" => {
+            // Xù 6 nhánh mang hồng phồng lên & phồng má thổi bong bóng bực bội!
+            let mut p = swim(0.06, 2.0, 0.24, 0.0);
+            let k = bump(0.08, 0.90, t);
+            p.fan = 1.0 * k; p.grump = 0.85 * k; p.r[0] += 0.04 * k; p.r[1] += 0.04 * k; p.open = 0.5 * k;
+            p
+        }
+        "meow" => {
+            let mut p = swim(0.06, 1.0, 0.26, 0.0);
+            let k = bump(0.14, 0.82, t);
+            p.open = 0.85 * k; p.hp = -0.18 * k; p.fan = 0.65 * k;
+            p
+        }
+        "skid" => { let mut p = swim(0.06, 1.0, 0.22, 0.2); let k = bump(0.0, 0.82, t); p.rx = -0.30 * k; p.fan = 0.7 * k; p }
+        "bump" => { let mut p = swim(0.04, 1.0, 0.22, 0.0); let k = bump(0.10, 0.78, t); p.c[2] -= 0.15 * k; p.eye = 3.0; p.open = 0.6 * k; p }
+        "chase" => { let mut p = swim(0.16, 2.0, 0.28, 0.7); p.ry = a; p.rz = 0.22; p }
+        "hand" => {
+            let mut p = swim(0.05, 1.0, 0.24, 0.0);
+            p.legs[1][1] = [0.34, 0.54 + 0.08 * (a * 2.0).sin(), 0.34];
+            p.hr = 0.14;
+            p
+        }
+        "no" => { let mut p = swim(0.05, 1.0, 0.22, 0.0); p.hy = 0.44 * (a * 2.0).sin(); p.grump = 0.6; p }
+        "hold" => { let mut p = swim(0.08, 2.0, 0.24, 0.2); p.rx = 0.14; p }
+        "drag" | "file" => {
+            // Axolotl bơi ôm sát tờ tài liệu / bong bóng trước 2 bàn tay nhỏ xíu!
+            let mut p = swim(0.09, 2.0, 0.26, 0.15);
+            p.p[2] -= 0.14; p.c[2] -= 0.14; p.h[2] -= 0.14;
+            p.legs[0][1] = [-0.14, 0.34 + 0.04 * a.sin(), 0.42];
+            p.legs[1][1] = [0.14, 0.34 - 0.04 * a.sin(), 0.42];
+            p.rx = 0.08;
+            p
+        }
+        "loading" => { let mut p = swim(0.08, 1.0, 0.26, 0.0); p.rz = 0.14 * a.sin(); p }
+        _ => swim(0.06, 1.0, 0.22, 0.0),
+    }
+}
+
 pub type Mat3 = [[f32; 3]; 3];
 pub fn rx_m(a: f32) -> Mat3 { [[1.0, 0.0, 0.0], [0.0, a.cos(), -a.sin()], [0.0, a.sin(), a.cos()]] }
 pub fn ry_m(a: f32) -> Mat3 { [[a.cos(), 0.0, a.sin()], [0.0, 1.0, 0.0], [-a.sin(), 0.0, a.cos()]] }
@@ -1564,9 +2608,32 @@ mod tests {
                     assert!(ld < 0.35, "ferret {c}@{i} back leg {j} detached: {ld}");
                 }
             }
-            for skin in [0.0f32, 1.0, 2.0, 3.0] {
+            for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0] {
                 let (bl, _) = b.step_for(skin, c, 0.35, 0.016);
                 assert!(bl.h[1].is_finite() && bl.r[0] > 0.0, "blend skin={skin} {c}");
+            }
+        }
+        // Kiểm tra tính mượt liên tục khi cuộn chuột ("roll") cho TẤT CẢ 9 model built-in:
+        // Không bị giật khung giữa t=0 và t=1, không bị rớt/nhảy lên xuống lặp lại, và model xoay 360° phải quay đều không khựng!
+        let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
+        for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0] {
+            let p0 = eval_skin_clip(skin, "roll", 0.0);
+            let p1 = eval_skin_clip(skin, "roll", 1.0);
+            assert!((p0.lift - p1.lift).abs() < 0.02, "skin {skin} roll lift seam jump: {} vs {}", p0.lift, p1.lift);
+            assert!(wrap(p0.rx - p1.rx).abs() < 0.02 && wrap(p0.ry - p1.ry).abs() < 0.02 && wrap(p0.rz - p1.rz).abs() < 0.02, "skin {skin} roll angle seam jump");
+            let samples: Vec<Pose3D> = (0..=10).map(|i| eval_skin_clip(skin, "roll", i as f32 / 10.0)).collect();
+            let min_l = samples.iter().map(|s| s.lift).fold(f32::MAX, f32::min);
+            let max_l = samples.iter().map(|s| s.lift).fold(f32::MIN, f32::max);
+            assert!(max_l - min_l < 0.18, "skin {skin} roll bobs too much vertically ({min_l}..{max_l}) when scrolling continuously");
+            // Nếu model quay trọn vòng 360° ở trục rx/ry/rz thì mỗi bước 10% phải quay đều >= 0.40 rad (không bị khựng đứng!)
+            for (axis, get) in [("rx", (|s: &Pose3D| s.rx) as fn(&Pose3D) -> f32), ("ry", |s| s.ry), ("rz", |s| s.rz)] {
+                let sweep = (get(&p1) - get(&p0)).abs();
+                if sweep > PI * 1.5 {
+                    for w in samples.windows(2) {
+                        let d = (get(&w[1]) - get(&w[0])).abs();
+                        assert!(d >= 0.40, "skin {skin} roll {axis} stalled mid-loop: step={d}");
+                    }
+                }
             }
         }
     }

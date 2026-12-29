@@ -208,10 +208,7 @@ impl Overlay {
                 let n = cpx as usize;
                 let mut buf = vec![0u32; n * n];
                 let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
-                let idle_pose = if skin > 4.5 { rig::eval_manta_clip("idle", 0.0) }
-                    else if skin > 3.5 { rig::eval_kitsune_clip("idle", 0.0) }
-                    else if skin > 2.5 { rig::eval_ferret_clip("idle", 0.0) }
-                    else { rig::eval_clip("idle", 0.0) };
+                let idle_pose = rig::eval_skin_clip(skin, "idle", 0.0);
                 let (rim_c, rim_on) = crate::settings::rim_rgb(&self.s.rim_color);
                 gpu.set_appearance(crate::settings::eye_rgb(&self.s.eye_left), crate::settings::eye_rgb(&self.s.eye_right), rim_c, rim_on);
                 gpu.snap_yaw(std::f32::consts::FRAC_PI_4);
@@ -266,7 +263,7 @@ impl Overlay {
         let dir = self.models.join(&self.s.model);
         let custom_pack = if pack::is_builtin(&self.s.model) { None } else { Pack::open(&dir).ok() };
         let gpu_skin = if pack::is_builtin(&self.s.model) {
-            Some(match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, "draco" => 3.0, _ => 0.0 })
+            pack::builtin_pack(&self.s.model).and_then(|p| p.gpu_skin_id())
         } else {
             custom_pack.as_ref().and_then(Pack::gpu_skin_id)
         };

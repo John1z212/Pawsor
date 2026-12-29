@@ -12,7 +12,7 @@ pub enum Shape { #[default] Normal, Busy, Hand, No }
 
 /// Những gì nhìn thấy ở mỗi nhịp.
 #[derive(Clone, Copy, Default)]
-pub struct Sense { pub pos: (i32, i32), pub shape: Shape, pub file_drag: bool }
+pub struct Sense { pub pos: (i32, i32), pub shape: Shape, pub file_drag: bool, pub allow_idle_play: bool }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pose { pub clip: &'static str, pub dir: u8, pub want_yaw: f32, pub since: u64, pub reverse: bool, pub speed: f32 }
@@ -118,6 +118,7 @@ impl Brain {
                 Shape::No => "no",
                 Shape::Hand if quiet < LIE_AFTER => "hand",
                 _ if quiet < SIT_AFTER => "idle",
+                _ if s.allow_idle_play && (13_000..15_400).contains(&quiet) => "play",
                 _ if quiet < LIE_AFTER => "sit",
                 _ if quiet < LIE_AFTER + (self.ms)("lie") => "lie",
                 _ => "sleep",

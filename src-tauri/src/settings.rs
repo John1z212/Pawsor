@@ -13,6 +13,12 @@ pub struct Settings {
     pub dot: bool,
     pub pointer: String,
     pub pointer_size: u32,
+    pub chase: bool,
+    pub chase_speed: u32,
+    pub eye_left: String,
+    pub eye_right: String,
+    pub rim_color: String,
+    pub pet_name: String,
     pub keep_shapes: bool,
     pub pause_fullscreen: bool,
     pub autostart: bool,
@@ -21,7 +27,12 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { enabled: false, model: "gau".into(), size: 144, sound: true, volume: 40, dot: true, pointer: "cat".into(), pointer_size: 80, keep_shapes: true, pause_fullscreen: false, autostart: true, lang: "en".into() }
+        Settings {
+            enabled: false, model: "gau".into(), size: 144, sound: true, volume: 40, dot: true,
+            pointer: "cat".into(), pointer_size: 80, chase: false, chase_speed: 2,
+            eye_left: "default".into(), eye_right: "default".into(), rim_color: "white".into(), pet_name: String::new(),
+            keep_shapes: true, pause_fullscreen: false, autostart: true, lang: "en".into(),
+        }
     }
 }
 
@@ -30,12 +41,43 @@ impl Settings {
         self.size = self.size.clamp(80, 288);
         self.volume = self.volume.min(100);
         self.pointer_size = self.pointer_size.clamp(50, 150);
-        if !matches!(self.pointer.as_str(), "off" | "cat" | "star" | "paw" | "cross" | "ring" | "dot" | "custom") {
+        if !matches!(self.pointer.as_str(), "off" | "cat" | "laser" | "star" | "paw" | "cross" | "ring" | "dot" | "custom") {
             self.pointer = if self.dot { "cat".into() } else { "off".into() };
         }
         self.dot = self.pointer != "off";
+        self.chase_speed = self.chase_speed.clamp(1, 3);
+        let ok_eye = |s: &str| matches!(s, "default" | "green" | "amber" | "blue" | "violet" | "pink" | "ruby");
+        if !ok_eye(&self.eye_left) { self.eye_left = "default".into(); }
+        if !ok_eye(&self.eye_right) { self.eye_right = "default".into(); }
+        if !matches!(self.rim_color.as_str(), "white" | "cream" | "pink" | "mint" | "dark" | "off") {
+            self.rim_color = "white".into();
+        }
+        self.pet_name = self.pet_name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '!')).take(14).collect();
         self.lang = if self.lang == "vi" { "vi".into() } else { "en".into() };
         self
+    }
+}
+
+pub fn eye_rgb(name: &str) -> [f32; 3] {
+    match name {
+        "green" => [0.65, 0.92, 0.48],
+        "amber" => [0.98, 0.80, 0.28],
+        "blue" => [0.38, 0.78, 0.98],
+        "violet" => [0.76, 0.52, 0.98],
+        "pink" => [0.98, 0.56, 0.74],
+        "ruby" => [0.95, 0.30, 0.34],
+        _ => [-1.0, -1.0, -1.0],
+    }
+}
+
+pub fn rim_rgb(name: &str) -> ([f32; 3], bool) {
+    match name {
+        "cream" => ([0.99, 0.95, 0.85], true),
+        "pink" => ([1.0, 0.84, 0.88], true),
+        "mint" => ([0.82, 0.97, 0.86], true),
+        "dark" => ([0.14, 0.15, 0.18], true),
+        "off" => ([1.0, 1.0, 1.0], false),
+        _ => ([1.0, 1.0, 1.0], true),
     }
 }
 

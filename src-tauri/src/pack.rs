@@ -35,7 +35,8 @@ pub fn builtin_pack(id: &str) -> Option<Pack> {
         (c.to_string(), Clip { sheet: format!("{c}.rt"), frames: 60, ms: sp.ms, looped: sp.looped })
     }).collect();
     let sounds = [("meow", "meow.wav"), ("rage", "hiss.wav"), ("purr", "purr.wav")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-    Some(Pack { format: 1, id: id.into(), name: name.into(), author: String::new(), frame: 320, anchor: [160, 262], reach: [crate::rig::REACH_X, crate::rig::REACH_Y], directions: 8, clips, sounds })
+    let gpu_skin = Some(id.to_string());
+    Some(Pack { format: 1, id: id.into(), name: name.into(), author: String::new(), frame: 320, anchor: [160, 262], reach: [crate::rig::REACH_X, crate::rig::REACH_Y], directions: 8, gpu_skin, clips, sounds })
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -51,14 +52,38 @@ pub struct Pack {
     pub anchor: [i32; 2],
     #[serde(default)] pub reach: [f32; 2],
     #[serde(default = "one")] pub directions: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub gpu_skin: Option<String>,
     pub clips: BTreeMap<String, Clip>,
     #[serde(default)] pub sounds: BTreeMap<String, String>,
 }
 fn one() -> u32 { 1 }
 
 impl Pack {
+    /// Trả về mã skin GPU 3D (0..5) nếu là model 3D thời gian thực (tích hợp hoặc gói nhập ngoài gắn `gpu_skin`).
+    pub fn gpu_skin_id(&self) -> Option<f32> {
+        match self.gpu_skin.as_deref() {
+            Some("gau") => Some(0.0),
+            Some("cam") => Some(1.0),
+            Some("tom") => Some(2.0),
+            Some("draco") => Some(3.0),
+            Some("kitsune") => Some(4.0),
+            Some("manta") => Some(5.0),
+            _ => None,
+        }
+    }
+
     pub fn open(dir: &Path) -> Result<Pack, String> {
-        let p: Pack = serde_json::from_slice(&fs::read(dir.join("pack.json")).map_err(|_| "Không đọc được pack.json")?).map_err(|e| format!("pack.json sai định dạng: {e}"))?;
+        let mut p: Pack = serde_json::from_slice(&fs::read(dir.join("pack.json")).map_err(|_| "Không đọc được pack.json")?).map_err(|e| format!("pack.json sai định dạng: {e}"))?;
+        if p.gpu_skin_id().is_some() {
+            p.frame = 320;
+            p.anchor = [160, 262];
+            p.reach = [crate::rig::REACH_X, crate::rig::REACH_Y];
+            p.directions = 8;
+            p.clips = crate::rig::ALL_CLIPS.into_iter().map(|c| {
+                let sp = crate::rig::clip_spec(c);
+                (c.to_string(), Clip { sheet: format!("{c}.rt"), frames: 60, ms: sp.ms, looped: sp.looped })
+            }).collect();
+        }
         p.check()?;
         Ok(p)
     }
@@ -66,13 +91,14 @@ impl Pack {
     fn check(&self) -> Result<(), String> {
         let bad = |m: &str| Err(m.to_string());
         if self.format != 1 { return bad("Gói này dành cho phiên bản Pawsor khác (cần \"format\": 1)"); }
+        if self.gpu_skin.is_some() && self.gpu_skin_id().is_none() { return bad("gpu_skin không được hỗ trợ"); }
         if !(16..=512).contains(&self.frame) || !matches!(self.directions, 1 | 8) { return bad("\"frame\" phải từ 16 đến 512, \"directions\" phải là 1 hoặc 8"); }
         if self.anchor.iter().any(|a| !(0..=self.frame as i32).contains(a)) { return bad("\"anchor\" nằm ngoài khung hình"); }
         let f = self.frame as f32;
         if self.reach.iter().enumerate().any(|(i, &r)| !r.is_finite() || r < 0. || self.anchor[i] as f32 - r < 0. || self.anchor[i] as f32 + r > f) {
             return bad("\"reach\" vượt ngoài khung hình");
         }
-        if !self.clips.contains_key("idle") { return bad("Gói thiếu động tác \"idle\""); }
+        if self.gpu_skin_id().is_none() && !self.clips.contains_key("idle") { return bad("Gói thiếu động tác \"idle\""); }
         if self.clips.len() > 64 || self.sounds.len() > 16 { return bad("Gói có quá nhiều file"); }
         for (n, c) in &self.clips {
             if !(1..=160).contains(&c.frames) || !(50..=20_000).contains(&c.ms) { return Err(format!("Động tác \"{n}\": số khung phải từ 1 đến 160, thời gian từ 50 đến 20000 ms")); }
@@ -81,7 +107,10 @@ impl Pack {
         Ok(())
     }
 
-    fn files(&self) -> impl Iterator<Item = &str> { self.clips.values().map(|c| c.sheet.as_str()).chain(self.sounds.values().map(String::as_str)) }
+    fn files(&self) -> impl Iterator<Item = &str> {
+        let sheets: Vec<&str> = if self.gpu_skin_id().is_some() { Vec::new() } else { self.clips.values().map(|c| c.sheet.as_str()).collect() };
+        sheets.into_iter().chain(self.sounds.values().map(String::as_str))
+    }
 
     /// Động tác gần nhất mà model này có.
     pub fn nearest(&self, clip: &str) -> &str {
@@ -89,7 +118,7 @@ impl Pack {
         while !self.clips.contains_key(c) {
             c = match c {
                 "sleep" => "lie", "lie" | "loading" | "purr" | "no" => "sit", "run" | "drag" | "roll" => "walk", "file" => "drag", "chase" | "skid" => "run",
-                "double" => "both", "both" | "right" | "hand" => "left", "rage" => "meow", "hold" => "sit", _ => "idle",
+                "double" => "both", "both" | "right" | "hand" => "left", "rage" => "meow", "hold" => "sit", "play" => "hop", _ => "idle",
             };
         }
         self.clips.get_key_value(c).unwrap().0
@@ -228,7 +257,9 @@ pub fn import(name: &str, bytes: &[u8], models: &Path) -> Result<String, String>
         p.id = [&p.id, &p.name, &stem].iter().map(|s| slug(s)).find(|s| !s.is_empty()).unwrap_or("model".into());
         if is_builtin(&p.id) { p.id = format!("{}-2", p.id); }
         fs::write(tmp.join("pack.json"), serde_json::to_vec_pretty(&p).unwrap()).map_err(io)?;
-        for c in p.clips.keys() { p.frames(&tmp, c, 16)?; } // giải mã thử toàn bộ
+        if p.gpu_skin_id().is_none() {
+            for c in p.clips.keys() { p.frames(&tmp, c, 16)?; } // giải mã thử toàn bộ
+        }
         let to = models.join(&p.id);
         if to.exists() { fs::remove_dir_all(&to).map_err(io)?; } // import lại cùng id = cập nhật
         fs::rename(&tmp, to).map_err(io)?;
@@ -252,7 +283,15 @@ fn unzip(bytes: &[u8], to: &Path) -> Result<Pack, String> {
     let p: Pack = serde_json::from_slice(&read("pack.json")?).map_err(|e| format!("pack.json sai định dạng: {e}"))?;
     p.check()?;
     for f in p.files() { fs::write(to.join(f), read(f)?).map_err(|e| e.to_string())?; }
-    if let Ok(i) = read("icon.png") { fs::write(to.join("icon.png"), i).map_err(|e| e.to_string())?; }
+    if let Ok(i) = read("icon.png") {
+        fs::write(to.join("icon.png"), i).map_err(|e| e.to_string())?;
+    } else if let Some(idle) = p.clips.get("idle") {
+        // Tự cắt khung đầu tiên của clip idle làm icon.png nếu gói .zip không đính kèm icon
+        if let Ok(img) = fs::read(to.join(&idle.sheet)).ok().and_then(|b| decode(&b).ok()).ok_or(()) {
+            let f = p.frame.min(img.width()).min(img.height()).max(1);
+            let _ = image::imageops::crop_imm(&img, 0, 0, f, f).to_image().save(to.join("icon.png"));
+        }
+    }
     Ok(p)
 }
 
@@ -291,7 +330,7 @@ fn from_image(stem: &str, bytes: &[u8], to: &Path) -> Result<Pack, String> {
     sheet.save(to.join("idle.png")).map_err(broken)?;
     image::imageops::crop_imm(&sheet, 0, 0, F, F).to_image().save(to.join("icon.png")).map_err(broken)?;
     let clip = Clip { sheet: "idle.png".into(), frames: imgs.len() as u32, ms: ms.clamp(50, 20_000), looped: true };
-    Ok(Pack { format: 1, id: String::new(), name: if stem.is_empty() { "Model mới".into() } else { stem.into() }, author: String::new(), frame: F, anchor: [160, 262], reach: [0., 0.], directions: 1, clips: [("idle".into(), clip)].into(), sounds: BTreeMap::new() })
+    Ok(Pack { format: 1, id: String::new(), name: if stem.is_empty() { "Model mới".into() } else { stem.into() }, author: String::new(), frame: F, anchor: [160, 262], reach: [0., 0.], directions: 1, gpu_skin: None, clips: [("idle".into(), clip)].into(), sounds: BTreeMap::new() })
 }
 
 #[cfg(test)]
@@ -320,7 +359,7 @@ pub mod tests {
             assert!(builtin_sound(m, "meow").is_some() && builtin_sound(m, "rage").is_some() && builtin_sound(m, "purr").is_some());
         }
         for c in crate::rig::ALL_CLIPS { assert_eq!(p.nearest(c), c); }
-        assert_eq!((p.clips.len(), p.directions), (26, 8));
+        assert_eq!((p.clips.len(), p.directions), (crate::rig::ALL_CLIPS.len(), 8));
     }
     #[test] fn compressed_frame_draws_back_identically() {
         let (n, mut px) = (40, vec![0u32; 1600]);

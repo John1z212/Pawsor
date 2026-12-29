@@ -25,24 +25,24 @@ fn f_reg(sz: f32) -> FontId { FontId::proportional(sz) }
 const DIRS_EN: [&str; 8] = ["Front", "Front-right", "Right", "Back-right", "Back", "Back-left", "Left", "Front-left"];
 const DIRS_VI: [&str; 8] = ["Nhìn thẳng", "Phải dưới", "Phải", "Phải trên", "Quay lưng", "Trái trên", "Trái", "Trái dưới"];
 
-const MOVES_EN: [(&str, &str, &str); 26] = [
+const MOVES_EN: [(&str, &str, &str); 27] = [
     ("idle", "Idle", "breathe & wag tail"), ("walk", "Move cursor", "walk"), ("run", "Swipe fast", "sprint"), ("skid", "Stop suddenly", "brake skid"),
     ("left", "Left click", "left paw tap"), ("right", "Right click", "right paw tap"), ("both", "Middle click", "both paws slam"), ("double", "Double click", "pounce"),
     ("hold", "Hold still", "crouch & wiggle"), ("rage", "Rapid clicks", "hiss & arch"), ("drag", "Drag", "tug yarn ball"), ("file", "Drag file", "carry paper"),
     ("roll", "Scroll wheel", "curl & roll"), ("hop", "Back / Forward", "side hop"), ("purr", "Gentle wiggle", "purr with hearts"), ("dizzy", "Hard shake", "spin & tumble"),
     ("chase", "Move in circles", "chase tail"), ("bump", "Hit screen edge", "head bonk"), ("hand", "Hover link", "point paw"), ("no", "Disabled area", "shake head"),
-    ("loading", "System busy", "impatient tail"), ("meow", "Change volume", "meow bubble"), ("sit", "Idle 6s", "sit down"), ("lie", "Idle 25s", "lie down"),
-    ("sleep", "Idle longer", "fall asleep"), ("wake", "Move while asleep", "stretch & wake"),
+    ("loading", "System busy", "impatient tail"), ("meow", "Change volume", "meow bubble"), ("sit", "Idle 6s", "sit down"), ("play", "Idle 13s", "play with toy"),
+    ("lie", "Idle 25s", "lie down"), ("sleep", "Idle longer", "fall asleep"), ("wake", "Move while asleep", "stretch & wake"),
 ];
 
-const MOVES_VI: [(&str, &str, &str); 26] = [
+const MOVES_VI: [(&str, &str, &str); 27] = [
     ("idle", "Đứng yên", "thở, vẫy đuôi"), ("walk", "Di chuột chậm", "đi bộ"), ("run", "Lia chuột nhanh", "chạy"), ("skid", "Đang chạy dừng gấp", "phanh trượt"),
     ("left", "Click trái", "đập chân trái"), ("right", "Click phải", "đập chân phải"), ("both", "Click giữa", "đập hai chân"), ("double", "Click đúp", "nhảy vồ"),
     ("hold", "Giữ chuột trái im", "rình, lắc mông"), ("rage", "Click liên tục", "nổi điên khè"), ("drag", "Kéo chuột", "kéo cuộn len"), ("file", "Kéo file", "tha tờ giấy"),
     ("roll", "Lăn con lăn", "cuộn tròn lăn"), ("hop", "Nút lùi / tới", "nhảy lò cò"), ("purr", "Lắc chuột nhẹ", "khoái, rừ rừ"), ("dizzy", "Lắc chuột mạnh", "chóng mặt té"),
     ("chase", "Xoay vòng tròn", "đuổi đuôi"), ("bump", "Đẩy vào mép màn hình", "cụng đầu"), ("hand", "Rê lên link", "đưa chân chỉ"), ("no", "Chỗ không bấm được", "lắc đầu hứ"),
-    ("loading", "Máy đang tải", "ngồi đập đuôi"), ("meow", "Chỉnh âm lượng", "kêu meow"), ("sit", "Để yên 6 giây", "ngồi xuống"), ("lie", "Để yên 25 giây", "nằm xuống"),
-    ("sleep", "Để yên lâu hơn", "ngủ khò"), ("wake", "Đụng lại lúc ngủ", "vươn vai dậy"),
+    ("loading", "Máy đang tải", "ngồi đập đuôi"), ("meow", "Chỉnh âm lượng", "kêu meow"), ("sit", "Để yên 6 giây", "ngồi xuống"), ("play", "Để yên 13 giây", "tự chơi đồ chơi"),
+    ("lie", "Để yên 25 giây", "nằm xuống"), ("sleep", "Để yên lâu hơn", "ngủ khò"), ("wake", "Đụng lại lúc ngủ", "vươn vai dậy"),
 ];
 
 fn model_label<'a>(id: &str, name: &'a str, vi: bool) -> &'a str {
@@ -150,7 +150,11 @@ struct AppUi {
     last_poll: Instant,
     last_preview: Instant,
     sfx_buf: Option<&'static [u8]>,
+    upd_state: UpdateState,
+    upd_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
 }
+
+enum UpdateState { Idle, Checking, UpToDate, Available(String), Err }
 
 impl AppUi {
     fn new(dir: PathBuf, hotkey_ok: bool, gpu: Option<GpuRig>) -> Self {
@@ -172,6 +176,7 @@ impl AppUi {
             sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX, String::new(), 0, 0),
             preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), confirm_del: None, error: None,
             last_mtime, last_poll: Instant::now(), last_preview: Instant::now() - Duration::from_secs(1), sfx_buf: None,
+            upd_state: UpdateState::Idle, upd_rx: None,
         }
     }
 
@@ -329,8 +334,8 @@ impl AppUi {
             self.clip = "idle".into();
             self.clip_from = Instant::now();
         }
-        // nhánh dựng GPU thời gian thực cho 4 model tích hợp (giới hạn ~30 FPS để tiết kiệm CPU/GPU)
-        if pack::is_builtin(&m.id) {
+        // nhánh dựng GPU thời gian thực cho model 3D (tích hợp + gói nhập ngoài có `gpu_skin`)
+        if let Some(skin) = m.gpu_skin_id() {
             if let Some(gpu) = &mut self.gpu {
                 let target_iv = Duration::from_millis(33);
                 if self.preview_tex.is_some() && self.last_preview.elapsed() < target_iv {
@@ -344,10 +349,14 @@ impl AppUi {
                 let sp = rig::clip_spec(clip_name);
                 let age = self.clip_from.elapsed().as_millis() as f32;
                 let t = if sp.looped { (age % sp.ms as f32) / sp.ms as f32 } else { (age / sp.ms as f32).min(1.0) };
-                let skin = match m.id.as_str() { "cam" => 1.0, "tom" => 2.0, "draco" => 3.0, _ => 0.0 };
                 let (pose3d, _) = self.blender.step_for(skin, clip_name, t, dt);
                 let n = 256usize;
+                let (rim_c, rim_on) = settings::rim_rgb(&self.settings.rim_color);
+                gpu.set_appearance(settings::eye_rgb(&self.settings.eye_left), settings::eye_rgb(&self.settings.eye_right), rim_c, rim_on);
                 gpu.render(&pose3d, self.preview_yaw, skin, sp.fx, t, &mut self.rt_buf, n, false);
+                if !self.settings.pet_name.is_empty() && matches!(clip_name, "idle" | "sit") {
+                    crate::rig_gl::draw_name_tag(&mut self.rt_buf, n, &self.settings.pet_name, false);
+                }
                 let eff_ptr = if self.settings.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.settings.pointer.as_str() };
                 if eff_ptr != "off" {
                     let k = n as f32 / m.frame as f32;
@@ -693,8 +702,9 @@ impl eframe::App for AppUi {
                     section_card(ui, |ui| {
                         ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).font(f_semi(13.5)).color(INK));
                         ui.add_space(7.0);
-                        let ptrs: [(&str, &str, &str); 8] = [
+                        let ptrs: [(&str, &str, &str); 9] = [
                             ("cat", "Cat arrow", "Tai mèo"),
+                            ("laser", "Laser dot", "Chấm Laser"),
                             ("star", "Sparkle", "Sao"),
                             ("paw", "Pink paw", "Chân hồng"),
                             ("cross", "Crosshair", "Chữ thập"),
@@ -811,13 +821,150 @@ impl eframe::App for AppUi {
 
                     ui.add_space(10.0);
 
-                    // Card 3: Hành vi & Hệ thống
+                    // Card 3: Cá nhân hóa (Tên pet, màu mắt 2 bên, màu viền sticker)
                     section_card(ui, |ui| {
+                        setting_row(ui, if vi { "Tên thú cưng (hiện khi đứng yên)" } else { "Pet name tag (shown when resting)" }, true, |ui| {
+                            let resp = ui.add(egui::TextEdit::singleline(&mut self.settings.pet_name)
+                                .desired_width(148.0)
+                                .char_limit(14)
+                                .hint_text(if vi { "Vd: Mochi, Draco..." } else { "e.g. Mochi, Draco..." }));
+                            if resp.lost_focus() || (resp.changed() && self.settings.pet_name.is_empty()) {
+                                changed = true;
+                            }
+                        });
+                        if m.gpu_skin_id().is_some() {
+                            let eye_opts: [(&str, Color32); 7] = [
+                                ("default", Color32::from_rgb(0x9a, 0xa0, 0xaa)),
+                                ("green", Color32::from_rgb(0xa6, 0xeb, 0x7a)),
+                                ("amber", Color32::from_rgb(0xfa, 0xcc, 0x47)),
+                                ("blue", Color32::from_rgb(0x61, 0xc7, 0xfa)),
+                                ("violet", Color32::from_rgb(0xc2, 0x85, 0xfa)),
+                                ("pink", Color32::from_rgb(0xfa, 0x8f, 0xbd)),
+                                ("ruby", Color32::from_rgb(0xf2, 0x4d, 0x57)),
+                            ];
+                            for (is_left, label) in [(true, if vi { "Màu mắt trái" } else { "Left eye color" }), (false, if vi { "Màu mắt phải" } else { "Right eye color" })] {
+                                setting_row(ui, label, true, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 5.0;
+                                        let cur = if is_left { &mut self.settings.eye_left } else { &mut self.settings.eye_right };
+                                        for (id, col) in eye_opts {
+                                            let sel = cur.as_str() == id;
+                                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                                            ui.painter().circle_filled(r.center(), if sel { 8.5 } else { 7.5 }, col);
+                                            if id == "default" {
+                                                ui.painter().line_segment([r.center() + Vec2::new(-4.5, 4.5), r.center() + Vec2::new(4.5, -4.5)], Stroke::new(1.5_f32, Color32::WHITE));
+                                            }
+                                            if sel {
+                                                ui.painter().circle_stroke(r.center(), 9.5, Stroke::new(1.8_f32, INK));
+                                            }
+                                            if resp.clicked() && !sel {
+                                                *cur = id.into();
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                            let rim_opts: [(&str, &str, &str); 6] = [
+                                ("white", "White", "Trắng"),
+                                ("cream", "Cream", "Kem"),
+                                ("pink", "Pink", "Hồng"),
+                                ("mint", "Mint", "Xanh"),
+                                ("dark", "Dark", "Đen"),
+                                ("off", "None", "Tắt"),
+                            ];
+                            setting_row(ui, if vi { "Màu viền sticker" } else { "Sticker outline" }, false, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    for (id, en, vn) in rim_opts {
+                                        let sel = self.settings.rim_color == id;
+                                        let b = egui::Button::new(RichText::new(if vi { vn } else { en }).font(f_semi(11.5)).color(if sel { EYE } else { INK }))
+                                            .fill(if sel { INK } else { PILL_BG })
+                                            .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .min_size(Vec2::new(0.0, 22.0));
+                                        if ui.add(b).clicked() && !sel { self.settings.rim_color = id.into(); changed = true; }
+                                    }
+                                });
+                            });
+                        }
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Card 4: Hành vi & Hệ thống
+                    section_card(ui, |ui| {
+                        setting_row(ui, if vi { "Chế độ chạy đuổi theo chuột (không che chỗ bấm)" } else { "Free chase mode (pet runs after cursor)" }, true, |ui| { if pill_toggle(ui, &mut self.settings.chase) { changed = true; } });
+                        if self.settings.chase {
+                            setting_row(ui, if vi { "Tốc độ chạy đuổi" } else { "Chase speed" }, true, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    for (val, en, vn) in [(1u32, "Slow", "Chậm"), (2, "Normal", "Vừa"), (3, "Fast", "Nhanh")] {
+                                        let sel = self.settings.chase_speed == val;
+                                        let b = egui::Button::new(RichText::new(if vi { vn } else { en }).font(f_semi(11.5)).color(if sel { EYE } else { INK }))
+                                            .fill(if sel { INK } else { PILL_BG })
+                                            .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .min_size(Vec2::new(48.0, 22.0));
+                                        if ui.add(b).clicked() && !sel { self.settings.chase_speed = val; changed = true; }
+                                    }
+                                });
+                            });
+                        }
                         setting_row(ui, if vi { "Hiện con trỏ gốc khi gõ chữ & kéo viền" } else { "Show system cursor for text & resize" }, true, |ui| { if pill_toggle(ui, &mut self.settings.keep_shapes) { changed = true; } });
                         setting_row(ui, if vi { "Tự ẩn mèo khi mở game / video toàn màn hình" } else { "Auto-hide in fullscreen apps" }, true, |ui| { if pill_toggle(ui, &mut self.settings.pause_fullscreen) { changed = true; } });
                         setting_row(ui, if vi { "Tự khởi động cùng Windows" } else { "Launch on Windows startup" }, false, |ui| { if pill_toggle(ui, &mut self.settings.autostart) { changed = true; } });
                     });
                     if changed { self.commit(); }
+
+                    ui.add_space(10.0);
+
+                    // Card 5: Phiên bản & Cập nhật
+                    if let Some(rx) = &self.upd_rx {
+                        if let Ok(res) = rx.try_recv() {
+                            self.upd_rx = None;
+                            let cur_v = env!("CARGO_PKG_VERSION");
+                            self.upd_state = match res {
+                                Some(tag) => {
+                                    let clean = tag.trim().trim_start_matches('v');
+                                    if !clean.is_empty() && clean != cur_v { UpdateState::Available(tag.trim().to_string()) } else { UpdateState::UpToDate }
+                                }
+                                None => UpdateState::Err,
+                            };
+                        }
+                    }
+                    section_card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("Pawsor v{}", env!("CARGO_PKG_VERSION"))).font(f_semi(12.5)).color(INK));
+                            match &self.upd_state {
+                                UpdateState::Checking => { ui.label(RichText::new(if vi { "Đang kiểm tra..." } else { "Checking..." }).font(f_reg(11.8)).color(SOFT)); }
+                                UpdateState::UpToDate => { ui.label(RichText::new(if vi { "Đã là bản mới nhất" } else { "Up to date" }).font(f_semi(11.8)).color(LIVE)); }
+                                UpdateState::Available(tag) => { ui.label(RichText::new(if vi { format!("Có bản mới {tag}!") } else { format!("Update {tag} available!") }).font(f_semi(11.8)).color(YARN)); }
+                                UpdateState::Err => { ui.label(RichText::new(if vi { "Không kiểm tra được" } else { "Check failed" }).font(f_reg(11.8)).color(SOFT)); }
+                                UpdateState::Idle => {}
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let bug_btn = egui::Button::new(RichText::new(if vi { "Báo lỗi" } else { "Report issue" }).font(f_semi(11.8)).color(SOFT))
+                                    .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                if ui.add(bug_btn).clicked() { open_url("https://github.com/John1z212/Pawsor/issues/new"); }
+                                if let UpdateState::Available(_) = &self.upd_state {
+                                    let dl_btn = egui::Button::new(RichText::new(if vi { "Tải bản mới" } else { "Download" }).font(f_semi(11.8)).color(EYE))
+                                        .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                    if ui.add(dl_btn).clicked() { open_url("https://github.com/John1z212/Pawsor/releases/latest"); }
+                                } else {
+                                    let chk_btn = egui::Button::new(RichText::new(if vi { "Kiểm tra cập nhật" } else { "Check updates" }).font(f_semi(11.8)).color(INK))
+                                        .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                    if ui.add(chk_btn).clicked() && !matches!(self.upd_state, UpdateState::Checking) {
+                                        self.upd_state = UpdateState::Checking;
+                                        let (tx, rx) = std::sync::mpsc::channel();
+                                        self.upd_rx = Some(rx);
+                                        std::thread::spawn(move || { let _ = tx.send(fetch_latest_tag()); });
+                                    }
+                                }
+                            });
+                        });
+                    });
 
                     ui.add_space(20.0);
 
@@ -945,4 +1092,24 @@ fn pick_with_filter(filter_str: &str) -> Option<PathBuf> {
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         PathBuf::from(String::from_utf16_lossy(&buf[..len]))
     })
+}
+
+fn open_url(url: &str) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .creation_flags(0x0800_0000)
+        .spawn();
+}
+
+fn fetch_latest_tag() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", "(Invoke-RestMethod -Uri 'https://api.github.com/repos/John1z212/Pawsor/releases/latest' -TimeoutSec 6).tag_name"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    if !out.status.success() { return None; }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
 }

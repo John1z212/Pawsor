@@ -13,9 +13,9 @@ void main() {
 const FS_SDF: &str = r#"#version 330 core
 #define HALF 1.48
 uniform vec2 uRes; uniform vec3 uRo, uRx, uUp, uRd;
-uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uSkin;
+uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uSkin, uMorph, uFan, uTime;
 uniform vec3 uP, uMid, uC, uH, uLeg[8]; uniform vec2 uR; uniform vec4 uRL; uniform mat3 uHR;
-uniform vec3 uTail[19], uScarf;
+uniform vec3 uTail[19], uScarf, uEyeL, uEyeR, uKOff[9];
 out vec4 fragColor;
 
 const vec3 CAT  = vec3(.045,.045,.052);
@@ -103,8 +103,145 @@ float scarfD(vec3 p){
   float f3=cone(p, t2+vec3(0.,-.035,0.), t2+td*.13+vec3(0.,-.055,0.), .022, .012);
   return smin(ring, min(tail, min(f1, min(f2, f3))), .035);
 }
+float kitsuneHairD(vec3 h){
+  // Tóc dài trắng-hồng uốn lượn mềm mại 2 đốt (không cứng thẳng như ống)
+  vec3 m=vec3(abs(h.x), h.yz);
+  float cap=ell(h-vec3(0.,.06,-.04), vec3(.38,.33,.36));
+  float bangs=smin(ell(m-vec3(.13,.19,.24), vec3(.14,.09,.10)), ell(h-vec3(0.,.20,.26), vec3(.13,.08,.09)), .04);
+  // Lọn tóc mái dài hai bên uốn cong mềm ôm lấy má rồi xòe nhẹ ra vai
+  float s1=cone(m, vec3(.26,.09,.02), vec3(.35,-.18,.04), .125, .110);
+  float s2=cone(m, vec3(.35,-.18,.04), vec3(.48,-.44,-.04), .110, .055);
+  float sideL=smin(s1, s2, .05);
+  float backH=cone(h, vec3(0.,.04,-.18), vec3(0.,-.44,-.28), .32, .27);
+  return smin(smin(cap, bangs, .045), smin(sideL, backH, .06), .06);
+}
+vec2 sdBezier(vec3 pos, vec3 A, vec3 B, vec3 C){
+  // Khoảng cách chính xác tới đường cong Bezier bậc 2 trong 3D (mượt C-vô-cực, tuyệt đối không bao giờ bị gập khúc!)
+  vec3 a = B - A;
+  vec3 b = A - 2.0 * B + C;
+  vec3 c = a * 2.0;
+  vec3 d = A - pos;
+  float bb = dot(b, b);
+  if(bb < 1e-5){
+    vec3 ba = C - A;
+    float h = clamp(dot(pos - A, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+    return vec2(length(pos - A - ba * h), h);
+  }
+  float kk = 1.0 / bb;
+  float kx = kk * dot(a, b);
+  float ky = kk * (2.0 * dot(a, a) + dot(d, b)) / 3.0;
+  float kz = kk * dot(d, a);
+  float p = ky - kx * kx;
+  float p3 = p * p * p;
+  float q = kx * (2.0 * kx * kx - 3.0 * ky) + kz;
+  float h = q * q + 4.0 * p3;
+  if(h >= 0.0){
+    h = sqrt(h);
+    vec2 x = (vec2(h, -h) - q) * 0.5;
+    vec2 uv = sign(x) * pow(abs(x), vec2(1.0 / 3.0));
+    float t = clamp(uv.x + uv.y - kx, 0.0, 1.0);
+    vec3 qv = d + (c + b * t) * t;
+    return vec2(length(qv), t);
+  }
+  float z = sqrt(-p);
+  float v = acos(clamp(q / (p * z * 2.0), -1.0, 1.0)) / 3.0;
+  float m = cos(v);
+  float n = sin(v) * 1.732050808;
+  vec3 tv = clamp(vec3(m + m, -n - m, n - m) * z - kx, 0.0, 1.0);
+  vec3 q0 = d + (c + b * tv.x) * tv.x; float d0 = dot(q0, q0);
+  vec3 q1 = d + (c + b * tv.y) * tv.y; float d1 = dot(q1, q1);
+  vec3 q2 = d + (c + b * tv.z) * tv.z; float d2 = dot(q2, q2);
+  float bestD = d0; float bestT = tv.x;
+  if(d1 < bestD){ bestD = d1; bestT = tv.y; }
+  if(d2 < bestD){ bestD = d2; bestT = tv.z; }
+  return vec2(sqrt(bestD), bestT);
+}
+float onePlume(vec3 p, vec3 A, vec3 B, vec3 C, float rSc){
+  // 1 đuôi cáo cong suôn mượt 100% theo đường Bezier + độ phồng giọt nước liên tục từ gốc -> bụng -> chóp thon mềm
+  vec2 res = sdBezier(p, A, B, C);
+  float u = res.y;
+  float r = rSc * (0.044 + 0.138 * pow(sin(u * 3.14159265), 0.78) * (1.0 - 0.18 * u));
+  return (res.x - r) * 0.85;
+}
+float kitsuneTailsD(vec3 p){
+  // 9 ĐUÔI HỒ LY CONG BEZIER SUÔN MƯỢT 100% + 9 LÒ XO VẬT LÝ ĐỘC LẬP (uKOff[0..8])
+  float sp = mix(.28, 1.0, uFan);
+  vec3 root = uTail[0];
+  float tl = 9.;
+  for(int k=-4; k<=4; k++){
+    int idx = k + 4;
+    float kf = float(k) / 4.0;
+    float ak = abs(kf);
+    float sgn = kf < 0. ? -1. : (kf > 0. ? 1. : 0.);
+    vec3 dyn = uKOff[idx];
+    float stream = clamp(-dyn.z * 1.4, 0.0, 0.55);
+    float effSp = sp * (1.0 - stream * 0.48);
+
+    // Nhịp sóng uốn mềm lệch pha riêng từng đuôi (điểm điều khiển giữa B và điểm chóp C lệch pha 1.35 rad)
+    float ph = uTime * 2.6 + float(k) * 0.88;
+    float wB = sin(ph) * 0.13 * sp;
+    float wC = sin(ph - 1.35) * 0.22 * sp;
+    float wyB = cos(ph) * 0.06 * sp;
+    float wyC = cos(ph - 1.35) * 0.11 * sp;
+
+    float baseY = mix(0.76, 0.22, ak * ak);
+    float zOff = (mod(float(idx), 2.0) < 0.5 ? -0.22 : -0.05) - ak * 0.10;
+
+    // Điểm điều khiển B đẩy rộng sang ngang để cả thân đuôi cong vòng cung suôn mượt, không bao giờ gập góc!
+    vec3 ctrlB = root + vec3(
+      (kf * 1.08 + sgn * 0.16 * ak) * effSp + wB + dyn.x * 0.72,
+      (baseY * 0.52 - ak * 0.14) * sp + wyB + dyn.y * 0.65,
+      zOff * 0.75 - 0.24 + dyn.z * 0.65
+    );
+    // Điểm chóp C uốn ngược mềm vào trong/vểnh nhẹ thành đuôi cáo thanh thoát
+    float tipIn = (ak > 0.1) ? (kf * 0.88) * effSp : sin(ph - 1.2) * 0.20 * sp;
+    vec3 tipC = root + vec3(
+      tipIn + wC + dyn.x * 1.35,
+      (baseY * 1.08 + 0.10) * sp + wyC + dyn.y * 1.25,
+      zOff - 0.12 + dyn.z * 1.25
+    );
+    float rSc = mix(1.06, 0.90, ak) * mix(0.78, 1.0, sp);
+    tl = min(tl, onePlume(p, root, ctrlB, tipC, rSc));
+  }
+  return tl;
+}
+float mantaKittyD(vec3 p){
+  // Bé mèo nâu 3D tròn trịa RƠI TỪ TRÊN XUỐNG / BẬT NHẢY LÊN theo uFan (0 = nằm trên lưng Manta, >0 = đang rơi/nhảy trên không!)
+  if(uMorph<.05) return 9.0;
+  float sc=uMorph * 1.18;
+  vec3 kc=uC + vec3(0., .26 + uFan * .95, .03);
+  vec3 q=(p - kc) / sc;
+  vec3 qm=vec3(abs(q.x), q.yz);
+  float body=ell(q-vec3(0., 0., -.04), vec3(.185, .112, .21));
+  float head=ell(q-vec3(0., .088, .12), vec3(.145, .118, .130));
+  float ears=cone(qm, vec3(.064, .16, .105), vec3(.11, .265, .095), .048, .015);
+  float tail=cone(q, vec3(0., .02, -.20), vec3(.14, .16, -.31), .038, .026);
+  return smin(smin(body, head, .045), min(ears, tail), .028) * sc;
+}
 float headD(vec3 h){
   vec3 m=vec3(abs(h.x),h.yz);
+  if(uSkin>4.5){
+    // Cá đuối Manta không có đầu tách rời (đầu liền khối thân trong map())
+    return 9.0;
+  }
+  if(uSkin>3.5){
+    // Đầu Hồ Ly thanh thoát: biến hóa mượt sang mặt tiểu hồ ly tinh tóc dài khi uMorph -> 1.0
+    float d=ell(h, mix(vec3(.36,.31,.33), vec3(.33,.32,.31), uMorph));
+    d=smin(d, ell(m-vec3(.16,-.10,.07), vec3(.18,.14,.17)*(1.-.35*uMorph)), .09);
+    if(uMorph<.95){
+      d=smin(d, ell(h-vec3(0.,-.09,.25), vec3(.125,.09,.12)*(1.-.85*uMorph)), .06);
+    }
+    vec2 tip=vec2(.30+uEar*.06, .54-uEar*.06);
+    float th=.075*clamp(1.-(m.y-.18)/.40, 0., 1.);
+    vec2 ew=vec2(tri(m.xy, vec2(.04,.22), vec2(.34,.06), tip), abs(m.z+.02)-th);
+    float foxEar=(length(max(ew,0.))+min(max(ew.x,ew.y),0.)-.048)*.9;
+    d=smin(d, foxEar, .045);
+    if(uMorph>.05){
+      float kh=kitsuneHairD(h);
+      d=smin(d, kh + (1.-uMorph)*.45, .04);
+    }
+    return uMorph<.4 ? min(d, fWhiskD(h)) : d;
+  }
   if(uSkin>2.5){
     // Đầu chồn sương tròn bầu phúng phính, mõm ngắn bo tròn dễ thương (không nhọn như chuột)
     float d=ell(h,vec3(.285,.245,.275));
@@ -130,26 +267,70 @@ float leg(vec3 p, vec3 hip, vec3 foot, float r, float isFront){
   float ext = smoothstep(.18, .36, length(foot - hip));
   vec3 bend = vec3(0., .028, isFront > .5 ? -.046 : .058) * ext;
   vec3 mid = mix(hip, foot, .48) + bend;
-  float rEnd = uSkin > 2.5 ? .062 : .082;
+  float rEnd = (uSkin > 2.5 && uSkin < 3.5) ? .062 : .082;
   float rMid = mix(r, rEnd, .50);
   float d = smin(cone(p, hip, mid, r, rMid), cone(p, mid, foot, rMid, rEnd), .040);
-  if(uSkin>2.5){
+  if(uSkin>2.5 && uSkin<3.5){
     return smin(d, ell(p-foot-vec3(0.,-.006,.028),vec3(.072,.054,.088)), .04);
   }
   return smin(d, ell(p-foot-vec3(0.,-.008,.035),vec3(.092,.072,.115)), .05);
 }
+float wingSeg(vec3 p, vec3 a, vec3 b, float r1, float r2){
+  vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);
+  vec3 q=pa-ba*h;
+  q.y *= 1.85; // ép dẹt cánh cá đuối mượt mà
+  return (length(q)-mix(r1,r2,h))*.58;
+}
 float map(vec3 p){
+  if(uSkin>4.5){
+    // Cá Đuối Manta 3D: thân bầu bĩnh tròn mềm + 2 cánh bo tròn vỗ sóng 3D + vây sau + đuôi roi dài + bé mèo nâu 3D trên lưng!
+    float d = ell(p - uC, vec3(.52, .24, .45));
+    d = smin(d, ell(p - uMid, vec3(.42, .20, .38)), .15);
+    d = smin(d, wingSeg(p, uC + vec3(-.14,0.,0.), uLeg[0], .26, .20), .15);
+    d = smin(d, wingSeg(p, uLeg[0], uLeg[1], .20, .125), .12);
+    d = smin(d, wingSeg(p, uC + vec3(.14,0.,0.), uLeg[2], .26, .20), .15);
+    d = smin(d, wingSeg(p, uLeg[2], uLeg[3], .20, .125), .12);
+    d = smin(d, wingSeg(p, uP, uLeg[5], .14, .06), .09);
+    d = smin(d, wingSeg(p, uP, uLeg[7], .14, .06), .09);
+    float tl = 9.;
+    for(int i=0;i<18;i++){
+      float f0=float(i)/18., f1=float(i+1)/18.;
+      tl = min(tl, cone(p, uTail[i], uTail[i+1], mix(.058,.018,f0), mix(.058,.018,f1)));
+    }
+    d = smin(d, tl, .06);
+    if(uMorph>.05) d = min(d, mantaKittyD(p));
+    return d;
+  }
   float rm = mix(uR.x, uR.y, .50) * .97;
-  float d = smin(cone(p, uP, uMid, uR.x, rm), cone(p, uMid, uC, rm, uR.y), .085);
-  if(uSkin>2.5){
+  float rPelv = (uSkin>3.5 && uSkin<4.5) ? mix(uR.x, .28, uMorph) : uR.x;
+  float d = smin(cone(p, uP, uMid, rPelv, rm), cone(p, uMid, uC, rm, uR.y), .085);
+  if(uSkin>2.5 && uSkin<3.5){
     // Cổ chồn sương dài uốn cong mềm nối ngực tới đầu
     d=smin(d, cone(p, uC, uH-vec3(0.,.04,.03), .150, .122), .07);
   }
-  float a=min(leg(p,uLeg[0],uLeg[1],uRL.x,1.),leg(p,uLeg[2],uLeg[3],uRL.y,1.));
-  float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
-  d=smin(d,b,.07); d=smin(d,a,.055);
+  if(uSkin>3.5 && uSkin<4.5 && uMorph>.3){
+    // Khi Hồ Ly hóa người: vẽ rõ 2 TAY ÁO RỘNG hanfu + 2 ĐẦU GỐI NGỒI XẾP BẰNG + 2 BÀN CHÂN TẤT TRẮNG GIÀY ĐỎ (tuyệt đối không cụt chân!)
+    float slL = cone(p, uLeg[0], uLeg[1], .095, .135);
+    float slR = cone(p, uLeg[2], uLeg[3], .095, .135);
+    float handL = ell(p - (uLeg[1] + vec3(0., 0., .05)), vec3(.058, .054, .058));
+    float handR = ell(p - (uLeg[3] + vec3(0., 0., .05)), vec3(.058, .054, .058));
+    float kneeL = ell(p - uLeg[4], vec3(.135, .105, .145));
+    float kneeR = ell(p - uLeg[6], vec3(.135, .105, .145));
+    float footL = ell(p - uLeg[5], vec3(.085, .062, .115));
+    float footR = ell(p - uLeg[7], vec3(.085, .062, .115));
+    d = smin(d, min(kneeL, kneeR), .045);
+    d = min(d, min(footL, footR));
+    d = smin(d, min(slL, slR), .035);
+    d = min(d, min(handL, handR));
+  } else {
+    float a=min(leg(p,uLeg[0],uLeg[1],uRL.x,1.),leg(p,uLeg[2],uLeg[3],uRL.y,1.));
+    float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
+    d=smin(d,b,.07); d=smin(d,a,.055);
+  }
   float tl=9.;
-  if(uSkin>2.5){
+  if(uSkin>3.5){
+    tl = kitsuneTailsD(p);
+  } else if(uSkin>2.5){
     // đuôi chồn sương bông xù dài uốn chữ S (xù to như chổi cọ chai khi uEar>0.4 lúc War Dance/Rage/Zoomie!)
     float puff=1.0 + max(0.0, uEar) * 0.65;
     for(int i=0;i<18;i++){
@@ -176,7 +357,7 @@ float map(vec3 p){
   }
   d=smin(d,tl,.05);
   d=smin(d, headD(toHead(p)), .06);
-  if(uSkin>2.5) d=min(d, scarfD(p));
+  if(uSkin>2.5 && uSkin<3.5) d=min(d, scarfD(p));
   return d;
 }
 float seg(vec2 p, vec2 a, vec2 b){ vec2 q=p-a,c=b-a; return length(q-c*clamp(dot(q,c)/dot(c,c),0.,1.)); }
@@ -198,7 +379,141 @@ void main(){
   vec3 p=ro+uRd*t, h=toHead(p);
   float hd=headD(h);
   vec3 col=CAT, eyeC=EYE, pupC=CAT, mouthC=vec3(.55,.55,.60);
-  if(uSkin>2.5){
+  if(uSkin>4.5){
+    // Shading Cá Đuối Manta xanh pastel + bụng trắng + tim trắng giữa trán + chấm sao cánh + bé mèo nâu 3D trên lưng!
+    vec2 ne=vec2(.003,0.);
+    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
+    if(uMorph>.05 && mantaKittyD(p)<.018){
+      // Shading bé mèo nâu-kem 3D rơi từ trên xuống / nằm trên lưng Manta!
+      float sc=uMorph * 1.18;
+      vec3 kc=uC + vec3(0., .26 + uFan * .95, .03);
+      vec3 q=(p - kc) / sc;
+      col=mix(vec3(.64,.50,.38), vec3(.79,.65,.51), lit);
+      float ktBelly=smoothstep(.02,-.03, q.y + .02);
+      col=mix(col, vec3(.98,.95,.90), ktBelly*.85);
+      // mặt bé mèo nâu
+      vec3 kh=q - vec3(0., .085, .115);
+      if(kh.z > .02){
+        vec2 kf=vec2(abs(kh.x), kh.y);
+        vec2 ke=vec2(kf.x - .052, kh.y - .005);
+        float kEye = (uEye>=.5 && uEye<1.5)
+          ? max(abs(ke.y+.006)-.008, abs(ke.x)-.026)
+          : (uEye>=1.5 ? max(abs(ke.y-.006+4.5*ke.x*ke.x)-.008, abs(ke.x)-.026) : length(ke)-.022);
+        col=mix(col, vec3(.22,.15,.11), smoothstep(.005,-.005, kEye));
+        col=mix(col, vec3(.96,.68,.72), .65*smoothstep(.008,-.008, length(kf-vec2(.082,-.025))-.018));
+      }
+      fragColor=vec4(col, clamp(.1+.9*(t-2.2)/3.4,.1,1.));
+      return;
+    }
+    vec3 mTop=mix(vec3(.60,.74,.96), vec3(.78,.87,1.0), lit);
+    vec3 mBelly=vec3(.98,.99,1.0);
+    float belly=smoothstep(.04, -.04, p.y - (uC.y - .04));
+    col=mix(mTop, mBelly, belly);
+    // Dấu trái tim trắng giữa trán + dải đốm sao trắng dọc cánh & chóp cánh (đúng chuẩn bản gốc!)
+    vec2 bp=vec2(abs(p.x), p.z - uC.z);
+    float heart=min(length(bp - vec2(.022, .11))-.028, length(bp*vec2(1.2,1.0) - vec2(0., .085))-.026);
+    float s1=smoothstep(.008,-.006, heart);
+    float s2=smoothstep(.026,.012, length(bp - vec2(.15, .02)));
+    float s3=smoothstep(.022,.010, length(bp - vec2(.28, -.04)));
+    float s4=smoothstep(.020,.009, length(bp - vec2(.09, -.11)));
+    float wingTip=smoothstep(.09,.03, min(length(p-uLeg[1]), length(p-uLeg[3])));
+    col=mix(col, vec3(1.), max(max(max(s1,s2),max(s3,s4)), wingTip*.9) * step(uC.y - .02, p.y));
+    // Mắt, má hồng và miệng ngay mặt trước của cá đuối
+    vec3 mf=p - (uC + vec3(0., -.02, .22));
+    if(mf.z > .02){
+      vec2 f=vec2(abs(mf.x), mf.y);
+      vec2 me=vec2(f.x - .155, mf.y + .01);
+      vec3 customEye = mf.x < 0. ? uEyeL : uEyeR;
+      vec3 mEye = customEye.x >= 0. ? customEye : vec3(.11,.17,.32);
+      float w=.008;
+      if(uEye < .5){
+        float lid=mix(.075, -.075, uBlink);
+        float eye=max(length(me*vec2(1.05,.92))-.065, me.y-lid);
+        float hi1=length(me-vec2(-.018,.020))-.020;
+        float hi2=length(me-vec2(.018,-.018))-.010;
+        vec3 ec=mix(mEye, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
+        col=mix(col, ec, smoothstep(w,-w,eye));
+      } else {
+        float s;
+        if(uEye<1.5) s=max(abs(me.y+.01-2.8*me.x*me.x)-.014, abs(me.x)-.065);
+        else if(uEye<2.5) s=max(abs(me.y-.01+3.2*me.x*me.x)-.015, abs(me.x)-.065);
+        else s=min(seg(me,vec2(-.05,-.05),vec2(.05,.05)),seg(me,vec2(-.05,.05),vec2(.05,-.05)))-.015;
+        col=mix(col, mEye, smoothstep(w,-w,s));
+      }
+      col=mix(col, vec3(.98,.68,.76), max(.65, uBlush*.9) * smoothstep(.014,-.014, length((f-vec2(.255,-.055))/vec2(1.4,1.))-.045));
+      float mline=max(abs(mf.y + .065 - 1.8*f.x*f.x) - .009, f.x - .055);
+      float mopen=length(vec2(mf.x, mf.y+.075)/vec2(.055, .012+.055*uOpen)) - 1.;
+      col=mix(col, vec3(.14,.20,.34), smoothstep(.006,-.005,mline)*step(uOpen,.08));
+      col=mix(col, vec3(.92,.44,.54), smoothstep(.05,-.05,mopen)*step(.08,uOpen));
+    }
+    fragColor=vec4(col, clamp(.1+.9*(t-2.2)/3.4,.1,1.));
+    return;
+  } else if(uSkin>3.5){
+    // Shading Hồ Ly Cửu Vĩ + HÓA NGƯỜI tiểu hồ ly tinh áo đỏ hanfu tóc trắng-hồng + quạt 9 đuôi hồng phấn!
+    vec2 ne=vec2(.003,0.);
+    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
+    vec3 foxCol=mix(vec3(.93,.85,.89), vec3(.99,.97,.98), softLit);
+    col=foxCol;
+    eyeC=vec3(.78,.14,.28); pupC=vec3(.24,.04,.10); mouthC=vec3(.66,.26,.34);
+    float dTails=kitsuneTailsD(p);
+    if(uMorph>.05 && dTails>.025){
+      // Khi hóa người: mặt da hồng đào mềm, tóc trắng-hồng dài mượt, váy hanfu đỏ thắm cổ trắng thắt lưng vàng!
+      vec3 skinC=mix(vec3(.95,.82,.76), vec3(1.0,.91,.86), softLit);
+      if(hd<.025){
+        float isHair=smoothstep(.025, -.005, kitsuneHairD(h)) * (1.0 - step(.22, h.z)*step(h.y, .14));
+        vec3 hairGrad=mix(vec3(.99,.97,.98), vec3(.98,.66,.78), smoothstep(.10, -.42, h.y));
+        col=mix(col, mix(skinC, hairGrad * mix(.92, 1.03, softLit), isHair), uMorph);
+      } else {
+        // Thân áo hanfu/kimono đỏ-trắng + đai vàng + tay da hồng đào + tất trắng giày đỏ ở chân ngồi!
+        vec3 dressC=mix(vec3(.74,.14,.22), vec3(.90,.22,.32), softLit);
+        float collar=smoothstep(.03, -.01, abs(abs(p.x) - max(0., (p.y - uC.y + .12)*.75)) - .035) * step(uC.y - .16, p.y) * step(0., p.z);
+        float obi=smoothstep(.02, -.01, abs(p.y - (uP.y + .18)) - .038);
+        float cuff=smoothstep(.10, .06, min(length(p-uLeg[1]), length(p-uLeg[3])));
+        float isHand=smoothstep(.068, .052, min(length(p-(uLeg[1]+vec3(0.,0.,.05))), length(p-(uLeg[3]+vec3(0.,0.,.05)))));
+        float isFoot=smoothstep(.12, .085, min(length(p-uLeg[5]), length(p-uLeg[7])));
+        float isShoeTip=smoothstep(.085, .055, min(length(p-(uLeg[5]+vec3(0.,-.01,.05))), length(p-(uLeg[7]+vec3(0.,-.01,.05)))));
+        dressC=mix(dressC, vec3(.99,.97,.98), max(collar*.92, cuff*.85));
+        dressC=mix(dressC, vec3(.96,.78,.32), obi*.95);
+        dressC=mix(dressC, skinC, isHand);
+        dressC=mix(dressC, vec3(.99,.97,.98) * mix(.92, 1.02, softLit), isFoot);
+        dressC=mix(dressC, vec3(.86,.18,.28) * mix(.92, 1.04, softLit), isShoeTip);
+        col=mix(col, dressC, uMorph);
+      }
+    }
+    // Chóp tai hồng đỏ + lòng tai hồng mềm (chỉ nằm đúng bên trong phần tai nhô lên, không lem xuống trán!)
+    vec3 hm=vec3(abs(h.x), h.yz);
+    float skullD=ell(h, vec3(.36,.31,.33));
+    float earTip=smoothstep(.35, .47, hm.y) * step(.10, hm.x) * smoothstep(-.01, .02, skullD);
+    col=mix(col, vec3(.90,.28,.44), earTip * .92);
+    float earIn=smoothstep(.008,-.008, length(vec2(hm.x-.22, hm.y-.33)*vec2(1.6,1.))-.065)*step(.01,h.z)*smoothstep(.0, .03, skullD);
+    col=mix(col, vec3(.98,.72,.80), earIn * .88);
+    // Ấn 3 cánh hồ ly đỏ thắm giữa trán
+    float markC=length(vec2(h.x*2.1, h.y-.165))-.032;
+    float markS=length(vec2((abs(h.x)-.042)*2.2, h.y-.145))-.022;
+    float mark=smoothstep(.006,-.005, min(markC, markS)) * step(.20, h.z);
+    col=mix(col, vec3(.86,.18,.34), mark * .95);
+    // Tất chân màu hồng đỏ nổi bật (khi dạng cáo)
+    if(uMorph<.5){
+      float dPaw=min(min(length(p-uLeg[1]),length(p-uLeg[3])),min(length(p-uLeg[5]),length(p-uLeg[7])));
+      col=mix(col, vec3(.92,.32,.48), smoothstep(.115,.085, dPaw)*(1.-uMorph*2.));
+    }
+    // Quạt 9 đuôi trắng kem chuyển hồng phấn mềm mại ra chóp đuôi (có chiều sâu đổ bóng bông xốp!)
+    if(dTails<.025){
+      float distFromRoot=length(p - uTail[0]);
+      float softShade=mix(.88, 1.04, smoothstep(-.5, .65, dot(nrm, normalize(vec3(.15, .85, .55)))));
+      vec3 tailGrad=mix(vec3(.99,.97,.98), vec3(.99,.80,.88), smoothstep(.35, .95, distFromRoot));
+      tailGrad=mix(tailGrad, vec3(.95,.54,.68), smoothstep(.88, 1.32, distFromRoot)*.72);
+      col=tailGrad * softShade;
+    }
+    // Mũi nhỏ hồng + ria (dạng cáo)
+    if(uMorph<.45){
+      float nose=smoothstep(.006,-.004, length(vec2(h.x*1.2, h.y+.075))-.022)*step(.24, h.z);
+      col=mix(col, vec3(.88,.34,.46), nose*(1.-uMorph*2.));
+      if(fWhiskD(h)<.014){ col=vec3(.55,.32,.38); }
+    }
+  } else if(uSkin>2.5){
     vec2 ne=vec2(.003,0.);
     vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
     float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
@@ -292,16 +607,29 @@ void main(){
     col=mix(col,CRM,max(belly,muzzle));
     col=mix(col,vec3(.96,.68,.64),earIn*.7);
   }
-  if(h.z>.05 && hd<.02 && (uSkin<1.5 || uSkin>2.5 || (hatD(h)>.02 && whiskD(h)>.016)) && (uSkin<2.5 || (scarfD(p)>.020 && fWhiskD(h)>.014))){
+  if(h.z>.05 && hd<.02 && (uSkin<1.5 || uSkin>2.5 || (hatD(h)>.02 && whiskD(h)>.016)) && (uSkin<2.5 || uSkin>3.5 || (scarfD(p)>.020 && fWhiskD(h)>.014)) && (uSkin<3.5 || fWhiskD(h)>.014)){
     vec2 f=vec2(abs(h.x),h.y), e=vec2(f.x-.185, h.y+.005);
     float g=uGrump, w=.008;
-    if(uEye<.5 && uSkin>2.5){
+    vec3 customEye = h.x < 0. ? uEyeL : uEyeR;
+    if(customEye.x >= 0.){ eyeC = customEye; }
+    if(uEye<.5 && uSkin>3.5){
+      // Mắt anime to tròn long lanh hồng-ruby cho Hồ Ly
+      vec2 ke=vec2(f.x-.145, h.y+.005);
+      float lid=mix(.095, -.092, uBlink);
+      float eye=max(length(ke*vec2(.95,.90))-.082, ke.y-lid);
+      float hi1=length(ke-vec2(-.024,.028))-.024;
+      float hi2=length(ke-vec2(.022,-.024))-.012;
+      vec3 iris=mix(eyeC, pupC, smoothstep(.055, .024, length(ke)));
+      vec3 ec=mix(iris, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
+      col=mix(col, ec, smoothstep(w,-w,eye));
+    } else if(uEye<.5 && uSkin>2.5){
       vec2 se=vec2(f.x-.120, h.y+.008);
       float lid=mix(.088, -.085, uBlink);
       float eye=max(length(se*vec2(1.06,.92))-.074, se.y-lid);
       float hi1=length(se-vec2(-.022,.025))-.023;
       float hi2=length(se-vec2(.020,-.022))-.011;
-      vec3 ec=mix(COCO, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
+      vec3 baseEc = customEye.x >= 0. ? mix(customEye * .88, COCO, smoothstep(.050, .026, length(se))) : COCO;
+      vec3 ec=mix(baseEc, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
       col=mix(col, ec, smoothstep(w,-w,eye));
     } else if(uEye<.5 && uSkin>1.5){
       // mắt híp xếch lên kiểu meme Chinese Tom (1 nét cong vút lên phía đuôi mắt, không mí rũ buồn)
@@ -309,7 +637,7 @@ void main(){
       float curve=0.52*te.x - 3.6*te.x*te.x + 0.014;
       float thick=mix(.017, .009, clamp(abs(te.x)/.088, 0., 1.));
       float squint=max(abs(te.y - curve) - thick, abs(te.x)-.088);
-      col=mix(col,pupC,smoothstep(w,-w,squint));
+      col=mix(col, customEye.x >= 0. ? customEye * .75 : pupC, smoothstep(w,-w,squint));
     } else if(uEye<.5){
       float lid=mix(mix(.10,.012,g)+.50*g*e.x, -.10, uBlink);
       float low=-mix(.10,.058,g)+1.5*g*e.x*e.x;
@@ -321,7 +649,8 @@ void main(){
       if(uEye<1.5) s=max(abs(e.y+.02-2.6*e.x*e.x)-.014, abs(e.x)-.088);
       else if(uEye<2.5) s=max(abs(e.y+.0+3.4*e.x*e.x)-.016, abs(e.x)-.088);
       else s=min(seg(e,vec2(-.065,-.065),vec2(.065,.065)),seg(e,vec2(-.065,.065),vec2(.065,-.065)))-.017;
-      col=mix(col,uSkin>.5?pupC:eyeC,smoothstep(w,-w,s));
+      vec3 closedCol = customEye.x >= 0. ? customEye : (uSkin>.5 ? pupC : eyeC);
+      col=mix(col, closedCol, smoothstep(w,-w,s));
     }
     float blushAmt = uSkin > 2.5 ? max(.58, uBlush*.9) : uBlush*.8;
     col=mix(col,vec3(.96,.58,.60),blushAmt*smoothstep(.014,-.014,length((f-vec2(.25,-.095))/vec2(1.5,1.))-.042));
@@ -339,8 +668,9 @@ void main(){
 /// Lượt 2: kẻ nét độ sâu + viền trắng sticker 16 hướng + bóng đổ mặt đất + lật trục Y cho DIB/ColorImage.
 const FS_POST: &str = r#"#version 330 core
 uniform sampler2D uImg;
-uniform float uS, uR, uRim, uSkin;
+uniform float uS, uR, uRim, uSkin, uRimOn;
 uniform vec2 uShPos, uShRad;
+uniform vec3 uRimCol;
 out vec4 fragColor;
 
 void main(){
@@ -348,8 +678,8 @@ void main(){
   vec2 px = vec2(gl_FragCoord.x, uS - gl_FragCoord.y);
   vec2 uv = px / uS;
   vec4 c = texture(uImg, uv);
-  vec3 edgeCol = uSkin > 2.5 ? vec3(.31,.19,.16) : (uSkin > 1.5 ? vec3(.14,.15,.18) : (uSkin > .5 ? vec3(.55,.25,.10) : vec3(.045,.045,.052)));
-  vec3 lineCol = uSkin > 2.5 ? vec3(.38,.24,.20) : (uSkin > 1.5 ? vec3(.18,.19,.22) : (uSkin > .5 ? vec3(.58,.26,.11) : vec3(.30,.30,.34)));
+  vec3 edgeCol = uSkin > 4.5 ? vec3(.18,.27,.42) : (uSkin > 3.5 ? vec3(.52,.22,.30) : (uSkin > 2.5 ? vec3(.31,.19,.16) : (uSkin > 1.5 ? vec3(.14,.15,.18) : (uSkin > .5 ? vec3(.55,.25,.10) : vec3(.045,.045,.052)))));
+  vec3 lineCol = uSkin > 4.5 ? vec3(.24,.35,.54) : (uSkin > 3.5 ? vec3(.62,.32,.40) : (uSkin > 2.5 ? vec3(.38,.24,.20) : (uSkin > 1.5 ? vec3(.18,.19,.22) : (uSkin > .5 ? vec3(.58,.26,.11) : vec3(.30,.30,.34)))));
   if(c.a >= .05){
     float e = 0.;
     for(int i=0;i<8;i++){
@@ -372,16 +702,16 @@ void main(){
     fragColor = vec4(bodyCol, 1.0);
     return;
   }
-  // Khoảng cách liên tục theo pixel (analytic SDF distance) -> viền trắng sticker & nét viền ngoài siêu mịn, 0% răng cưa!
+  // Khoảng cách liên tục theo pixel (analytic SDF distance) -> viền sticker & nét viền ngoài siêu mịn, 0% răng cưa!
   float distPx = c.g * 24.0;
-  float rim = smoothstep(uRim + 0.85, uRim - 0.85, distPx);
+  float rim = uRimOn * smoothstep(uRim + 0.85, uRim - 0.85, distPx);
   // bóng đổ mặt đất dưới viền sticker
   vec2 dsh = (vec2(gl_FragCoord.x, gl_FragCoord.y) - uShPos) / max(uShRad, vec2(1.0));
   float sha = 0.14 * smoothstep(1.06, 0.88, length(dsh));
   vec4 outC = vec4(vec3(0.047, 0.055, 0.071) * sha, sha);
-  // dán viền trắng sticker mịn lên bóng
+  // dán viền sticker mịn lên bóng (theo màu viền người dùng chọn)
   if(rim > 0.001){
-    outC = vec4(vec3(rim) + outC.rgb * (1.0 - rim), rim + outC.a * (1.0 - rim));
+    outC = vec4(uRimCol * rim + outC.rgb * (1.0 - rim), rim + outC.a * (1.0 - rim));
   }
   // dán nét viền mảnh AA của thân model lên viền trắng
   float inkW = uSkin > 2.5 ? max(1.25, uRim * 0.24) : max(0.85, uRim * 0.16);
@@ -469,9 +799,20 @@ pub struct GpuRig {
     ear_vel: f32,
     tail_sway_pos: [f32; 2],
     tail_sway_vel: [f32; 2],
+    ktail_pos: [[f32; 3]; 9],
+    ktail_vel: [[f32; 3]; 9],
+    yaw_init: bool,
+    yaw_chest: f32,
+    yaw_pelvis: f32,
+    yaw_tail: f32,
+    eye_l: [f32; 3],
+    eye_r: [f32; 3],
+    rim_col: [f32; 3],
+    rim_on: bool,
     last_yaw: f32,
     last_lift: f32,
     last_t: std::time::Instant,
+    anim_time: f32,
 }
 
 struct SdfLocs {
@@ -479,13 +820,16 @@ struct SdfLocs {
     up: Option<glow::UniformLocation>, rd: Option<glow::UniformLocation>, grump: Option<glow::UniformLocation>,
     blink: Option<glow::UniformLocation>, ear: Option<glow::UniformLocation>, eye: Option<glow::UniformLocation>,
     open: Option<glow::UniformLocation>, blush: Option<glow::UniformLocation>, skin: Option<glow::UniformLocation>,
+    morph: Option<glow::UniformLocation>, fan: Option<glow::UniformLocation>, time: Option<glow::UniformLocation>,
     p: Option<glow::UniformLocation>, mid: Option<glow::UniformLocation>, c: Option<glow::UniformLocation>, h: Option<glow::UniformLocation>,
     r: Option<glow::UniformLocation>, rl: Option<glow::UniformLocation>, leg: Option<glow::UniformLocation>,
     tail: Option<glow::UniformLocation>, hr: Option<glow::UniformLocation>, scarf: Option<glow::UniformLocation>,
+    eye_l: Option<glow::UniformLocation>, eye_r: Option<glow::UniformLocation>, k_off: Option<glow::UniformLocation>,
 }
 struct PostLocs {
     img: Option<glow::UniformLocation>, s: Option<glow::UniformLocation>, r: Option<glow::UniformLocation>,
     rim: Option<glow::UniformLocation>, skin: Option<glow::UniformLocation>,
+    rim_col: Option<glow::UniformLocation>, rim_on: Option<glow::UniformLocation>,
     sh_pos: Option<glow::UniformLocation>, sh_rad: Option<glow::UniformLocation>,
 }
 
@@ -524,13 +868,15 @@ impl GpuRig {
                 res: u(prog_sdf, "uRes"), ro: u(prog_sdf, "uRo"), rx: u(prog_sdf, "uRx"), up: u(prog_sdf, "uUp"),
                 rd: u(prog_sdf, "uRd"), grump: u(prog_sdf, "uGrump"), blink: u(prog_sdf, "uBlink"), ear: u(prog_sdf, "uEar"),
                 eye: u(prog_sdf, "uEye"), open: u(prog_sdf, "uOpen"), blush: u(prog_sdf, "uBlush"), skin: u(prog_sdf, "uSkin"),
+                morph: u(prog_sdf, "uMorph"), fan: u(prog_sdf, "uFan"), time: u(prog_sdf, "uTime"),
                 p: u(prog_sdf, "uP"), mid: u(prog_sdf, "uMid"), c: u(prog_sdf, "uC"), h: u(prog_sdf, "uH"), r: u(prog_sdf, "uR"),
                 rl: u(prog_sdf, "uRL"), leg: u(prog_sdf, "uLeg"), tail: u(prog_sdf, "uTail"), hr: u(prog_sdf, "uHR"),
-                scarf: u(prog_sdf, "uScarf"),
+                scarf: u(prog_sdf, "uScarf"), eye_l: u(prog_sdf, "uEyeL"), eye_r: u(prog_sdf, "uEyeR"), k_off: u(prog_sdf, "uKOff"),
             };
             let u_post = PostLocs {
                 img: u(prog_post, "uImg"), s: u(prog_post, "uS"), r: u(prog_post, "uR"),
                 rim: u(prog_post, "uRim"), skin: u(prog_post, "uSkin"),
+                rim_col: u(prog_post, "uRimCol"), rim_on: u(prog_post, "uRimOn"),
                 sh_pos: u(prog_post, "uShPos"), sh_rad: u(prog_post, "uShRad"),
             };
             Some(GpuRig {
@@ -540,7 +886,10 @@ impl GpuRig {
                 bank_pos: 0.0, bank_vel: 0.0, bend_pos: 0.0, bend_vel: 0.0,
                 squash_pos: 0.0, squash_vel: 0.0, ear_pos: 0.0, ear_vel: 0.0,
                 tail_sway_pos: [0.0; 2], tail_sway_vel: [0.0; 2],
-                last_yaw: 0.0, last_lift: 0.0, last_t: std::time::Instant::now(),
+                ktail_pos: [[0.0; 3]; 9], ktail_vel: [[0.0; 3]; 9],
+                yaw_init: false, yaw_chest: 0.0, yaw_pelvis: 0.0, yaw_tail: 0.0,
+                eye_l: [-1.0; 3], eye_r: [-1.0; 3], rim_col: [1.0; 3], rim_on: true,
+                last_yaw: 0.0, last_lift: 0.0, last_t: std::time::Instant::now(), anim_time: 0.0,
             })
         }
     }
@@ -569,20 +918,44 @@ impl GpuRig {
         unsafe { self.gl.get_error() != 0x0507 } // GL_CONTEXT_LOST
     }
 
+    /// Cập nhật màu mắt trái/phải ([-1;3] = màu gốc) và màu viền sticker cho shader GPU.
+    pub fn set_appearance(&mut self, eye_l: [f32; 3], eye_r: [f32; 3], rim_col: [f32; 3], rim_on: bool) {
+        self.eye_l = eye_l;
+        self.eye_r = eye_r;
+        self.rim_col = rim_col;
+        self.rim_on = rim_on;
+    }
+
     /// Cập nhật vận tốc di chuyển (0..1.5) & tốc độ xoay (rad/s) để kích hoạt vật lý lò xo liquid.
     pub fn set_motion(&mut self, speed_norm: f32, turn_rate: f32) {
         self.speed_norm = speed_norm.clamp(0.0, 1.5);
         self.turn_rate = turn_rate.clamp(-12.0, 12.0);
     }
 
-    /// Trả về true khi các lò xo thân/đuôi/tai vẫn đang dao động tắt dần (cần giữ FPS cao cho tới khi êm hẳn).
+    /// Khóa cứng chuỗi góc thân về 1 hướng duy nhất (dùng khi dựng icon con trỏ phần cứng tĩnh).
+    pub fn snap_yaw(&mut self, yaw: f32) {
+        self.yaw_init = true;
+        self.yaw_chest = yaw;
+        self.yaw_pelvis = yaw;
+        self.yaw_tail = yaw;
+        self.last_yaw = yaw;
+        self.speed_norm = 0.0;
+        self.turn_rate = 0.0;
+    }
+
+    /// Trả về true khi các lò xo thân/đuôi/tai hoặc chuỗi đốt sống trễ pha vẫn đang đuổi theo góc quay.
     pub fn is_settling(&self) -> bool {
-        self.bank_vel.abs() > 0.015 || self.bank_pos.abs() > 0.004
+        let wrap = |a: f32| (a + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
+        wrap(self.last_yaw - self.yaw_chest).abs() > 0.008
+            || wrap(self.yaw_pelvis - self.yaw_chest).abs() > 0.008
+            || wrap(self.yaw_tail - self.yaw_pelvis).abs() > 0.010
+            || self.bank_vel.abs() > 0.015 || self.bank_pos.abs() > 0.004
             || self.bend_vel.abs() > 0.015 || self.bend_pos.abs() > 0.004
             || self.squash_vel.abs() > 0.015 || self.squash_pos.abs() > 0.004
             || self.ear_vel.abs() > 0.02 || self.ear_pos.abs() > 0.005
             || self.tail_sway_vel[0].abs() > 0.02 || self.tail_sway_pos[0].abs() > 0.005
             || self.tail_sway_vel[1].abs() > 0.02 || self.tail_sway_pos[1].abs() > 0.005
+            || self.ktail_vel.iter().any(|v| v[0].abs() > 0.02 || v[1].abs() > 0.02 || v[2].abs() > 0.02)
     }
 
     /// Dựng 1 khung hình vào bộ đệm `out` (BGRA premultiplied nếu `bgra == true`, ngược lại RGBA).
@@ -591,7 +964,28 @@ impl GpuRig {
         let mut p = *pose;
         let dt_s = self.last_t.elapsed().as_secs_f32().clamp(0.001, 0.05);
         self.last_t = std::time::Instant::now();
-        let dyaw = (yaw - self.last_yaw + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
+        self.anim_time = (self.anim_time + dt_s) % 1000.0;
+        let wrap = |a: f32| (a + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
+        let rot_y_around = |pt: [f32; 3], piv: [f32; 3], ang: f32| -> [f32; 3] {
+            let (s, c) = ang.sin_cos();
+            let (dx, dz) = (pt[0] - piv[0], pt[2] - piv[2]);
+            [piv[0] + dx * c + dz * s, pt[1], piv[2] - dx * s + dz * c]
+        };
+
+        let ferret = skin > 2.5 && skin < 3.5;
+        if !self.yaw_init {
+            self.yaw_chest = yaw;
+            self.yaw_pelvis = yaw;
+            self.yaw_tail = yaw;
+            self.yaw_init = true;
+        }
+        // Chuỗi góc xoay trễ pha (Overlapping Action): đầu (yaw) quay trước -> ngực -> hông -> đuôi nối đuôi uốn thành vòng cung thật!
+        let (tau_c, tau_p, tau_t) = if ferret { (0.028f32, 0.115f32, 0.185f32) } else { (0.026f32, 0.082f32, 0.145f32) };
+        self.yaw_chest += wrap(yaw - self.yaw_chest) * (1.0 - (-dt_s / tau_c).exp());
+        self.yaw_pelvis += wrap(self.yaw_chest - self.yaw_pelvis) * (1.0 - (-dt_s / tau_p).exp());
+        self.yaw_tail += wrap(self.yaw_pelvis - self.yaw_tail) * (1.0 - (-dt_s / tau_t).exp());
+
+        let dyaw = wrap(yaw - self.last_yaw);
         let dlift_rate = ((p.lift - self.last_lift) / dt_s).clamp(-6.0, 6.0);
         let omega = if self.turn_rate.abs() > 0.02 { self.turn_rate } else { (dyaw / dt_s).clamp(-10.0, 10.0) };
 
@@ -607,15 +1001,7 @@ impl GpuRig {
         step_spring(&mut self.bank_pos, &mut self.bank_vel, (-omega * (0.029 + 0.031 * spd)).clamp(-0.31, 0.31), 118.0, 11.8, 0.36);
         if p.rz.abs() < 0.35 { p.rz += self.bank_pos; }
 
-        // 2. Uốn sống lưng hình chữ C / chữ S mềm dẻo theo chiều quay đầu & cua gấp (3-joint liquid spine)
-        // Quy ước trục: omega > 0 là quay sang +X -> đầu (h) & ngực (c) xoay mạnh vào trong cua (+X),
-        // giữa lưng (mid) vồng cong mềm ra ngoài (-X), mông (p) đón vòng cung còn đuôi quất trễ ngược lại (-X)!
-        let ferret = skin > 2.5;
-        let flex = if ferret { 1.80 } else { 1.15 };
-        let bend_lim = if ferret { 0.36 } else { 0.24 };
-        let bend_t = (omega * (0.040 + 0.026 * spd) * flex).clamp(-bend_lim, bend_lim);
-        step_spring(&mut self.bend_pos, &mut self.bend_vel, bend_t, 125.0, 11.5, bend_lim * 1.12);
-        // 3. Co giãn thân giữ thể tích theo vận tốc & lực nảy (squash & stretch)
+        // 2. Co giãn thân giữ thể tích theo vận tốc & lực nảy (squash & stretch)
         let sq_t = (spd * 0.085 + dlift_rate * 0.024).clamp(-0.10, 0.145);
         step_spring(&mut self.squash_pos, &mut self.squash_vel, sq_t, 145.0, 12.8, 0.16);
         p.c[2] += self.squash_pos * 0.64;
@@ -625,58 +1011,60 @@ impl GpuRig {
         p.r[0] *= r_mul;
         p.r[1] *= r_mul;
 
-        let b = self.bend_pos;
-        let dc_x = b * if ferret { 0.62 } else { 0.38 };
-        let dp_x = b * if ferret { 0.30 } else { 0.16 };
-        let dh_x = b * if ferret { 1.18 } else { 0.62 };
-        p.c[0] += dc_x;
-        p.c[2] -= b.abs() * if ferret { 0.22 } else { 0.10 };
-        p.p[0] += dp_x;
-        p.p[2] += b.abs() * if ferret { 0.16 } else { 0.06 };
-        p.h[0] += dh_x;
-        p.h[2] -= b.abs() * if ferret { 0.34 } else { 0.14 };
-        // Gắn khớp hông & gốc đuôi dịch chuyển đồng bộ theo thân cong để chân/đuôi luôn liền mạch 100%
-        for i in [0, 1] {
-            p.legs[i][0][0] += dc_x;
-            p.legs[i][1][0] += dc_x * 0.62;
-        }
+        // 3. Uốn sống lưng theo chuỗi góc xoay trễ pha thực sự (bảo toàn 100% chiều dài xương sống & khớp hông/đuôi!)
+        let max_pelv = if ferret { 1.15f32 } else { 0.78f32 };
+        let d_head = wrap(yaw - self.yaw_chest).clamp(-0.65, 0.65);
+        let d_pelv = wrap(self.yaw_pelvis - self.yaw_chest).clamp(-max_pelv, max_pelv);
+        let d_tail = wrap(self.yaw_tail - self.yaw_pelvis).clamp(-1.25, 1.25);
+        let bend_t = (omega * 0.022 * if ferret { 1.45 } else { 0.95 }).clamp(-0.18, 0.18);
+        step_spring(&mut self.bend_pos, &mut self.bend_vel, bend_t, 125.0, 11.5, 0.22);
+
+        let chest_piv = p.c;
+        let p_mid_orig = [(p.p[0] + p.c[0]) * 0.5, (p.p[1] + p.c[1]) * 0.5, (p.p[2] + p.c[2]) * 0.5];
+        // Xoay hông, 2 chân sau và gốc đuôi quanh khớp ngực theo góc trễ d_pelv -> tạo vòng chữ U/C thật khi cua 90-180°
+        p.p = rot_y_around(p.p, chest_piv, d_pelv);
         for i in [2, 3] {
-            p.legs[i][0][0] += dp_x;
-            p.legs[i][1][0] += dp_x * 0.62;
+            p.legs[i][0] = rot_y_around(p.legs[i][0], chest_piv, d_pelv);
+            p.legs[i][1] = rot_y_around(p.legs[i][1], chest_piv, d_pelv * 0.85);
         }
-        for pt in &mut p.tail {
-            pt[0] += dp_x;
-        }
-        let mid = [
-            (p.p[0] + p.c[0]) * 0.5 - b * if ferret { 0.88 } else { 0.62 },
-            (p.p[1] + p.c[1]) * 0.5 + (spd * 0.032 + p.lift * 0.095 + b.abs() * if ferret { 0.08 } else { 0.03 }).clamp(0.0, 0.09),
-            (p.p[2] + p.c[2]) * 0.5,
-        ];
+        // Xoay đầu dẫn trước quanh khớp ngực theo d_head
+        p.h = rot_y_around(p.h, chest_piv, d_head * 0.62);
+        p.hy = (p.hy + d_head * 0.58).clamp(-1.05, 1.05);
+        // Điểm giữa sống lưng nằm đúng trên cung tròn nối ngực -> hông
+        let mut mid = rot_y_around(p_mid_orig, chest_piv, d_pelv * 0.48);
+        mid[0] -= self.bend_pos * 0.35;
+        mid[1] += (spd * 0.032 + p.lift * 0.095 + d_pelv.abs() * if ferret { 0.055 } else { 0.025 }).clamp(0.0, 0.095);
 
         // 4. Độ nảy tai lò xo (spring ears)
         let ear_t = (spd * 0.21 - dlift_rate * 0.058).clamp(-0.31, 0.36);
         step_spring(&mut self.ear_pos, &mut self.ear_vel, ear_t, 160.0, 10.6, 0.40);
         p.ear = (p.ear + self.ear_pos).clamp(-0.65, 1.25);
 
-        // 5. Đuôi quất trễ quán tính (tail whip & inertial follow-through)
-        let tx_t = (-omega * (0.062 + 0.036 * spd)).clamp(-0.44, 0.44);
+        // 5. Đuôi bám gốc hông + uốn trễ chuỗi d_tail + quất lò xo quán tính
+        for pt in &mut p.tail {
+            *pt = rot_y_around(*pt, chest_piv, d_pelv);
+        }
+        let tail_root = p.tail[0];
+        let tx_t = (-omega * (0.048 + 0.026 * spd)).clamp(-0.34, 0.34);
         let ty_t = (-dlift_rate * 0.036 - spd * 0.055).clamp(-0.26, 0.26);
-        step_spring(&mut self.tail_sway_pos[0], &mut self.tail_sway_vel[0], tx_t, 78.0, 7.8, 0.48);
+        step_spring(&mut self.tail_sway_pos[0], &mut self.tail_sway_vel[0], tx_t, 78.0, 7.8, 0.38);
         step_spring(&mut self.tail_sway_pos[1], &mut self.tail_sway_vel[1], ty_t, 85.0, 8.5, 0.30);
         for (i, pt) in p.tail.iter_mut().enumerate().skip(1) {
-            let w = (i as f32 / 6.0).powf(1.45);
+            let w = (i as f32 / 6.0).powf(1.25);
+            *pt = rot_y_around(*pt, tail_root, d_tail * w);
             pt[0] += self.tail_sway_pos[0] * w;
             pt[1] += self.tail_sway_pos[1] * w;
         }
 
-        if yaw.cos() > -0.1 && p.ry.abs() < 0.001 { p.hy -= 0.42 * yaw.sin(); }
-        let pl = Placement::new(&p, yaw);
+        let body_yaw = self.yaw_chest;
+        if body_yaw.cos() > -0.1 && p.ry.abs() < 0.001 { p.hy -= 0.42 * body_yaw.sin(); }
+        let pl = Placement::new(&p, body_yaw);
         let scale = n as f32 / F;
         let (ct, st) = (TILT.cos(), TILT.sin());
         let yc = (AY - F / 2.0) / PX / ct;
         let grump_base = if skin > 1.5 { 0.20 } else if skin > 0.5 { 0.12 } else { 0.35 };
 
-        let sh_pl = Placement::new(&Pose3D { rx: 0.0, rz: 0.0, lift: 0.0, ..p }, yaw);
+        let sh_pl = Placement::new(&Pose3D { rx: 0.0, rz: 0.0, lift: 0.0, ..p }, body_yaw);
         let sh_pos = sh_pl.px([0.0, 0.0, (p.p[2] + p.c[2]) * 0.5 + 0.06], scale);
         let sh_rad = [50.0 * p.shadow * scale, 20.0 * p.shadow * scale];
 
@@ -690,7 +1078,7 @@ impl GpuRig {
         let hr: [f32; 9] = [hr_m[0][0], hr_m[0][1], hr_m[0][2], hr_m[1][0], hr_m[1][1], hr_m[1][2], hr_m[2][0], hr_m[2][1], hr_m[2][2]];
 
         // 6. Vật lý lò xo thực cho dải khăn len Slytherin của Draco Ferret (phản ứng theo tốc độ, góc quay, độ bật nhảy & gió nhẹ)
-        if skin > 2.5 {
+        if skin > 2.5 && skin < 3.5 {
             let breeze = t * TAU;
             let target = [
                 (-omega * 0.072).clamp(-0.44, 0.44) + 0.07 * (breeze * 1.5).sin(),
@@ -702,6 +1090,27 @@ impl GpuRig {
                 let acc = (target[i] - self.scarf_pos[i]) * stiff - self.scarf_vel[i] * damp;
                 self.scarf_vel[i] += acc * dt_s;
                 self.scarf_pos[i] = (self.scarf_pos[i] + self.scarf_vel[i] * dt_s).clamp(-0.48, 0.48);
+            }
+        }
+        // 7. Vật lý 9 lò xo độc lập cho 9 đuôi Hồ Ly: mỗi đuôi có độ cứng & độ trễ riêng để quất lệch pha, vuốt theo gió khi chạy và bung mềm khi dừng!
+        if skin > 3.5 && skin < 4.5 {
+            for idx in 0..9 {
+                let kf = (idx as f32 - 4.0) / 4.0;
+                let ak = kf.abs();
+                // Đuôi giữa phản ứng nhanh hơn, đuôi ngoài mềm và trễ hơn -> tạo làn sóng quất nối đuôi siêu dẻo!
+                let stiff = 64.0 - ak * 24.0;
+                let damp = 6.8 - ak * 1.6;
+                let lag_bias = 1.0 + ak * 0.45;
+                let target = [
+                    (-omega * (0.068 + 0.032 * spd) * lag_bias + self.tail_sway_pos[0] * 0.55).clamp(-0.52, 0.52),
+                    (-dlift_rate * 0.055 * lag_bias - spd * 0.06 * ak + p.lift * 0.08).clamp(-0.34, 0.36),
+                    (-spd * (0.28 + 0.14 * ak) - omega.abs() * 0.035 - p.lift * 0.18).clamp(-0.55, 0.10),
+                ];
+                for j in 0..3 {
+                    let acc = (target[j] - self.ktail_pos[idx][j]) * stiff - self.ktail_vel[idx][j] * damp;
+                    self.ktail_vel[idx][j] += acc * dt_s;
+                    self.ktail_pos[idx][j] = (self.ktail_pos[idx][j] + self.ktail_vel[idx][j] * dt_s).clamp(-0.58, 0.58);
+                }
             }
         }
         self.last_yaw = yaw;
@@ -736,6 +1145,9 @@ impl GpuRig {
             gl.uniform_1_f32(self.u_sdf.open.as_ref(), p.open);
             gl.uniform_1_f32(self.u_sdf.blush.as_ref(), p.blush);
             gl.uniform_1_f32(self.u_sdf.skin.as_ref(), skin);
+            gl.uniform_1_f32(self.u_sdf.morph.as_ref(), p.morph);
+            gl.uniform_1_f32(self.u_sdf.fan.as_ref(), p.fan);
+            gl.uniform_1_f32(self.u_sdf.time.as_ref(), self.anim_time);
             gl.uniform_3_f32_slice(self.u_sdf.p.as_ref(), &p.p);
             gl.uniform_3_f32_slice(self.u_sdf.mid.as_ref(), &mid);
             gl.uniform_3_f32_slice(self.u_sdf.c.as_ref(), &p.c);
@@ -745,10 +1157,15 @@ impl GpuRig {
             gl.uniform_3_f32_slice(self.u_sdf.leg.as_ref(), &legs);
             gl.uniform_3_f32_slice(self.u_sdf.tail.as_ref(), &tail);
             gl.uniform_3_f32_slice(self.u_sdf.scarf.as_ref(), &self.scarf_pos);
+            gl.uniform_3_f32_slice(self.u_sdf.eye_l.as_ref(), &self.eye_l);
+            gl.uniform_3_f32_slice(self.u_sdf.eye_r.as_ref(), &self.eye_r);
+            let mut k_off = [0.0f32; 27];
+            for idx in 0..9 { k_off[idx * 3..idx * 3 + 3].copy_from_slice(&self.ktail_pos[idx]); }
+            gl.uniform_3_f32_slice(self.u_sdf.k_off.as_ref(), &k_off);
             gl.uniform_matrix_3_f32_slice(self.u_sdf.hr.as_ref(), false, &hr);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
-            // Pass 2: nét độ sâu + viền trắng sticker + bóng đổ
+            // Pass 2: nét độ sâu + viền sticker + bóng đổ
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo2));
             gl.use_program(Some(self.prog_post));
             gl.active_texture(glow::TEXTURE0);
@@ -758,6 +1175,8 @@ impl GpuRig {
             gl.uniform_1_f32(self.u_post.r.as_ref(), (n as f32 * 0.0065).max(1.0));
             gl.uniform_1_f32(self.u_post.rim.as_ref(), (6.0 * scale).max(1.8));
             gl.uniform_1_f32(self.u_post.skin.as_ref(), skin);
+            gl.uniform_3_f32_slice(self.u_post.rim_col.as_ref(), &self.rim_col);
+            gl.uniform_1_f32(self.u_post.rim_on.as_ref(), if self.rim_on { 1.0 } else { 0.0 });
             gl.uniform_2_f32(self.u_post.sh_pos.as_ref(), sh_pos[0], sh_pos[1]);
             gl.uniform_2_f32(self.u_post.sh_rad.as_ref(), sh_rad[0], sh_rad[1]);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
@@ -1070,28 +1489,48 @@ impl<'a> Painter<'a> {
         for (i, ch) in text.chars().enumerate() {
             let x = start_x + i as f32 * cw;
             let (l, r, t, m, b) = (x - ch_hw, x + ch_hw, by - ch_hh, by, by + ch_hh);
-            match ch {
+            match ch.to_ascii_uppercase() {
                 'A' => { self.line(l, b, x, t, lw, ink); self.line(x, t, r, b, lw, ink); self.line(l + ch_hw * 0.45, m + 1.2 * s, r - ch_hw * 0.45, m + 1.2 * s, lw, ink); }
+                'B' => { self.line(l, t, l, b, lw, ink); self.line(l, t, r - s, t, lw, ink); self.line(r - s, t, r - s, m, lw, ink); self.line(l, m, r, m, lw, ink); self.line(r, m, r, b, lw, ink); self.line(l, b, r, b, lw, ink); }
                 'C' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); }
                 'D' => { self.line(l, t, l, b, lw, ink); self.line(l, t, r - s, t, lw, ink); self.line(r - s, t, r, m, lw, ink); self.line(r, m, r - s, b, lw, ink); self.line(r - s, b, l, b, lw, ink); }
                 'E' | 'È' => {
                     self.line(l, t, l, b, lw, ink); self.line(l, t, r, t, lw, ink); self.line(l, m, r - s, m, lw, ink); self.line(l, b, r, b, lw, ink);
                     if ch == 'È' { self.line(x - 2.0 * s, t - 4.0 * s, x + 2.0 * s, t - 1.5 * s, lw * 0.85, ink); }
                 }
+                'F' => { self.line(l, t, l, b, lw, ink); self.line(l, t, r, t, lw, ink); self.line(l, m, r - s, m, lw, ink); }
                 'G' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); self.line(r, b, r, m, lw, ink); self.line(x, m, r, m, lw, ink); }
                 'H' => { self.line(l, t, l, b, lw, ink); self.line(r, t, r, b, lw, ink); self.line(l, m, r, m, lw, ink); }
                 'I' => { self.line(x, t, x, b, lw, ink); self.line(l + s * 0.8, t, r - s * 0.8, t, lw, ink); self.line(l + s * 0.8, b, r - s * 0.8, b, lw, ink); }
+                'J' => { self.line(r, t, r, b, lw, ink); self.line(r, b, l, b, lw, ink); self.line(l, b, l, m + s, lw, ink); }
                 'K' => { self.line(l, t, l, b, lw, ink); self.line(r, t, l, m, lw, ink); self.line(l, m, r, b, lw, ink); }
+                'L' => { self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); }
                 'M' => { self.line(l, b, l, t, lw, ink); self.line(l, t, x, m, lw, ink); self.line(x, m, r, t, lw, ink); self.line(r, t, r, b, lw, ink); }
                 'N' => { self.line(l, b, l, t, lw, ink); self.line(l, t, r, b, lw, ink); self.line(r, b, r, t, lw, ink); }
-                'O' => { self.line(l, t, r, t, lw, ink); self.line(r, t, r, b, lw, ink); self.line(r, b, l, b, lw, ink); self.line(l, b, l, t, lw, ink); }
+                'O' | '0' => { self.line(l, t, r, t, lw, ink); self.line(r, t, r, b, lw, ink); self.line(r, b, l, b, lw, ink); self.line(l, b, l, t, lw, ink); }
                 'P' => { self.line(l, b, l, t, lw, ink); self.line(l, t, r, t, lw, ink); self.line(r, t, r, m, lw, ink); self.line(r, m, l, m, lw, ink); }
-                'W' => { self.line(l, t, l + s, b, lw, ink); self.line(l + s, b, x, m, lw, ink); self.line(x, m, r - s, b, lw, ink); self.line(r - s, b, r, t, lw, ink); }
-                'Ứ' => {
+                'Q' => { self.line(l, t, r, t, lw, ink); self.line(r, t, r, b, lw, ink); self.line(r, b, l, b, lw, ink); self.line(l, b, l, t, lw, ink); self.line(x, m + s, r + s * 0.6, b + s * 0.6, lw, ink); }
+                'R' => { self.line(l, b, l, t, lw, ink); self.line(l, t, r, t, lw, ink); self.line(r, t, r, m, lw, ink); self.line(r, m, l, m, lw, ink); self.line(x, m, r, b, lw, ink); }
+                'S' | '5' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, m, lw, ink); self.line(l, m, r, m, lw, ink); self.line(r, m, r, b, lw, ink); self.line(r, b, l, b, lw, ink); }
+                'T' => { self.line(l, t, r, t, lw, ink); self.line(x, t, x, b, lw, ink); }
+                'U' | 'Ứ' => {
                     self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); self.line(r, b, r, t, lw, ink);
-                    self.line(r, t, r + 2.0 * s, t - 1.5 * s, lw * 0.8, ink);
-                    self.line(x - 1.5 * s, t - 1.5 * s, x + 2.0 * s, t - 4.0 * s, lw * 0.85, ink);
+                    if ch == 'Ứ' {
+                        self.line(r, t, r + 2.0 * s, t - 1.5 * s, lw * 0.8, ink);
+                        self.line(x - 1.5 * s, t - 1.5 * s, x + 2.0 * s, t - 4.0 * s, lw * 0.85, ink);
+                    }
                 }
+                'V' => { self.line(l, t, x, b, lw, ink); self.line(x, b, r, t, lw, ink); }
+                'W' => { self.line(l, t, l + s, b, lw, ink); self.line(l + s, b, x, m, lw, ink); self.line(x, m, r - s, b, lw, ink); self.line(r - s, b, r, t, lw, ink); }
+                'X' => { self.line(l, t, r, b, lw, ink); self.line(r, t, l, b, lw, ink); }
+                'Y' => { self.line(l, t, x, m, lw, ink); self.line(r, t, x, m, lw, ink); self.line(x, m, x, b, lw, ink); }
+                'Z' | '2' => { self.line(l, t, r, t, lw, ink); self.line(r, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); }
+                '1' => { self.line(x, t, x, b, lw, ink); self.line(l + s, t + 2.5 * s, x, t, lw, ink); self.line(l + s, b, r - s, b, lw, ink); }
+                '3' => { self.line(l, t, r, t, lw, ink); self.line(r, t, r, b, lw, ink); self.line(l + s, m, r, m, lw, ink); self.line(l, b, r, b, lw, ink); }
+                '4' => { self.line(l, t, l, m, lw, ink); self.line(l, m, r, m, lw, ink); self.line(r, t, r, b, lw, ink); }
+                '6' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); self.line(r, b, r, m, lw, ink); self.line(l, m, r, m, lw, ink); }
+                '7' => { self.line(l, t, r, t, lw, ink); self.line(r, t, x, b, lw, ink); }
+                '8' => { self.line(l, t, r, t, lw, ink); self.line(r, t, r, b, lw, ink); self.line(r, b, l, b, lw, ink); self.line(l, b, l, t, lw, ink); self.line(l, m, r, m, lw, ink); }
                 '9' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, m, lw, ink); self.line(l, m, r, m, lw, ink); self.line(r, t, r, b, lw, ink); self.line(l, b, r, b, lw, ink); }
                 '-' => { self.line(l, m, r, m, lw, ink); }
                 '!' => { self.line(x, t, x, b - 4.0 * s, lw, ink); self.circle(x, b, lw * 0.65, ink, 1.0); }
@@ -1106,7 +1545,9 @@ fn sm(a: f32, b: f32, x: f32) -> f32 { let x = ((x - a) / (b - a)).clamp(0.0, 1.
 fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D, skin: f32) {
     let s = p.scale;
     let tom = skin > 1.5 && skin < 2.5;
-    let draco = skin > 2.5;
+    let draco = skin > 2.5 && skin < 3.5;
+    let kitsune = skin > 3.5 && skin < 4.5;
+    let manta = skin > 4.5;
     match fx {
         "tap" => {
             let k = sm(0.44, 0.66, t); if k <= 0.0 || t > 0.78 { return; }
@@ -1133,6 +1574,16 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "yarn" => {
+            if manta {
+                // Quả bóng hồng buộc dây kéo bên mép cánh Manta (đúng bản gốc!)
+                let [wx, wy] = pl.px([-0.55, 0.34, 0.25], s);
+                let [bx, by] = pl.px([-0.82, 0.14 + 0.06 * (t * TAU).sin(), 0.44], s);
+                p.line(wx, wy, bx, by, (2.2 * s).max(1.0), [255, 255, 255]);
+                p.line(wx, wy, bx, by, (1.3 * s).max(0.8), [62, 86, 128]);
+                p.circle(bx, by, 9.5 * s, [255, 255, 255], 1.0);
+                p.circle(bx, by, 7.2 * s, [246, 134, 166], 1.0);
+                return;
+            }
             let [x, y] = pl.px([0.0, 0.24, if draco { 0.64 } else { 0.56 }], s);
             let r = 17.5 * s;
             let a = t * TAU;
@@ -1202,6 +1653,58 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             p.anger(ax, ay, 0.5 + 0.5 * sm(0.0, 0.5, ((t * 2.0) % 1.0 - 0.5).abs()));
         }
         "idle" | "sit" => {
+            if manta {
+                // Bong bóng nước đại dương bay lơ lửng quanh cá đuối Manta
+                for (idx, (ox, oy, oz)) in [(-0.56f32, 0.72f32, 0.12f32), (0.54, 0.62, -0.08)].into_iter().enumerate() {
+                    let k = (t + idx as f32 * 0.5) % 1.0;
+                    let vis = sm(0.05, 0.20, k) * (1.0 - sm(0.76, 0.96, k));
+                    if vis > 0.08 {
+                        let [x, y] = pl.px([ox, oy + k * 0.42, oz], s);
+                        p.sleep_bubble(x, y, (4.5 + idx as f32 * 1.8) * vis * s);
+                    }
+                }
+                return;
+            }
+            if kitsune {
+                if fx == "sit" {
+                    // Đám mây khói trắng bùng lên lúc Hồ Ly biến hình hóa người (0.04..0.18 và 0.84..0.96)
+                    let poof = sm(0.03, 0.10, t) * (1.0 - sm(0.11, 0.20, t)) + sm(0.82, 0.89, t) * (1.0 - sm(0.90, 0.97, t));
+                    if poof > 0.05 {
+                        let [px, py] = pl.px([0.0, 0.68, 0.22], s);
+                        let puffs = [(0.0f32, 0.0f32, 32.0f32), (-24.0, -8.0, 22.0), (24.0, -8.0, 22.0), (-18.0, 14.0, 20.0), (18.0, 14.0, 20.0), (0.0, -20.0, 22.0)];
+                        for (dx, dy, r) in puffs {
+                            p.circle(px + dx * s, py + dy * s, (r + 2.5) * poof * s, [198, 128, 148], 0.85 * poof);
+                        }
+                        for (dx, dy, r) in puffs {
+                            p.circle(px + dx * s, py + dy * s, r * poof * s, [255, 250, 252], 0.96 * poof);
+                        }
+                    }
+                    // Tiểu Hồ Ly hóa người cầm SÁO NGANG thổi + nốt nhạc bay lên (khi đã hóa người xong!)
+                    if pose.morph > 0.55 {
+                        let [fx0, fy0] = pl.px([-0.24, 0.80, 0.36], s);
+                        let [fx1, fy1] = pl.px([0.40, 0.75, 0.36], s);
+                        p.line(fx0, fy0, fx1, fy1, (6.4 * s).max(2.6), [255, 255, 255]);
+                        p.line(fx0, fy0, fx1, fy1, (4.0 * s).max(1.8), [182, 162, 118]);
+                        p.line(fx0, fy0, fx1, fy1, (2.2 * s).max(1.0), [224, 210, 174]);
+                        let k = t % 1.0;
+                        let vis = sm(0.18, 0.28, k) * (1.0 - sm(0.75, 0.86, k));
+                        if vis > 0.08 {
+                            let [nx, ny] = pl.px([0.42 + 0.14 * (t * TAU).sin(), 1.24 + k * 0.32, 0.22], s);
+                            p.note(nx, ny, 8.2 * vis * s, [86, 146, 228]);
+                        }
+                    }
+                    return;
+                }
+                // Đốm lửa hồ ly hồng-vàng nhỏ lượn nhẹ quanh Hồ Ly
+                let k = t % 1.0;
+                let vis = sm(0.05, 0.25, k) * (1.0 - sm(0.75, 0.95, k));
+                if vis > 0.08 {
+                    let [x, y] = pl.px([0.52 * (t * TAU).sin(), 1.05 + k * 0.24, 0.15], s);
+                    p.circle(x, y, 5.5 * vis * s, [255, 118, 152], 0.55);
+                    p.circle(x, y, 3.0 * vis * s, [255, 224, 156], 0.95);
+                }
+                return;
+            }
             if !draco { return; }
             // Cỏ 3 lá xanh nhẹ nhàng bay quanh Draco Ferret (giống hệt ảnh gốc)
             for (idx, (ox, oy, oz)) in [(-0.56f32, 0.95f32, 0.10f32), (0.58, 0.80, -0.10)].into_iter().enumerate() {
@@ -1243,6 +1746,29 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "hop" => {
+            if kitsune {
+                // 6 ngọn lửa hồ ly đỏ-cam & xanh lam xoay vòng quanh Hồ Ly khi nhảy bay (đúng bản gốc!)
+                let k = sm(0.05, 0.25, t) * (1.0 - sm(0.75, 0.98, t));
+                if k > 0.05 {
+                    for i in 0..6 {
+                        let a = t * TAU * 1.5 + i as f32 * TAU / 6.0;
+                        let [fx, fy] = pl.px([0.62 * a.cos(), 0.92 + 0.42 * a.sin(), 0.25], s);
+                        let col = if i % 2 == 0 { [244, 92, 66] } else { [92, 198, 248] };
+                        p.circle(fx, fy, 8.2 * k * s, [255, 255, 255], 0.95);
+                        p.circle(fx, fy, 6.0 * k * s, col, 0.95);
+                        p.circle(fx, fy - 1.2 * s, 3.0 * k * s, [255, 244, 192], 1.0);
+                    }
+                }
+                return;
+            }
+            if manta {
+                // Giọt nước xanh pastel bắn tung tóe dưới bụng Manta khi nhảy lên khỏi mặt nước!
+                for (dx, dy) in [(-0.36f32, 0.16f32), (0.0, 0.08), (0.36, 0.16)] {
+                    let [wx, wy] = pl.px([dx, dy, 0.24], s);
+                    p.sleep_bubble(wx, wy + t * 14.0 * s, 5.5 * (1.0 - t * 0.5) * s);
+                }
+                return;
+            }
             // Vòng cung bật nhảy + sao phép thuật Malfoy Bounce!
             let [x, y] = pl.px([0.0, 0.14, 0.0], s);
             let k = sm(0.05, 0.30, t) * (1.0 - sm(0.70, 0.98, t));
@@ -1256,14 +1782,33 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "roll" => {
+            if kitsune {
+                // Quả cầu lửa hồ ly xoay vòng quanh Hồ Ly khi cuộn lăn!
+                for i in 0..4 {
+                    let a = t * TAU * 2.0 + i as f32 * std::f32::consts::FRAC_PI_2;
+                    let [fx, fy] = pl.px([0.50 * a.cos(), 0.56 + 0.36 * a.sin(), 0.30], s);
+                    p.circle(fx, fy, 8.0 * s, [255, 255, 255], 0.95);
+                    p.circle(fx, fy, 5.8 * s, [244, 88, 62], 0.95);
+                    p.circle(fx, fy - 1.2 * s, 3.0 * s, [255, 228, 128], 1.0);
+                }
+                return;
+            }
             // Vệt xoáy tròn bọc quanh thân khi lăn barrel-roll
             let [x, y] = pl.px([0.0, 0.42, 0.0], s);
             let a = t * TAU * 2.0;
-            let col = if draco { [112, 196, 78] } else { [243, 198, 75] };
+            let col = if manta { [112, 182, 248] } else if draco { [112, 196, 78] } else { [243, 198, 75] };
             p.arc(x, y, 44.0 * s, 32.0 * s, a, a + 1.45, (2.8 * s).max(1.1), col);
             p.arc(x, y, 44.0 * s, 32.0 * s, a + std::f32::consts::PI, a + std::f32::consts::PI + 1.45, (2.8 * s).max(1.1), [255, 212, 76]);
         }
         "hold" => {
+            if kitsune {
+                // Chiếc bát lửa hồ ly đỏ-vàng rực rỡ nâng trên 2 chân trước (đúng bản gốc!)
+                let [bx, by] = pl.px([0.0, 0.48, 0.50], s);
+                p.circle(bx, by, 13.0 * s, [255, 255, 255], 1.0);
+                p.circle(bx, by, 10.5 * s, [215, 42, 54], 1.0);
+                p.circle(bx, by - 2.5 * s, (6.5 + 1.5 * (t * TAU * 3.0).sin()) * s, [255, 214, 72], 1.0);
+                return;
+            }
             // Giọt mồ hôi + dấu ! tập trung rình mồi
             let [x, y] = pl.px([0.46, 0.98, 0.30], s);
             let bob = (t * TAU * 2.0).sin() * 3.5 * s;
@@ -1276,17 +1821,30 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             p.circle(ex, ey + 6.0 * s, w * 0.55, [235, 82, 78], 1.0);
         }
         "chase" => {
+            if manta {
+                // Đàn cá nhỏ màu cam & xanh dương bơi vòng quanh Manta + bé mèo cưỡi lưng (đúng bản gốc!)
+                for i in 0..3 {
+                    let a = t * TAU * 2.0 + i as f32 * TAU / 3.0;
+                    let [fx, fy] = pl.px([0.74 * a.cos(), 0.58 + 0.16 * a.sin(), 0.42 * a.sin()], s);
+                    let fc = if i % 2 == 0 { [248, 152, 56] } else { [74, 156, 236] };
+                    p.circle(fx, fy, 7.2 * s, [255, 255, 255], 1.0);
+                    p.circle(fx, fy, 5.2 * s, fc, 1.0);
+                    p.line(fx - 5.0 * s, fy, fx - 10.0 * s, fy - 4.0 * s, (2.6 * s).max(1.1), fc);
+                    p.line(fx - 5.0 * s, fy, fx - 10.0 * s, fy + 4.0 * s, (2.6 * s).max(1.1), fc);
+                }
+                return;
+            }
             // Vệt xoáy đuôi tròn + sao/cỏ 3 lá bay theo vòng xoay
             let [x, y] = pl.px([0.0, 0.46, 0.0], s);
             let a = t * TAU * 2.0;
-            let col = if draco { [130, 206, 86] } else { [243, 198, 75] };
+            let col = if kitsune { [242, 92, 134] } else if draco { [130, 206, 86] } else { [243, 198, 75] };
             p.arc(x, y, 52.0 * s, 26.0 * s, a, a + 1.8, (3.0 * s).max(1.2), col);
             let (sx, sy) = (x + (a + 1.9).cos() * 52.0 * s, y + (a + 1.9).sin() * 26.0 * s);
             if draco { p.clover(sx, sy, 7.5 * s, a, col); } else { p.spark4(sx, sy, 8.5 * s, a, col); }
         }
         "hand" => {
-            // Ngôi sao phép thuật lấp lánh ngay bên bàn tay đang giơ lên
-            let [x, y] = pl.px([0.38, 1.05, 0.46], s);
+            // Ngôi sao phép thuật lấp lánh ngay bên bàn tay / chóp cánh đang giơ lên
+            let [x, y] = pl.px(if manta { [0.82, 0.88, 0.12] } else { [0.38, 1.05, 0.46] }, s);
             let pulse = 0.80 + 0.25 * (t * TAU * 2.0).sin();
             p.spark4(x, y, 9.5 * pulse * s, t * TAU, if draco { [130, 206, 86] } else { [246, 206, 72] });
         }
@@ -1302,7 +1860,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         }
         "sleep" => {
             let [x, y] = pl.px([0.10, 0.92, 0.36], s);
-            // Bong bóng ngủ phập phồng ngay mũi
+            // Bong bóng ngủ phập phồng ngay mũi (bé mèo ngủ trên đầu Manta giờ đã là 3D SDF thật trong shader!)
             let [bx, by] = pl.px([pose.h[0] + 0.14, pose.h[1] - 0.04, pose.h[2] + 0.26], s);
             let br = (5.0 + 7.5 * (0.5 + 0.5 * (t * TAU * 2.0).sin())) * s;
             p.sleep_bubble(bx, by, br);
@@ -1324,7 +1882,11 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         "meow" => {
             let k = sm(0.06, 0.20, t) * (1.0 - sm(0.86, 0.98, t));
             let [x, y] = pl.px([0.0, if draco { 1.82 } else { 1.62 }, 0.20], s);
-            if draco {
+            if manta {
+                p.bubble_col(x, y, "BLOOP!", k, [44, 108, 186]);
+            } else if kitsune {
+                p.bubble_col(x, y, "KON!", k, [215, 58, 96]);
+            } else if draco {
                 p.bubble_col(x, y, "DOOK!", k, [58, 128, 44]);
                 if k > 0.2 {
                     let nx = (x + 42.0 * s).clamp(16.0 * s, p.n as f32 - 16.0 * s);
@@ -1365,7 +1927,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "purr" => {
-            if !draco {
+            if !draco && !kitsune && !manta {
                 for side in [-1.0f32, 1.0] {
                     let [x, y] = pl.px([side * 0.66, 1.12, 0.30], s);
                     let d = 3.0 * (t * TAU * 4.0).sin() * side * s;
@@ -1423,6 +1985,67 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 p.circle(x, y - t * 14.0 * s, r, [186, 196, 204], 0.9);
             }
         }
+        "play" => {
+            // Đồ chơi rảnh tay hoàn toàn riêng biệt: Snitch bay hình số 8 trên đầu Draco, cầu tú nảy tung hứng cho Tom, bóng chuông nảy parabol cho mèo!
+            if manta {
+                // Đàn cá nhỏ + bong bóng nước lấp lánh bơi quanh Manta & bé mèo cưỡi lưng!
+                for i in 0..3 {
+                    let a = t * TAU * 2.0 + i as f32 * 2.09;
+                    let [bx, by] = pl.px([0.64 * a.sin(), 0.72 + 0.26 * a.cos().abs(), 0.36], s);
+                    if i == 0 { p.sleep_bubble(bx, by, 7.5 * s); }
+                    else {
+                        let fc = if i == 1 { [248, 152, 56] } else { [74, 156, 236] };
+                        p.circle(bx, by, 6.8 * s, [255, 255, 255], 1.0);
+                        p.circle(bx, by, 4.8 * s, fc, 1.0);
+                    }
+                }
+            } else if kitsune {
+                // Hồ Ly tung hứng 3 ngọn lửa hồ ly đỏ-cam & xanh lam xoay vòng quanh đầu
+                for i in 0..3 {
+                    let a = t * TAU * 2.0 + i as f32 * TAU / 3.0;
+                    let [fx, fy] = pl.px([0.56 * a.cos(), 1.15 + 0.22 * (a * 2.0).sin(), 0.34], s);
+                    let fc = if i == 1 { [92, 198, 248] } else { [242, 74, 114] };
+                    p.circle(fx, fy, 9.5 * s, [255, 255, 255], 0.95);
+                    p.circle(fx, fy, 7.2 * s, fc, 0.95);
+                    p.circle(fx, fy - 1.5 * s, 4.0 * s, [255, 232, 148], 1.0);
+                }
+            } else if draco {
+                let fx = 0.46 * (t * TAU * 2.0).sin();
+                let fy = 1.62 + 0.24 * (t * TAU * 4.0).sin();
+                let fz = 0.34 + 0.16 * (t * TAU * 2.0).cos();
+                let [sx, sy] = pl.px([fx, fy, fz], s);
+                // Vệt sao phép thuật lấp lánh bay theo đuôi cánh Snitch
+                for i in 1..=2 {
+                    let pt = (t - i as f32 * 0.045).rem_euclid(1.0);
+                    let [tx, ty] = pl.px([0.46 * (pt * TAU * 2.0).sin(), 1.62 + 0.24 * (pt * TAU * 4.0).sin(), 0.34], s);
+                    p.spark4(tx, ty, (7.0 - i as f32 * 1.8) * s, t * TAU * 3.0, if i == 1 { [246, 206, 72] } else { [130, 206, 86] });
+                }
+                p.snitch(sx, sy, 11.5 * s, t * TAU * 3.0);
+            } else {
+                let bx = 0.42 * (t * TAU * 2.0).sin();
+                let bounce = (t * TAU * 4.0).sin().abs();
+                let by = 0.16 + 0.46 * bounce;
+                let [x, y] = pl.px([bx, by, 0.72], s);
+                if tom {
+                    p.silk_ball(x, y, 15.5 * s, t * TAU * 3.0);
+                    if bounce > 0.72 {
+                        p.note(x + 18.0 * s, y - 16.0 * s, 7.5 * s, [245, 192, 52]);
+                    }
+                } else {
+                    // Quả bóng đồ chơi màu hồng-vàng nảy parabol + tia lấp lánh khi vả trúng
+                    let r = 13.5 * s;
+                    p.circle(x, y, r + 2.8 * s, [255, 255, 255], 1.0);
+                    p.circle(x, y, r + 1.2 * s, [16, 16, 20], 1.0);
+                    p.circle(x, y, r, [244, 128, 146], 1.0);
+                    let a = t * TAU * 3.0;
+                    p.line(x - a.cos() * r * 0.7, y - a.sin() * r * 0.7, x + a.cos() * r * 0.7, y + a.sin() * r * 0.7, (2.2 * s).max(1.0), [255, 224, 112]);
+                    p.circle(x - r * 0.28, y - r * 0.28, r * 0.26, [255, 245, 248], 0.9);
+                    if bounce < 0.18 {
+                        p.spark4(x, y - r * 0.9, 7.5 * s, t * TAU * 2.0, [255, 214, 78]);
+                    }
+                }
+            }
+        }
         "bump" => {
             let k = sm(0.18, 0.28, t) * (1.0 - sm(0.68, 0.86, t));
             if k > 0.05 {
@@ -1451,6 +2074,17 @@ pub fn draw_fx_custom(px: &mut [u32], n: usize, fx: &str, t: f32, yaw: f32, bgra
     let behind = matches!(fx, "file" | "yarn" | "dust" | "impact" | "tap" | "bump" | "run") && yaw.cos() < -0.1;
     let mut paint = Painter { px, n, scale, bgra, behind };
     draw_fx(&mut paint, fx, t, &pl, &pose, 0.0);
+}
+
+/// Vẽ thẻ tên nhỏ gọn phía trên đầu thú cưng khi đứng yên / ngồi.
+pub fn draw_name_tag(px: &mut [u32], n: usize, name: &str, bgra: bool) {
+    let clean = name.trim();
+    if clean.is_empty() || n < 48 { return; }
+    let scale = n as f32 / F;
+    let mut paint = Painter { px, n, scale: scale * 0.72, bgra, behind: false };
+    let cx = n as f32 * 0.5;
+    let cy = (n as f32 * 0.16).max(20.0 * scale);
+    paint.bubble_col(cx, cy, clean, 0.85, [28, 30, 36]);
 }
 
 /// Vẽ điểm ngắm (mũi tên tai mèo, sao lấp lánh, dấu chân hồng, chữ thập, vòng tâm, chấm tròn, hoặc ảnh tuỳ chỉnh) tại đúng điểm bấm (cx, cy).
@@ -1535,6 +2169,13 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
             p.circle(cx, cy, (2.4 * k).max(1.5), ink, 1.0);
             p.circle(cx, cy, (1.4 * k).max(1.0), eye, 1.0);
         }
+        "laser" => {
+            // Chấm sáng laser đỏ có quầng sáng mềm + tâm sáng rực tại đúng điểm bấm (cx, cy)
+            p.circle(cx, cy, (10.5 * k).max(6.0), [255, 36, 48], 0.18);
+            p.circle(cx, cy, (6.8 * k).max(4.0), [255, 42, 54], 0.42);
+            p.circle(cx, cy, (4.0 * k).max(2.6), [245, 24, 38], 0.96);
+            p.circle(cx, cy, (2.0 * k).max(1.3), [255, 224, 224], 1.0);
+        }
         _ => {
             // Chấm tròn ("dot")
             p.circle(cx, cy, 4.2 * k, ink, 1.0);
@@ -1566,6 +2207,69 @@ fn draw_poly_outlined(p: &mut Painter<'_>, pts: &[[f32; 2]], fill: [u8; 3], ink:
             if ah > 0.004 { p.blend(x, y, halo, ah); }
             if ai > 0.004 { p.blend(x, y, ink, ai); }
             if af > 0.004 { p.blend(x, y, fill, af); }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_shaders_compile_and_render_all_6_skins() {
+        let Some(mut gpu) = GpuRig::new_wgl() else { return }; // headless CI without OpenGL
+        let n = 192usize;
+        let mut buf = vec![0u32; n * n];
+        for (skin, pose) in [
+            (0.0, rig::eval_clip("idle", 0.25)),
+            (1.0, rig::eval_clip("idle", 0.25)),
+            (2.0, rig::eval_clip("idle", 0.25)),
+            (3.0, rig::eval_ferret_clip("idle", 0.25)),
+            (4.0, rig::eval_kitsune_clip("sit", 0.5)),
+            (5.0, rig::eval_manta_clip("sleep", 0.5)),
+        ] {
+            gpu.snap_yaw(0.25);
+            gpu.render(&pose, 0.25, skin, "", 0.5, &mut buf, n, false);
+            assert!(buf.iter().any(|&px| (px >> 24) > 200), "skin {skin} rendered empty");
+        }
+        if let Ok(out_dir) = std::env::var("PAWSOR_DUMP_DIR") {
+            type RenderCase<'a> = (&'a str, f32, &'a [(&'a str, f32, f32)]);
+            let cases: [RenderCase<'_>; 2] = [
+                ("kitsune_3d_check.png", 4.0, &[
+                    ("idle", 0.5, 0.0), ("sit", 0.10, 0.0), ("sit", 0.5, 0.0),
+                    ("purr", 0.5, 0.0), ("run", 0.35, 0.5), ("hop", 0.5, 0.0),
+                    ("double", 0.5, 0.0), ("sleep", 0.5, 0.0),
+                ]),
+                ("manta_3d_check.png", 5.0, &[
+                    ("sit", 0.08, 0.0), ("sit", 0.18, 0.0), ("sit", 0.50, 0.0),
+                    ("wake", 0.58, 0.0), ("sleep", 0.5, 0.0), ("purr", 0.5, 0.0),
+                    ("chase", 0.3, 0.2), ("hand", 0.5, 0.0),
+                ]),
+            ];
+            for (fname, skin, clips) in cases {
+                let mut sheet = image::RgbaImage::from_pixel((n * 4) as u32, (n * 2) as u32, image::Rgba([34, 38, 46, 255]));
+                for (idx, &(cname, t, yaw)) in clips.iter().enumerate() {
+                    let pose = if skin > 4.5 { rig::eval_manta_clip(cname, t) } else { rig::eval_kitsune_clip(cname, t) };
+                    let sp = rig::clip_spec(cname);
+                    gpu.snap_yaw(yaw);
+                    gpu.render(&pose, yaw, skin, sp.fx, t, &mut buf, n, false);
+                    let (ox, oy) = ((idx % 4) * n, (idx / 4) * n);
+                    for y in 0..n {
+                        for x in 0..n {
+                            let px = buf[y * n + x];
+                            let a = (px >> 24) as u32;
+                            if a == 0 { continue; }
+                            let dst = sheet.get_pixel_mut((ox + x) as u32, (oy + y) as u32);
+                            let inv = 255 - a;
+                            dst[0] = ((px & 0xff) + (dst[0] as u32 * inv) / 255).min(255) as u8;
+                            dst[1] = (((px >> 8) & 0xff) + (dst[1] as u32 * inv) / 255).min(255) as u8;
+                            dst[2] = (((px >> 16) & 0xff) + (dst[2] as u32 * inv) / 255).min(255) as u8;
+                            dst[3] = 255;
+                        }
+                    }
+                }
+                let _ = sheet.save(std::path::Path::new(&out_dir).join(fname));
+            }
         }
     }
 }

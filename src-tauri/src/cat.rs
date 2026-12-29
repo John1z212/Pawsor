@@ -37,7 +37,7 @@ impl Cat {
 enum BlankKind { Visible, PawsorBlank, AppBlank }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Look { Native, Blank, CatCursor }
+enum Look { Native, Blank, CatCursor, PtrCursor }
 
 struct Sheets { pack: Pack, px: u32, clips: HashMap<String, Vec<Frame>>, cursor: Option<HCURSOR> }
 
@@ -51,11 +51,12 @@ type Key = (String, u32, u32, Option<SystemTime>);
 struct Overlay {
     hwnd: HWND, data_dir: PathBuf, models: PathBuf, start: Instant, s: Settings, key: Option<Key>, ptr_key: Option<PtrKey>, ptr_cache: PointerCache, active: Arc<AtomicBool>, timer: Option<HANDLE>,
     sheets: Option<Sheets>, pending: Option<Sheets>, load_id: Arc<AtomicU64>, load_tx: Sender<Loaded>, load_rx: Receiver<Loaded>,
-    gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>,
+    gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>, ptr_cursor: Option<HCURSOR>,
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
     left: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, fullscreen: bool, dpi: u32,
+    pet_pos: (f32, f32), pet_vel: (f32, f32), chase_active: bool,
     yaw: f32, look_yaw: f32, look_yaw_vel: f32, look_roll: f32, look_roll_vel: f32, turn_rate_smooth: f32,
     trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
     hid_buf: Vec<u8>, hid_ppd: HashMap<isize, Vec<u8>>, tp_last: Option<(u64, i32, i32)>,
@@ -89,9 +90,10 @@ impl Overlay {
         let (load_tx, load_rx) = channel();
         let data_dir = models.parent().map(PathBuf::from).unwrap_or_else(|| models.clone());
         Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
-            gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None,
+            gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None, ptr_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_real: false, shown: None, visible: false, clip: "",
             left: false, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, fullscreen: false, dpi,
+            pet_pos: (pt.x as f32, pt.y as f32), pet_vel: (0.0, 0.0), chase_active: false,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., look_yaw_vel: 0., look_roll: 0., look_roll_vel: 0., turn_rate_smooth: 0.,
             trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
             hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
@@ -184,12 +186,21 @@ impl Overlay {
         }
     }
 
-    /// Dựng lại con trỏ phần cứng Windows (<= 64 px, dùng khi đè lên Start Menu / cửa sổ Admin) cho cả model tích hợp lẫn model nhập ngoài.
+    /// Dựng lại con trỏ phần cứng Windows (<= 64 px, dùng khi đè lên Start Menu / cửa sổ Admin hoặc ở chế độ đuổi theo Laser) cho cả model tích hợp lẫn model nhập ngoài.
     unsafe fn rebuild_hw_cursor(&mut self) {
         let eff = self.effective_pointer().to_string();
-        let was_cat_cursor = self.look == Look::CatCursor;
+        let prev_look = self.look;
+        if matches!(prev_look, Look::CatCursor | Look::PtrCursor) { self.look(Look::Native); }
+        if let Some(c) = self.ptr_cursor.take() { let _ = DestroyCursor(c); }
+        if eff != "off" {
+            let n = 64usize;
+            let mut pbuf = vec![0u32; n * n];
+            let pk = ((self.dpi as f32 / 96.0) * (self.s.pointer_size as f32 / 100.0)).clamp(0.5, 1.35);
+            let sp = if eff == "custom" { self.ptr_cache.scaled(pk, true) } else { None };
+            crate::rig_gl::draw_pointer(&mut pbuf, n, 32.0, 32.0, pk, &eff, sp, true);
+            self.ptr_cursor = cursor::make(&pbuf, n as i32, (32, 32));
+        }
         if let Some(skin) = self.rt_skin {
-            if was_cat_cursor { self.look(Look::Native); }
             if let Some(c) = self.rt_cursor.take() { let _ = DestroyCursor(c); }
             if let Some(gpu) = &mut self.gpu {
                 let px = self.rt_px;
@@ -197,8 +208,13 @@ impl Overlay {
                 let n = cpx as usize;
                 let mut buf = vec![0u32; n * n];
                 let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
-                let idle_pose = if skin > 2.5 { rig::eval_ferret_clip("idle", 0.0) } else { rig::eval_clip("idle", 0.0) };
-                gpu.set_motion(0.0, 0.0);
+                let idle_pose = if skin > 4.5 { rig::eval_manta_clip("idle", 0.0) }
+                    else if skin > 3.5 { rig::eval_kitsune_clip("idle", 0.0) }
+                    else if skin > 2.5 { rig::eval_ferret_clip("idle", 0.0) }
+                    else { rig::eval_clip("idle", 0.0) };
+                let (rim_c, rim_on) = crate::settings::rim_rgb(&self.s.rim_color);
+                gpu.set_appearance(crate::settings::eye_rgb(&self.s.eye_left), crate::settings::eye_rgb(&self.s.eye_right), rim_c, rim_on);
+                gpu.snap_yaw(std::f32::consts::FRAC_PI_4);
                 gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
                 if eff != "off" {
                     let pk = (cpx as f32 / px.max(1) as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
@@ -207,11 +223,10 @@ impl Overlay {
                 }
                 self.rt_cursor = cursor::make(&buf, cpx as i32, hot);
             }
-            if was_cat_cursor { self.look(Look::CatCursor); }
+            if matches!(prev_look, Look::CatCursor | Look::PtrCursor) { self.look(prev_look); }
             return;
         }
         if self.sheets.as_ref().is_some_and(|s| s.clips.contains_key("idle")) {
-            if was_cat_cursor { self.look(Look::Native); }
             let sheets = self.sheets.as_mut().unwrap();
             if let Some(c) = sheets.cursor.take() { let _ = DestroyCursor(c); }
             let n = sheets.px as usize;
@@ -243,13 +258,21 @@ impl Overlay {
             if let Some(sheets) = &mut self.sheets {
                 sheets.cursor = cursor::make(&cbuf, cpx as i32, chot);
             }
-            if was_cat_cursor { self.look(Look::CatCursor); }
         }
+        if matches!(prev_look, Look::CatCursor | Look::PtrCursor) { self.look(prev_look); }
     }
 
     unsafe fn load(&mut self) {
-        if pack::is_builtin(&self.s.model) {
-            let key = Some((self.s.model.clone(), self.s.size, self.dpi, None));
+        let dir = self.models.join(&self.s.model);
+        let custom_pack = if pack::is_builtin(&self.s.model) { None } else { Pack::open(&dir).ok() };
+        let gpu_skin = if pack::is_builtin(&self.s.model) {
+            Some(match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, "draco" => 3.0, _ => 0.0 })
+        } else {
+            custom_pack.as_ref().and_then(Pack::gpu_skin_id)
+        };
+        if let Some(skin) = gpu_skin {
+            let mtime = if pack::is_builtin(&self.s.model) { None } else { std::fs::metadata(dir.join("pack.json")).and_then(|m| m.modified()).ok() };
+            let key = Some((self.s.model.clone(), self.s.size, self.dpi, mtime));
             if key == self.key { return; }
             self.key = key;
             self.load_sounds();
@@ -274,7 +297,6 @@ impl Overlay {
                     });
                 }
             }
-            let skin = match self.s.model.as_str() { "cam" => 1.0, "tom" => 2.0, "draco" => 3.0, _ => 0.0 };
             let px = (self.s.size * self.dpi / 96).clamp(64, 448);
             self.rt_skin = Some(skin);
             self.rt_px = px;
@@ -285,10 +307,9 @@ impl Overlay {
             return;
         }
         self.rt_skin = None;
-        let dir = self.models.join(&self.s.model);
         let key = Some((self.s.model.clone(), self.s.size, self.dpi, std::fs::metadata(dir.join("pack.json")).and_then(|m| m.modified()).ok()));
         if key == self.key { return; }
-        let Ok(pack) = Pack::open(&dir) else { return };
+        let Some(pack) = custom_pack else { return };
         self.key = key;
         self.load_sounds();
         let px = (self.s.size * self.dpi / 96).min(pack.frame.max(320));
@@ -458,11 +479,61 @@ impl Overlay {
         let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         if self.left && GetAsyncKeyState(key.0 as i32) >= 0 { self.left = false; self.event(Ev::Up(Btn::Left)); }
 
+        let dt = now.saturating_sub(self.last_step).clamp(1, 100) as f32 / 1000.;
+        self.last_step = now;
+        let dpi_s = self.dpi.max(96) as f32 / 96.0;
+
+        // Chế độ đuổi theo chuột tự do (Free Chase / Laser): thú cưng có tọa độ & vận tốc riêng để tăng tốc, bo cua vòng cung và dừng cạnh con trỏ
+        let (draw_pos, pet_step_dist, chasing) = if self.s.chase {
+            if !self.chase_active {
+                self.pet_pos = (pos.0 as f32, pos.1 as f32);
+                self.pet_vel = (0.0, 0.0);
+                self.chase_active = true;
+            }
+            let (mut tx, mut ty) = (pos.0 as f32 - self.pet_pos.0, pos.1 as f32 - self.pet_pos.1);
+            let mut dist = tx.hypot(ty);
+            if dist > 1600.0 * dpi_s {
+                let pull = (dist - 420.0 * dpi_s) / dist;
+                self.pet_pos.0 += tx * pull;
+                self.pet_pos.1 += ty * pull;
+                tx = pos.0 as f32 - self.pet_pos.0;
+                ty = pos.1 as f32 - self.pet_pos.1;
+                dist = tx.hypot(ty);
+            }
+            let stop_dist = 46.0 * dpi_s;
+            let spd_mul = match self.s.chase_speed { 1 => 0.62, 3 => 1.45, _ => 1.0 };
+            if dist > stop_dist {
+                let gap = dist - stop_dist;
+                let want_spd = (gap * 6.8 * spd_mul).min(1250.0 * dpi_s * spd_mul);
+                let want_vx = (tx / dist) * want_spd;
+                let want_vy = (ty / dist) * want_spd;
+                let tau_v = (0.085 / spd_mul.sqrt()).clamp(0.055, 0.12);
+                let k = 1.0 - (-dt / tau_v).exp();
+                self.pet_vel.0 += (want_vx - self.pet_vel.0) * k;
+                self.pet_vel.1 += (want_vy - self.pet_vel.1) * k;
+            } else {
+                let k = (-dt / 0.055).exp();
+                self.pet_vel.0 *= k;
+                self.pet_vel.1 *= k;
+                if self.pet_vel.0.hypot(self.pet_vel.1) < 8.0 * dpi_s { self.pet_vel = (0.0, 0.0); }
+            }
+            self.pet_pos.0 += self.pet_vel.0 * dt;
+            self.pet_pos.1 += self.pet_vel.1 * dt;
+            let spd = self.pet_vel.0.hypot(self.pet_vel.1);
+            let moving = spd > 10.0 * dpi_s || dist > stop_dist + 4.0 * dpi_s;
+            ((self.pet_pos.0.round() as i32, self.pet_pos.1.round() as i32), spd * dt, moving)
+        } else {
+            self.chase_active = false;
+            self.pet_pos = (pos.0 as f32, pos.1 as f32);
+            self.pet_vel = (0.0, 0.0);
+            (pos, step_dist, false)
+        };
+
         let is = |id| LoadCursorW(None, id).is_ok_and(|c| c == ci.hCursor);
         let shape = if is(IDC_WAIT) || is(IDC_APPSTARTING) { Shape::Busy } else if is(IDC_HAND) { Shape::Hand } else if is(IDC_NO) { Shape::No } else { Shape::Normal };
         let file_drag = self.left && FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool());
-        let lpos = (pos.0 * 96 / self.dpi.max(96) as i32, pos.1 * 96 / self.dpi.max(96) as i32);
-        let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag });
+        let lpos = (draw_pos.0 * 96 / self.dpi.max(96) as i32, draw_pos.1 * 96 / self.dpi.max(96) as i32);
+        let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag, allow_idle_play: !self.last_real });
         if let Some(s) = snd { self.play(s); }
 
         let over = GetAncestor(WindowFromPoint(ci.ptScreenPos), GA_ROOT);
@@ -481,8 +552,6 @@ impl Overlay {
         }
 
         // xoay mượt góc điểm bấm quanh chấm chuột theo hướng mặt (360° liên tục cho GPU, 8 hướng cho sprite)
-        let dt = now.saturating_sub(self.last_step).clamp(1, 100) as f32 / 1000.;
-        self.last_step = now;
         let target = if self.rt_skin.is_some() { pose.want_yaw } else { pose.dir as f32 * std::f32::consts::FRAC_PI_4 };
         let diff = (target - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         let tau = if self.rt_skin.is_some() { 0.055 } else { 0.040 };
@@ -533,18 +602,29 @@ impl Overlay {
         };
         if self.fullscreen || covered || hide_for_cursor || ci.flags.0 & CURSOR_SUPPRESSED.0 != 0 {
             self.hide();
-            let want = if self.fullscreen || use_native_ptr { Look::Native } else if covered { Look::CatCursor } else { Look::Blank };
+            let want = if self.fullscreen || use_native_ptr { Look::Native } else if covered { if self.s.chase { Look::PtrCursor } else { Look::CatCursor } } else { Look::Blank };
             self.look(want);
             return if now - self.moved < 250 { 0 } else { 50 };
         }
 
-        let target_dodge = if real { 1.0 } else { 0.0 };
+        let target_dodge = if real && !self.s.chase { 1.0 } else { 0.0 };
         let dodge_tau = if real { 0.055 } else { 0.030 };
         let dodging = if (target_dodge - self.dodge).abs() < 0.005 { self.dodge = target_dodge; false } else { self.dodge += (target_dodge - self.dodge) * (1. - (-dt / dodge_tau).exp()); true };
 
-        // Đầu liếc trước & nghiêng nhẹ kiểu tò mò bằng lò xo giảm chấn + thân mèo kéo trễ vật lý (~13px max, mũi tên vẫn khóa cứng 0ms!)
-        let look_target = if now - self.moved < 240 { (diff * 1.15).clamp(-0.72, 0.72) } else { 0.0 };
-        let roll_target = if now - self.moved < 240 { (-diff * 0.44).clamp(-0.29, 0.29) } else { 0.0 };
+        // Đầu liếc trước & nghiêng nhẹ kiểu tò mò bằng lò xo giảm chấn; ở chế độ đuổi theo khi đứng cạnh chấm Laser thì dán mắt dõi theo chấm đỏ!
+        let active_look = now - self.moved < 240 || chasing;
+        let (look_target, roll_target) = if self.s.chase && !chasing {
+            let (gx, gy) = (pos.0 as f32 - self.pet_pos.0, pos.1 as f32 - self.pet_pos.1);
+            if gx.hypot(gy) > 6.0 {
+                let gaze = gx.atan2(gy);
+                let gdiff = (gaze - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                ((gdiff * 0.72).clamp(-0.68, 0.68), (-gdiff * 0.24).clamp(-0.20, 0.20))
+            } else { (0.0, 0.0) }
+        } else if active_look {
+            ((diff * 1.15).clamp(-0.72, 0.72), (-diff * 0.44).clamp(-0.29, 0.29))
+        } else {
+            (0.0, 0.0)
+        };
         let acc_y = (look_target - self.look_yaw) * 175.0 - self.look_yaw_vel * 13.8;
         self.look_yaw_vel += acc_y * dt;
         self.look_yaw = (self.look_yaw + self.look_yaw_vel * dt).clamp(-0.78, 0.78);
@@ -560,9 +640,9 @@ impl Overlay {
         let raw_turn_rate = if turning { (diff / tau).clamp(-10.0, 10.0) } else { 0.0 };
         self.turn_rate_smooth += (raw_turn_rate - self.turn_rate_smooth) * (1.0 - (-dt / 0.045).exp());
         if self.turn_rate_smooth.abs() < 0.01 && !turning { self.turn_rate_smooth = 0.0; }
-        let speed_norm = ((step_dist * 96.0 / self.dpi.max(96) as f32) / dt / 1150.0).clamp(0.0, 1.5);
-        let max_trail = 13.0 * (self.dpi as f32 / 96.0);
-        if !real && self.dodge < 0.01 {
+        let speed_norm = ((pet_step_dist / dpi_s) / dt / 1150.0).clamp(0.0, 1.5);
+        let max_trail = 13.0 * dpi_s;
+        if !self.s.chase && !real && self.dodge < 0.01 {
             let decay = (-dt / 0.028).exp();
             self.trail.0 = (self.trail.0 - step_dx * 0.45).clamp(-max_trail, max_trail) * decay;
             self.trail.1 = (self.trail.1 - step_dy * 0.45).clamp(-max_trail, max_trail) * decay;
@@ -571,20 +651,23 @@ impl Overlay {
         }
         let trailing = self.trail.0.abs() > 0.35 || self.trail.1.abs() > 0.35;
 
-        let ptr_style = if !use_native_ptr && !real { Some(eff_ptr) } else { None };
-        let ptr_k = (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
+        let ptr_style = if !self.s.chase && !use_native_ptr && !real { Some(eff_ptr) } else { None };
+        let ptr_k = dpi_s * (self.s.pointer_size as f32 / 100.);
         // Lấy sẵn ảnh con trỏ đã thu nhỏ từ bộ đệm (không giải mã hay thu nhỏ lại ở mỗi khung hình)
         let custom_sp: Option<ScaledPointer> = if ptr_style == Some("custom") {
             self.ptr_cache.scaled(ptr_k, true).cloned()
         } else { None };
-        let (ox, oy) = if self.dodge > 0.001 {
-            let s = self.dpi as f32 / 96. * self.dodge;
+        let (ox, oy) = if self.s.chase {
+            (0, 0)
+        } else if self.dodge > 0.001 {
+            let s = dpi_s * self.dodge;
             let bx = -self.yaw.sin();
             let px = if bx.abs() < 0.25 { 34. } else { bx * 42. };
             ((px * s).round() as i32, (28. * s).round() as i32)
         } else {
             (self.trail.0.round() as i32, self.trail.1.round() as i32)
         };
+        let want_look = if use_native_ptr { Look::Native } else if self.s.chase { Look::PtrCursor } else { Look::Blank };
 
         // ---- Nhánh GPU thời gian thực (Gấu, Mèo Cam, Chinese Tom, Draco Ferret): đúng tần số quét màn hình + 360° + bước theo quãng đường ----
         if let Some(skin) = self.rt_skin {
@@ -603,7 +686,7 @@ impl Overlay {
                 // Bước chân bám quãng đường thực tế + chặn trần tần suất (walk <= 3.0, run <= 4.2 vòng/s) để chạy nhanh bật bước dài rõ nét, không rung chân nhỏ
                 let (stride_u, max_rate) = if pose.clip == "run" { (2.0, 4.2) } else { (1.05, 3.0) };
                 let stride_px = (stride_u * rig::PX * (self.rt_px as f32 / rig::F)).max(36.0);
-                let loops = (step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
+                let loops = (pet_step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
                 self.phase_ms = (self.phase_ms + loops * spec.ms as f32) % spec.ms as f32;
                 self.phase_ms
             } else {
@@ -620,18 +703,23 @@ impl Overlay {
             let hot = rt_hot_at(self.rt_px, self.yaw);
             if let Some(canvas) = &mut self.canvas {
                 let pad = canvas.pad as i32;
-                let at = POINT { x: pos.0 - (hot.0 + pad) + ox, y: pos.1 - (hot.1 + pad) + oy };
+                let at = POINT { x: draw_pos.0 - (hot.0 + pad) + ox, y: draw_pos.1 - (hot.1 + pad) + oy };
                 let ptr_hot = (hot.0 - ox, hot.1 - oy);
                 let cat_n = canvas.cat_n;
+                let (rim_c, rim_on) = crate::settings::rim_rgb(&self.s.rim_color);
+                gpu.set_appearance(crate::settings::eye_rgb(&self.s.eye_left), crate::settings::eye_rgb(&self.s.eye_right), rim_c, rim_on);
                 gpu.set_motion(speed_norm, self.turn_rate_smooth);
                 gpu.render(&pose3d, self.yaw, skin, spec.fx, t, &mut canvas.rt_buf, cat_n, true);
+                if !self.s.pet_name.is_empty() && matches!(pose.clip, "idle" | "sit") {
+                    crate::rig_gl::draw_name_tag(&mut canvas.rt_buf, cat_n, &self.s.pet_name, true);
+                }
                 canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref())));
             }
             let settling = gpu.is_settling();
             if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); }
             if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
-            self.look(if use_native_ptr { Look::Native } else { Look::Blank });
-            return if now - self.moved < 250 || turning || looking || trailing || dodging || blending || settling || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
+            self.look(want_look);
+            return if now - self.moved < 250 || chasing || turning || looking || trailing || dodging || blending || settling || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
                 else if pose.clip == "sleep" { 50 } else { 33 };
         }
 
@@ -647,7 +735,7 @@ impl Overlay {
             if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
             let (stride_u, max_rate) = if pose.clip == "run" { (2.0, 4.2) } else { (1.05, 3.0) };
             let stride_px = (stride_u * rig::PX * (sheets.px as f32 / rig::F)).max(36.0);
-            let loops = (step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
+            let loops = (pet_step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
             self.phase_ms = (self.phase_ms + loops * c.ms as f32) % c.ms as f32;
             self.phase_ms as u64
         } else {
@@ -661,7 +749,9 @@ impl Overlay {
         let frame = &frames[(i + if sheets.pack.directions == 8 { pose.dir as u32 * c.frames } else { 0 }) as usize];
         let mut fx_t = (self.phase_ms / spec.ms.max(1) as f32).clamp(0.0, 1.0);
         if pose.reverse { fx_t = 1.0 - fx_t; }
-        let has_fx = !spec.fx.is_empty() && !matches!(spec.fx, "idle" | "walk" | "sit");
+        // Chỉ vẽ hiệu ứng 2D bổ sung cho gói ảnh đơn/GIF thiếu clip (tránh vẽ đè 2 lớp lên gói sprite đầy đủ có sẵn hiệu ứng riêng)
+        let has_fx = fallback_motion && !spec.fx.is_empty() && !matches!(spec.fx, "idle" | "walk" | "sit");
+        let show_tag = !self.s.pet_name.is_empty() && matches!(pose.clip, "idle" | "sit");
         // Tạo độ nảy/nhún tự nhiên cho gói ảnh đơn (PNG/GIF) khi nhảy, chạy, bấm chuột, lăn hoặc chóng mặt
         let (bx, by) = if fallback_motion {
             let k = sheets.px as f32 / 144.0;
@@ -677,18 +767,23 @@ impl Overlay {
         } else { (0, 0) };
         let hot = sheets.hot_at(self.yaw);
         let pad = self.canvas.as_ref().map_or(0, |c| c.pad as i32);
-        let at = POINT { x: pos.0 - (hot.0 + pad) + ox + bx, y: pos.1 - (hot.1 + pad) + oy + by };
+        let at = POINT { x: draw_pos.0 - (hot.0 + pad) + ox + bx, y: draw_pos.1 - (hot.1 + pad) + oy + by };
         let ptr_hot = (hot.0 - ox - bx, hot.1 - oy - by);
         let step = c.ms as u32 / c.frames.max(1);
         let rest = (step - (t % step.max(1) as u64) as u32).clamp(4, if pose.clip == "sleep" { 100 } else { 50 });
         let dot_hot = ptr_style.map(|_| ptr_hot);
         let next = (frame as *const Frame, dot_hot, (at.x, at.y));
         if let Some(canvas) = &mut self.canvas {
-            if has_fx {
+            if has_fx || show_tag {
                 let cat_n = canvas.cat_n;
                 canvas.rt_buf.fill(0);
                 frame.draw(&mut canvas.rt_buf, cat_n);
-                crate::rig_gl::draw_fx_custom(&mut canvas.rt_buf, cat_n, spec.fx, fx_t, self.yaw, true);
+                if has_fx {
+                    crate::rig_gl::draw_fx_custom(&mut canvas.rt_buf, cat_n, spec.fx, fx_t, self.yaw, true);
+                }
+                if show_tag {
+                    crate::rig_gl::draw_name_tag(&mut canvas.rt_buf, cat_n, &self.s.pet_name, true);
+                }
                 canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp.as_ref())));
                 self.shown = None;
             } else {
@@ -702,8 +797,8 @@ impl Overlay {
         }
         if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); } // để tests/desktop.py đọc được
         if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
-        self.look(if use_native_ptr { Look::Native } else { Look::Blank }); // giữ mũi tên gốc khi tắt điểm ngắm
-        if now - self.moved < 250 || turning || trailing || dodging || has_fx || fallback_motion && matches!(pose.clip, "walk" | "run" | "hop" | "double" | "both") || step <= 40 { 0 } else { rest }
+        self.look(want_look); // giữ mũi tên gốc khi tắt điểm ngắm, hoặc con trỏ laser phần cứng khi đuổi tự do
+        if now - self.moved < 250 || chasing || turning || trailing || dodging || has_fx || fallback_motion && matches!(pose.clip, "walk" | "run" | "hop" | "double" | "both") || step <= 40 { 0 } else { rest }
     }
 
     unsafe fn hide(&mut self) { if self.visible { let _ = ShowWindow(self.hwnd, SW_HIDE); self.visible = false; self.shown = None; } }
@@ -712,6 +807,10 @@ impl Overlay {
         if want == self.look { return; }
         match want {
             Look::Blank => cursor::replace(self.blank, self.s.keep_shapes),
+            Look::PtrCursor => match self.ptr_cursor {
+                Some(c) => cursor::replace(c, self.s.keep_shapes),
+                None => cursor::restore(),
+            },
             Look::CatCursor if self.rt_skin.is_some() => match self.rt_cursor {
                 Some(c) => cursor::replace(c, self.s.keep_shapes),
                 None => cursor::restore(),
@@ -765,6 +864,7 @@ impl Drop for Overlay {
             if !self.hwnd.is_invalid() { let _ = DestroyWindow(self.hwnd); }
             if let Some(h) = self.timer.take() { let _ = CloseHandle(h); }
             if let Some(c) = self.rt_cursor.take() { let _ = DestroyCursor(c); }
+            if let Some(c) = self.ptr_cursor.take() { let _ = DestroyCursor(c); }
             if !self.blank.is_invalid() { let _ = DestroyCursor(self.blank); }
         }
     }

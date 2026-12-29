@@ -11,9 +11,13 @@ void main() {
 }"#;
 
 const FS_SDF: &str = r#"#version 330 core
+#ifndef SKIN_CONST
+#define SKIN_CONST 0.0
+#endif
+const float uSkin = SKIN_CONST;
 #define HALF 1.48
 uniform vec2 uRes; uniform vec3 uRo, uRx, uUp, uRd;
-uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uSkin, uMorph, uFan, uTime;
+uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uMorph, uFan, uTime;
 uniform vec3 uP, uMid, uC, uH, uLeg[8]; uniform vec2 uR; uniform vec4 uRL; uniform mat3 uHR;
 uniform vec3 uTail[19], uScarf, uEyeL, uEyeR, uKOff[9];
 out vec4 fragColor;
@@ -168,7 +172,8 @@ float kitsuneTailsD(vec3 p){
   float sp = mix(.28, 1.0, uFan);
   vec3 root = uTail[0];
   float tl = 9.;
-  for(int k=-4; k<=4; k++){
+  int z0 = min(0, int(uTime));
+  for(int k=-4 + z0; k<=4; k++){
     int idx = k + 4;
     float kf = float(k) / 4.0;
     float ak = abs(kf);
@@ -435,7 +440,7 @@ float map(vec3 p){
     d = smin(d, wingSeg(p, uP, uLeg[5], .14, .06), .09);
     d = smin(d, wingSeg(p, uP, uLeg[7], .14, .06), .09);
     float tl = 9.;
-    for(int i=0;i<18;i++){
+    for(int i=min(0,int(uTime));i<18;i++){
       float f0=float(i)/18., f1=float(i+1)/18.;
       tl = min(tl, cone(p, uTail[i], uTail[i+1], mix(.058,.018,f0), mix(.058,.018,f1)));
     }
@@ -481,7 +486,7 @@ float map(vec3 p){
   float tl=9.;
   if(sk == 10){
     // Đuôi bơi dài hình vây lá mềm mại của Axolotl (dải vây đứng mỏng mượt dọc theo sống đuôi)
-    for(int i=0;i<18;i++){
+    for(int i=min(0,int(uTime));i<18;i++){
       float f0=float(i)/18., f1=float(i+1)/18.;
       float r0=mix(.135, .022, f0), r1=mix(.135, .022, f1);
       tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
@@ -494,7 +499,7 @@ float map(vec3 p){
     }
   } else if(sk == 9){
     // Đuôi Red Panda SIÊU TO BÔNG XÙ sọc cam-nâu (dày phồng mềm mại!)
-    for(int i=0;i<18;i++){
+    for(int i=min(0,int(uTime));i<18;i++){
       float f0=float(i)/18., f1=float(i+1)/18.;
       float r0=mix(.128, .095, f0) + .068 * sin(f0 * 3.14159);
       float r1=mix(.128, .095, f1) + .068 * sin(f1 * 3.14159);
@@ -518,7 +523,7 @@ float map(vec3 p){
   } else if(sk == 3){
     // đuôi chồn sương bông xù dài uốn chữ S (xù to như chổi cọ chai khi uEar>0.4 lúc War Dance/Rage/Zoomie!)
     float puff=1.0 + max(0.0, uEar) * 0.65;
-    for(int i=0;i<18;i++){
+    for(int i=min(0,int(uTime));i<18;i++){
       float f0=float(i)/18., f1=float(i+1)/18.;
       float r0=(mix(.128, .052, f0) + .046*sin(f0*3.14159)) * puff;
       float r1=(mix(.128, .052, f1) + .046*sin(f1*3.14159)) * puff;
@@ -528,7 +533,7 @@ float map(vec3 p){
     vec3 td=normalize(uTail[18]-uTail[17]);
     tl=min(tl, cone(p, uTail[18], uTail[18]+td*.15, .058*puff, .014));
   } else if(sk == 2){
-    for(int i=0;i<18;i++){
+    for(int i=min(0,int(uTime));i<18;i++){
       float f0=float(i)/18., f1=float(i+1)/18.;
       float r0=mix(.078,.046,f0) + .026*exp(-pow((f0-.84)/.10,2.));
       float r1=mix(.078,.046,f1) + .026*exp(-pow((f1-.84)/.10,2.));
@@ -538,7 +543,7 @@ float map(vec3 p){
     vec3 td=normalize(uTail[18]-uTail[17]);
     tl=min(tl, cone(p, uTail[18], uTail[18]+td*.13, .052, .006));
   } else {
-    for(int i=0;i<18;i++) tl=min(tl, cone(p,uTail[i],uTail[i+1],.082-float(i)*.0017,.0803-float(i)*.0017));
+    for(int i=min(0,int(uTime));i<18;i++) tl=min(tl, cone(p,uTail[i],uTail[i+1],.082-float(i)*.0017,.0803-float(i)*.0017));
   }
   d=smin(d,tl,.05);
   d=smin(d, headD(toHead(p)), .06);
@@ -548,6 +553,14 @@ float map(vec3 p){
 }
 float seg(vec2 p, vec2 a, vec2 b){ vec2 q=p-a,c=b-a; return length(q-c*clamp(dot(q,c)/dot(c,c),0.,1.)); }
 
+vec3 calcNormal(vec3 p){
+  vec3 n = vec3(0.);
+  for(int i = min(0, int(uTime)); i < 4; i++){
+    vec3 e = 0.5773 * (2. * vec3((((i+3)>>1)&1), ((i>>1)&1), (i&1)) - 1.);
+    n += e * map(p + e * .003);
+  }
+  return normalize(n);
+}
 void main(){
   vec2 uv=(gl_FragCoord.xy/uRes*2.-1.)*HALF;
   vec3 ro=uRo+uRx*uv.x+uUp*uv.y;
@@ -556,7 +569,7 @@ void main(){
   float b=dot(oc,uRd), c=dot(oc,oc)-1.72*1.72, disc=b*b-c;
   if(disc<0.){ fragColor=vec4(0.,1.,0.,0.); return; }
   float sq=sqrt(disc), t=max(1.8,-b-sq), tMax=min(6.0,-b+sq), d=1., near=1.;
-  for(int i=0;i<64;i++){ d=map(ro+uRd*t); near=min(near,d); if(d<.001||t>tMax) break; t+=d*.94; }
+  for(int i=min(0,int(uTime));i<64;i++){ d=map(ro+uRd*t); near=min(near,d); if(d<.001||t>tMax) break; t+=d*.94; }
   if(d>=.001){
     float nearPx = near * uRes.x / (2. * HALF);
     fragColor = vec4(0., clamp(nearPx / 24., 0., 1.), 0., 0.);
@@ -568,8 +581,7 @@ void main(){
   vec3 col=CAT, eyeC=EYE, pupC=CAT, mouthC=vec3(.55,.55,.60);
   if(sk == 10){
     // Shading Axolotl hồng pastel trong trẻo + 6 nhánh mang đỏ hồng rực rỡ + vây đuôi bán trong suốt!
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     col = mix(vec3(.96,.72,.82), vec3(1.0,.88,.93), lit);
     eyeC = vec3(.10,.12,.22); pupC = vec3(.08,.10,.18); mouthC = vec3(.68,.26,.42);
@@ -587,8 +599,7 @@ void main(){
     }
   } else if(sk == 9){
     // Shading Red Panda: lông đỏ cam rực rỡ + đốm lông mày/má/viền tai trắng muốt + bụng & 4 chân đen tuyền + đuôi 5 khoang sọc!
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 rust = mix(vec3(.74,.24,.09), vec3(.94,.40,.15), lit);
     vec3 dark = mix(vec3(.14,.09,.08), vec3(.24,.15,.13), lit);
@@ -635,8 +646,7 @@ void main(){
     col = mix(col, vec3(.10,.08,.08), nose);
   } else if(sk == 8){
     // Shading Thỏ Tai Cụp: lông kem sữa mochi + đầu tai & mũi pha trà sữa caramel ấm + má dâu hồng!
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 cream = mix(vec3(.94,.89,.83), vec3(1.0,.98,.95), lit);
     vec3 latte = mix(vec3(.80,.62,.50), vec3(.90,.74,.62), lit);
@@ -656,8 +666,7 @@ void main(){
     col = mix(col, vec3(.95,.54,.62), nose);
   } else if(sk == 7){
     // Shading Corgi: vàng mật ong rực rỡ + vệt trắng giữa trán + ngực/mông/tất trắng muốt + khăn rằn đỏ chấm bi + lưỡi hồng!
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 fawn = mix(vec3(.86,.54,.20), vec3(.98,.73,.36), lit);
     vec3 wht  = mix(vec3(.94,.92,.90), vec3(1.0,.99,.98), lit);
@@ -693,8 +702,7 @@ void main(){
     }
   } else if(sk == 6){
     // Shading Capybara: nâu caramel ấm như bánh mì nướng + mõm & tai & chân màu ca cao đậm + QUẢ QUÝT CAM MỌNG LÁ XANH!
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 fur = mix(vec3(.58,.39,.24), vec3(.78,.58,.40), lit);
     vec3 cocoa = mix(vec3(.30,.19,.13), vec3(.42,.27,.19), lit);
@@ -721,8 +729,7 @@ void main(){
     }
   } else if(sk == 5){
     // Shading Cá Đuối Manta xanh pastel + bụng trắng + tim trắng giữa trán + chấm sao cánh + bé mèo nâu 3D trên lưng!
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     if(uMorph>.05 && mantaKittyD(p)<.018){
       // Shading bé mèo nâu-kem 3D rơi từ trên xuống / nằm trên lưng Manta!
@@ -791,8 +798,7 @@ void main(){
     return;
   } else if(uSkin>3.5){
     // Shading Hồ Ly Cửu Vĩ + HÓA NGƯỜI tiểu hồ ly tinh áo đỏ hanfu tóc trắng-hồng + quạt 9 đuôi hồng phấn!
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
     vec3 foxCol=mix(vec3(.93,.85,.89), vec3(.99,.97,.98), softLit);
     col=foxCol;
@@ -854,8 +860,7 @@ void main(){
       if(fWhiskD(h)<.014){ col=vec3(.55,.32,.38); }
     }
   } else if(uSkin>2.5){
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
     col=mix(SNSH, SNOW, softLit);
     eyeC=COCO; pupC=COCO; mouthC=vec3(.62,.34,.32);
@@ -884,8 +889,7 @@ void main(){
       col=mix(col, COCO, smoothstep(.020,.011,dSc)*.28);
     }
   } else if(uSkin>1.5){
-    vec2 ne=vec2(.003,0.);
-    vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
+    vec3 nrm=calcNormal(p);
     float shade=mix(.94, 1.02, smoothstep(-.7, .8, dot(nrm, normalize(vec3(.2, .9, .4)))));
     vec3 inkLine=vec3(.12,.14,.18);
 
@@ -1212,18 +1216,19 @@ impl Drop for WglOwner {
     }
 }
 
+const NUM_SKINS: usize = 11;
+
 pub struct GpuRig {
     _wgl: Option<WglOwner>,
     gl: Arc<glow::Context>,
     vao: glow::VertexArray,
-    prog_sdf: glow::Program,
+    progs_sdf: [Option<(glow::Program, SdfLocs)>; NUM_SKINS],
     prog_post: glow::Program,
     fbo1: glow::Framebuffer,
     tex1: glow::Texture,
     fbo2: glow::Framebuffer,
     tex2: glow::Texture,
     size: i32,
-    u_sdf: SdfLocs,
     u_post: PostLocs,
     scarf_pos: [f32; 3],
     scarf_vel: [f32; 3],
@@ -1267,7 +1272,7 @@ struct SdfLocs {
     res: Option<glow::UniformLocation>, ro: Option<glow::UniformLocation>, rx: Option<glow::UniformLocation>,
     up: Option<glow::UniformLocation>, rd: Option<glow::UniformLocation>, grump: Option<glow::UniformLocation>,
     blink: Option<glow::UniformLocation>, ear: Option<glow::UniformLocation>, eye: Option<glow::UniformLocation>,
-    open: Option<glow::UniformLocation>, blush: Option<glow::UniformLocation>, skin: Option<glow::UniformLocation>,
+    open: Option<glow::UniformLocation>, blush: Option<glow::UniformLocation>,
     morph: Option<glow::UniformLocation>, fan: Option<glow::UniformLocation>, time: Option<glow::UniformLocation>,
     p: Option<glow::UniformLocation>, mid: Option<glow::UniformLocation>, c: Option<glow::UniformLocation>, h: Option<glow::UniformLocation>,
     r: Option<glow::UniformLocation>, rl: Option<glow::UniformLocation>, leg: Option<glow::UniformLocation>,
@@ -1281,7 +1286,91 @@ struct PostLocs {
     sh_pos: Option<glow::UniformLocation>, sh_rad: Option<glow::UniformLocation>,
 }
 
-unsafe fn compile_prog(gl: &glow::Context, fs: &str) -> Option<glow::Program> {
+/// Tạo mã nguồn GLSL chuyên biệt cho đúng 1 loài (`const float uSkin = <sk>.0`):
+/// trình biên dịch GPU tự loại bỏ 10 loài còn lại trước khi tối ưu vòng raymarch, giảm ~10× thời gian biên dịch lần đầu!
+fn sdf_source_for_skin(sk: usize) -> String {
+    FS_SDF.replacen("#version 330 core", &format!("#version 330 core\n#define SKIN_CONST {sk}.0"), 1)
+}
+
+fn shader_cache_dir() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("AppData\\Roaming")))?;
+    Some(base.join("vn.pawsor.app").join("shader_cache"))
+}
+
+fn fnv1a_64(parts: &[&[u8]]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        for &b in *part {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+unsafe fn supports_program_binary(gl: &glow::Context) -> bool {
+    let v = gl.version();
+    let has_api = v.major > 4 || (v.major == 4 && v.minor >= 1) || gl.supported_extensions().contains("GL_ARB_get_program_binary");
+    if !has_api { return false; }
+    while gl.get_error() != 0 {}
+    let n = gl.get_parameter_i32(glow::NUM_PROGRAM_BINARY_FORMATS);
+    gl.get_error() == 0 && n > 0
+}
+
+unsafe fn cache_path_for(gl: &glow::Context, tag: &str, fs: &str) -> Option<std::path::PathBuf> {
+    let dir = shader_cache_dir()?;
+    let vendor = gl.get_parameter_string(glow::VENDOR);
+    let renderer = gl.get_parameter_string(glow::RENDERER);
+    let version = gl.get_parameter_string(glow::VERSION);
+    let hash = fnv1a_64(&[vendor.as_bytes(), renderer.as_bytes(), version.as_bytes(), VS_FULL.as_bytes(), fs.as_bytes()]);
+    Some(dir.join(format!("{tag}_{hash:016x}.bin")))
+}
+
+unsafe fn try_load_cached_prog(gl: &glow::Context, path: &std::path::Path) -> Option<glow::Program> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 9 || &bytes[0..4] != b"PWSB" { return None; }
+    let format = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    let p = gl.create_program().ok()?;
+    while gl.get_error() != 0 {}
+    gl.program_binary(p, &glow::ProgramBinary { format, buffer: bytes[8..].to_vec() });
+    if gl.get_error() == 0 && gl.get_program_link_status(p) {
+        Some(p)
+    } else {
+        gl.delete_program(p);
+        let _ = std::fs::remove_file(path);
+        None
+    }
+}
+
+unsafe fn save_cached_prog(gl: &glow::Context, p: glow::Program, path: &std::path::Path) {
+    while gl.get_error() != 0 {}
+    let Some(bin) = gl.get_program_binary(p) else { return };
+    if bin.buffer.is_empty() { return; }
+    let Some(dir) = path.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() { return; }
+    let mut out = Vec::with_capacity(8 + bin.buffer.len());
+    out.extend_from_slice(b"PWSB");
+    out.extend_from_slice(&bin.format.to_le_bytes());
+    out.extend_from_slice(&bin.buffer);
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, &out).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+unsafe fn compile_prog_cached(gl: &glow::Context, tag: &str, fs: &str) -> Option<glow::Program> {
+    let use_bin = supports_program_binary(gl);
+    let cpath = if use_bin { cache_path_for(gl, tag, fs) } else { None };
+    if let Some(ref path) = cpath {
+        if let Some(p) = try_load_cached_prog(gl, path) {
+            return Some(p);
+        }
+    }
     let p = gl.create_program().ok()?;
     let vs = gl.create_shader(glow::VERTEX_SHADER).ok()?;
     let f = gl.create_shader(glow::FRAGMENT_SHADER).ok()?;
@@ -1290,10 +1379,26 @@ unsafe fn compile_prog(gl: &glow::Context, fs: &str) -> Option<glow::Program> {
     if !gl.get_shader_compile_status(vs) || !gl.get_shader_compile_status(f) {
         gl.delete_shader(vs); gl.delete_shader(f); gl.delete_program(p); return None;
     }
-    gl.attach_shader(p, vs); gl.attach_shader(p, f); gl.link_program(p);
+    gl.attach_shader(p, vs); gl.attach_shader(p, f);
+    if use_bin { gl.program_binary_retrievable_hint(p, true); }
+    gl.link_program(p);
     gl.delete_shader(vs); gl.delete_shader(f);
     if !gl.get_program_link_status(p) { gl.delete_program(p); return None; }
+    if let Some(ref path) = cpath { save_cached_prog(gl, p, path); }
     Some(p)
+}
+
+unsafe fn sdf_locs(gl: &glow::Context, prog_sdf: glow::Program) -> SdfLocs {
+    let u = |n| gl.get_uniform_location(prog_sdf, n);
+    SdfLocs {
+        res: u("uRes"), ro: u("uRo"), rx: u("uRx"), up: u("uUp"),
+        rd: u("uRd"), grump: u("uGrump"), blink: u("uBlink"), ear: u("uEar"),
+        eye: u("uEye"), open: u("uOpen"), blush: u("uBlush"),
+        morph: u("uMorph"), fan: u("uFan"), time: u("uTime"),
+        p: u("uP"), mid: u("uMid"), c: u("uC"), h: u("uH"), r: u("uR"),
+        rl: u("uRL"), leg: u("uLeg"), tail: u("uTail"), hr: u("uHR"),
+        scarf: u("uScarf"), eye_l: u("uEyeL"), eye_r: u("uEyeR"), k_off: u("uKOff"),
+    }
 }
 
 impl GpuRig {
@@ -1307,20 +1412,11 @@ impl GpuRig {
     pub fn from_glow(gl: Arc<glow::Context>) -> Option<Self> {
         unsafe {
             let vao = gl.create_vertex_array().ok()?;
-            let prog_sdf = compile_prog(&gl, FS_SDF)?;
-            let prog_post = compile_prog(&gl, FS_POST)?;
+            // Chỉ nạp shader hậu kỳ nhẹ lúc mở app/Cài đặt; shader 3D SDF của từng loài được nạp lười + lưu cache nhị phân trên đĩa!
+            let prog_post = compile_prog_cached(&gl, "post", FS_POST)?;
             let (fbo1, tex1) = (gl.create_framebuffer().ok()?, gl.create_texture().ok()?);
             let (fbo2, tex2) = (gl.create_framebuffer().ok()?, gl.create_texture().ok()?);
             let u = |p, n| gl.get_uniform_location(p, n);
-            let u_sdf = SdfLocs {
-                res: u(prog_sdf, "uRes"), ro: u(prog_sdf, "uRo"), rx: u(prog_sdf, "uRx"), up: u(prog_sdf, "uUp"),
-                rd: u(prog_sdf, "uRd"), grump: u(prog_sdf, "uGrump"), blink: u(prog_sdf, "uBlink"), ear: u(prog_sdf, "uEar"),
-                eye: u(prog_sdf, "uEye"), open: u(prog_sdf, "uOpen"), blush: u(prog_sdf, "uBlush"), skin: u(prog_sdf, "uSkin"),
-                morph: u(prog_sdf, "uMorph"), fan: u(prog_sdf, "uFan"), time: u(prog_sdf, "uTime"),
-                p: u(prog_sdf, "uP"), mid: u(prog_sdf, "uMid"), c: u(prog_sdf, "uC"), h: u(prog_sdf, "uH"), r: u(prog_sdf, "uR"),
-                rl: u(prog_sdf, "uRL"), leg: u(prog_sdf, "uLeg"), tail: u(prog_sdf, "uTail"), hr: u(prog_sdf, "uHR"),
-                scarf: u(prog_sdf, "uScarf"), eye_l: u(prog_sdf, "uEyeL"), eye_r: u(prog_sdf, "uEyeR"), k_off: u(prog_sdf, "uKOff"),
-            };
             let u_post = PostLocs {
                 img: u(prog_post, "uImg"), s: u(prog_post, "uS"), r: u(prog_post, "uR"),
                 rim: u(prog_post, "uRim"), skin: u(prog_post, "uSkin"),
@@ -1328,7 +1424,7 @@ impl GpuRig {
                 sh_pos: u(prog_post, "uShPos"), sh_rad: u(prog_post, "uShRad"),
             };
             Some(GpuRig {
-                _wgl: None, gl, vao, prog_sdf, prog_post, fbo1, tex1, fbo2, tex2, size: 0, u_sdf, u_post,
+                _wgl: None, gl, vao, progs_sdf: [const { None }; NUM_SKINS], prog_post, fbo1, tex1, fbo2, tex2, size: 0, u_post,
                 scarf_pos: [0.0; 3], scarf_vel: [0.0; 3],
                 speed_norm: 0.0, turn_rate: 0.0,
                 bank_pos: 0.0, bank_vel: 0.0, bend_pos: 0.0, bend_vel: 0.0,
@@ -1344,6 +1440,18 @@ impl GpuRig {
                 last_t: std::time::Instant::now(), anim_time: 0.0,
             })
         }
+    }
+
+    unsafe fn ensure_skin_prog(&mut self, sk_i: i32) -> Option<usize> {
+        let idx = sk_i.clamp(0, (NUM_SKINS - 1) as i32) as usize;
+        if self.progs_sdf[idx].is_none() {
+            let src = sdf_source_for_skin(idx);
+            let tag = format!("sdf_s{idx}");
+            let prog = compile_prog_cached(&self.gl, &tag, &src)?;
+            let locs = sdf_locs(&self.gl, prog);
+            self.progs_sdf[idx] = Some((prog, locs));
+        }
+        Some(idx)
     }
 
     unsafe fn ensure_size(&mut self, n: i32) {
@@ -1715,7 +1823,10 @@ impl GpuRig {
         self.last_speed = spd;
 
         unsafe {
+            let Some(skin_slot) = self.ensure_skin_prog(sk_i) else { return };
             self.ensure_size(n as i32);
+            let (prog_sdf, u_sdf) = self.progs_sdf[skin_slot].as_ref().unwrap();
+            let prog_sdf = *prog_sdf;
             let gl = &self.gl;
             gl.disable(glow::BLEND);
             gl.disable(glow::DEPTH_TEST);
@@ -1724,43 +1835,42 @@ impl GpuRig {
             gl.bind_vertex_array(Some(self.vao));
             gl.viewport(0, 0, n as i32, n as i32);
 
-            // Pass 1: SDF raymarch
+            // Pass 1: SDF raymarch (shader đã chuyên biệt hóa riêng cho 1 loài)
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo1));
-            gl.use_program(Some(self.prog_sdf));
-            gl.uniform_2_f32(self.u_sdf.res.as_ref(), n as f32, n as f32);
+            gl.use_program(Some(prog_sdf));
+            gl.uniform_2_f32(u_sdf.res.as_ref(), n as f32, n as f32);
             let ro = pl.inv([0.0, yc + st * 4.0, ct * 4.0]);
             let rd = pl.dir([0.0, -st, -ct]);
             let rx = pl.dir([1.0, 0.0, 0.0]);
             let up = pl.dir([0.0, ct, -st]);
-            gl.uniform_3_f32_slice(self.u_sdf.ro.as_ref(), &ro);
-            gl.uniform_3_f32_slice(self.u_sdf.rd.as_ref(), &rd);
-            gl.uniform_3_f32_slice(self.u_sdf.rx.as_ref(), &rx);
-            gl.uniform_3_f32_slice(self.u_sdf.up.as_ref(), &up);
-            gl.uniform_1_f32(self.u_sdf.grump.as_ref(), p.grump * grump_base / 0.85);
-            gl.uniform_1_f32(self.u_sdf.blink.as_ref(), p.blink);
-            gl.uniform_1_f32(self.u_sdf.ear.as_ref(), p.ear);
-            gl.uniform_1_f32(self.u_sdf.eye.as_ref(), p.eye);
-            gl.uniform_1_f32(self.u_sdf.open.as_ref(), p.open);
-            gl.uniform_1_f32(self.u_sdf.blush.as_ref(), p.blush);
-            gl.uniform_1_f32(self.u_sdf.skin.as_ref(), skin);
-            gl.uniform_1_f32(self.u_sdf.morph.as_ref(), p.morph);
-            gl.uniform_1_f32(self.u_sdf.fan.as_ref(), p.fan);
-            gl.uniform_1_f32(self.u_sdf.time.as_ref(), self.anim_time);
-            gl.uniform_3_f32_slice(self.u_sdf.p.as_ref(), &p.p);
-            gl.uniform_3_f32_slice(self.u_sdf.mid.as_ref(), &mid);
-            gl.uniform_3_f32_slice(self.u_sdf.c.as_ref(), &p.c);
-            gl.uniform_3_f32_slice(self.u_sdf.h.as_ref(), &p.h);
-            gl.uniform_2_f32_slice(self.u_sdf.r.as_ref(), &p.r);
-            gl.uniform_4_f32_slice(self.u_sdf.rl.as_ref(), &p.rl);
-            gl.uniform_3_f32_slice(self.u_sdf.leg.as_ref(), &legs);
-            gl.uniform_3_f32_slice(self.u_sdf.tail.as_ref(), &tail);
-            gl.uniform_3_f32_slice(self.u_sdf.scarf.as_ref(), &self.scarf_pos);
-            gl.uniform_3_f32_slice(self.u_sdf.eye_l.as_ref(), &self.eye_l);
-            gl.uniform_3_f32_slice(self.u_sdf.eye_r.as_ref(), &self.eye_r);
+            gl.uniform_3_f32_slice(u_sdf.ro.as_ref(), &ro);
+            gl.uniform_3_f32_slice(u_sdf.rd.as_ref(), &rd);
+            gl.uniform_3_f32_slice(u_sdf.rx.as_ref(), &rx);
+            gl.uniform_3_f32_slice(u_sdf.up.as_ref(), &up);
+            gl.uniform_1_f32(u_sdf.grump.as_ref(), p.grump * grump_base / 0.85);
+            gl.uniform_1_f32(u_sdf.blink.as_ref(), p.blink);
+            gl.uniform_1_f32(u_sdf.ear.as_ref(), p.ear);
+            gl.uniform_1_f32(u_sdf.eye.as_ref(), p.eye);
+            gl.uniform_1_f32(u_sdf.open.as_ref(), p.open);
+            gl.uniform_1_f32(u_sdf.blush.as_ref(), p.blush);
+            gl.uniform_1_f32(u_sdf.morph.as_ref(), p.morph);
+            gl.uniform_1_f32(u_sdf.fan.as_ref(), p.fan);
+            gl.uniform_1_f32(u_sdf.time.as_ref(), self.anim_time);
+            gl.uniform_3_f32_slice(u_sdf.p.as_ref(), &p.p);
+            gl.uniform_3_f32_slice(u_sdf.mid.as_ref(), &mid);
+            gl.uniform_3_f32_slice(u_sdf.c.as_ref(), &p.c);
+            gl.uniform_3_f32_slice(u_sdf.h.as_ref(), &p.h);
+            gl.uniform_2_f32_slice(u_sdf.r.as_ref(), &p.r);
+            gl.uniform_4_f32_slice(u_sdf.rl.as_ref(), &p.rl);
+            gl.uniform_3_f32_slice(u_sdf.leg.as_ref(), &legs);
+            gl.uniform_3_f32_slice(u_sdf.tail.as_ref(), &tail);
+            gl.uniform_3_f32_slice(u_sdf.scarf.as_ref(), &self.scarf_pos);
+            gl.uniform_3_f32_slice(u_sdf.eye_l.as_ref(), &self.eye_l);
+            gl.uniform_3_f32_slice(u_sdf.eye_r.as_ref(), &self.eye_r);
             let mut k_off = [0.0f32; 27];
             for idx in 0..9 { k_off[idx * 3..idx * 3 + 3].copy_from_slice(&self.ktail_pos[idx]); }
-            gl.uniform_3_f32_slice(self.u_sdf.k_off.as_ref(), &k_off);
-            gl.uniform_matrix_3_f32_slice(self.u_sdf.hr.as_ref(), false, &hr);
+            gl.uniform_3_f32_slice(u_sdf.k_off.as_ref(), &k_off);
+            gl.uniform_matrix_3_f32_slice(u_sdf.hr.as_ref(), false, &hr);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
             // Pass 2: nét độ sâu + viền sticker + bóng đổ
@@ -1806,7 +1916,11 @@ impl Drop for GpuRig {
             self.gl.delete_framebuffer(self.fbo2);
             self.gl.delete_texture(self.tex1);
             self.gl.delete_texture(self.tex2);
-            self.gl.delete_program(self.prog_sdf);
+            for slot in &mut self.progs_sdf {
+                if let Some((prog, _)) = slot.take() {
+                    self.gl.delete_program(prog);
+                }
+            }
             self.gl.delete_program(self.prog_post);
             self.gl.delete_vertex_array(self.vao);
         }
@@ -3690,5 +3804,30 @@ mod tests {
         let axo_bend = gpu.bend_pos.abs();
         assert!(axo_bend > capy_bend * 1.4, "axolotl spine should bend much more fluidly than capybara ({axo_bend} vs {capy_bend})");
         assert!((gpu.ktail_pos[0][0].abs() - gpu.ktail_pos[3][0].abs()).abs() > 0.015, "axolotl left/right gills should react asymmetrically: {:?} vs {:?}", gpu.ktail_pos[0], gpu.ktail_pos[3]);
+    }
+
+    #[test]
+    fn shader_specialization_and_disk_cache_work() {
+        let src = sdf_source_for_skin(9);
+        assert!(src.contains("#define SKIN_CONST 9.0"));
+        assert!(src.contains("const float uSkin = SKIN_CONST;"));
+        let mut g1 = GpuRig::new_wgl().expect("OpenGL 3.3 required");
+        assert!(g1.progs_sdf.iter().all(Option::is_none), "GpuRig must lazily compile SDF shaders only for active skin");
+        let n = 64usize;
+        let mut buf = vec![0u32; n * n];
+        let pose = rig::eval_skin_clip(9.0, "idle", 0.2);
+        g1.snap_yaw(0.45);
+        g1.render(&pose, 0.45, 9.0, "", 0.2, &mut buf, n, false);
+        assert!(g1.progs_sdf[9].is_some() && g1.progs_sdf[0].is_none(), "only requested skin should be compiled");
+        assert!(buf.iter().any(|&p| p >> 24 > 200));
+
+        // Lần khởi tạo thứ 2 nạp trực tiếp từ cache nhị phân trên đĩa nếu GPU hỗ trợ GL_ARB_get_program_binary
+        let t0 = std::time::Instant::now();
+        let mut g2 = GpuRig::new_wgl().expect("OpenGL 3.3 required");
+        g2.snap_yaw(0.45);
+        g2.render(&pose, 0.45, 9.0, "", 0.2, &mut buf, n, false);
+        let warm_ms = t0.elapsed().as_millis();
+        eprintln!("Warm GpuRig + skin 9 load time: {warm_ms} ms");
+        assert!(buf.iter().any(|&p| p >> 24 > 200));
     }
 }

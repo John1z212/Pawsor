@@ -90,10 +90,14 @@ fn setup_style(ctx: &egui::Context) {
         ("segoe", "segoeui.ttf"),
         ("segoe_semi", "seguisb.ttf"),
         ("segoe_bold", "segoeuib.ttf"),
-        ("arial", "arial.ttf"),
     ] {
         if let Ok(bytes) = fs::read(win_fonts.join(file)) {
             fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+        }
+    }
+    if !fonts.font_data.contains_key("segoe") {
+        if let Ok(bytes) = fs::read(win_fonts.join("arial.ttf")) {
+            fonts.font_data.insert("arial".into(), Arc::new(FontData::from_owned(bytes)));
         }
     }
     let reg = if fonts.font_data.contains_key("segoe") { "segoe" } else if fonts.font_data.contains_key("arial") { "arial" } else { "" };
@@ -183,9 +187,12 @@ impl AppUi {
             settings.pointer = "cat".into();
         }
         ptr_cache.set(loaded_ptr);
-        // Tự động kiểm tra bản mới ngầm 1 lần khi mở Cài đặt (không làm đơ UI, không báo lỗi nếu offline)
+        // Tự động kiểm tra bản mới ngầm sau 2.5 giây để không tranh CPU với lúc mở cửa sổ Cài đặt
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || { let _ = tx.send(crate::updater::fetch_latest_release()); });
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(2500));
+            let _ = tx.send(crate::updater::fetch_latest_release());
+        });
         AppUi {
             dir, settings, models, hotkey_ok, dir_idx: 7, preview_yaw: 7.0 * std::f32::consts::FRAC_PI_4,
             clip: "idle".into(), clip_from: Instant::now(), gpu, blender: PoseBlender::new(),

@@ -12,8 +12,10 @@ mod ui;
 mod updater;
 
 use settings::Settings;
-use std::{cell::RefCell, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Child, Command}, sync::atomic::Ordering};
+use std::{cell::RefCell, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Child, Command}, sync::atomic::{AtomicBool, Ordering}};
 use windows::{core::*, Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Registry::*, Threading::{CreateMutexW, CREATE_NO_WINDOW}}, UI::{Shell::*, WindowsAndMessaging::*}}};
+
+static LEGACY_TASK_CLEANED: AtomicBool = AtomicBool::new(false);
 
 pub const WM_OPEN_SETTINGS: u32 = WM_APP + 1;
 pub const WM_RELOAD: u32 = WM_APP + 2;
@@ -37,8 +39,12 @@ pub fn autostart(on: bool) -> Result<()> {
     const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
     unsafe {
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Gau")); // dọn khóa cũ nếu có
-        // Luôn dọn Task Scheduler cũ để chỉ tồn tại đúng 1 nơi tự khởi động duy nhất
-        let _ = Command::new("schtasks").args(["/Delete", "/TN", "Pawsor", "/F"]).creation_flags(CREATE_NO_WINDOW.0).output();
+        // Dọn Task Scheduler cũ trên luồng nền (chỉ 1 lần mỗi phiên) để KHÔNG bao giờ chặn luồng chính lúc khởi động Windows!
+        if !LEGACY_TASK_CLEANED.swap(true, Ordering::Relaxed) {
+            std::thread::spawn(|| {
+                let _ = Command::new("schtasks").args(["/Delete", "/TN", "Pawsor", "/F"]).creation_flags(CREATE_NO_WINDOW.0).output();
+            });
+        }
         if !on {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Pawsor"));
             return Ok(());
@@ -270,8 +276,8 @@ fn main() {
         });
 
         let mut d = Daemon { hwnd, dir, settings, last_autostart: None, model_name: "Gấu".into(), cat: Some(cat), ui_proc: None, taskbar_msg };
-        d.sync(false);
         d.add_tray();
+        d.sync(false);
         if !is_autostart { d.open_settings(); }
         DAEMON.with(|slot| *slot.borrow_mut() = Some(d));
 

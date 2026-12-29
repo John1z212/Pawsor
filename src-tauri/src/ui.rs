@@ -163,7 +163,6 @@ struct AppUi {
     upd_rx: Option<std::sync::mpsc::Receiver<Option<crate::updater::ReleaseInfo>>>,
     dl_rx: Option<std::sync::mpsc::Receiver<std::result::Result<crate::updater::PreparedUpdate, String>>>,
     upd_auto: bool,
-    upd_dismissed: bool,
 }
 
 enum UpdateState {
@@ -222,7 +221,7 @@ impl AppUi {
             sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX, String::new(), 0, 0),
             preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), icon_rx: Some(irx), self_hwnd: HWND::default(), confirm_del: None, error: None,
             last_mtime, last_poll: Instant::now(), last_preview: Instant::now() - Duration::from_secs(1), sfx_buf: None,
-            upd_state: UpdateState::Idle, upd_rx: Some(rx), dl_rx: None, upd_auto: true, upd_dismissed: false,
+            upd_state: if check_now { UpdateState::Checking } else { UpdateState::Idle }, upd_rx: Some(rx), dl_rx: None, upd_auto: !check_now,
         }
     }
 
@@ -236,10 +235,7 @@ impl AppUi {
                 self.upd_state = match res {
                     Some(rel) => {
                         if crate::updater::is_newer_version(&rel.tag, cur_v) {
-                            self.upd_dismissed = false;
                             UpdateState::Available(rel)
-                        } else if was_auto {
-                            UpdateState::Idle
                         } else {
                             UpdateState::UpToDate
                         }
@@ -282,7 +278,6 @@ impl AppUi {
         if matches!(self.upd_state, UpdateState::Downloading(_)) { return; }
         let url = rel.url.clone();
         let vi = self.settings.lang == "vi";
-        self.upd_dismissed = false;
         self.upd_state = UpdateState::Downloading(rel);
         let (tx, rx) = std::sync::mpsc::channel();
         self.dl_rx = Some(rx);
@@ -702,88 +697,102 @@ impl eframe::App for AppUi {
                 });
             });
 
-        // ---- Cột phải: model, cài đặt, động tác ----
+        // ---- Cột phải: thanh trạng thái cập nhật cố định trên đầu + model, cài đặt, động tác ----
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(SHEET).inner_margin(egui::Margin::symmetric(28, 24)))
+            .frame(egui::Frame::new().fill(SHEET).inner_margin(egui::Margin::symmetric(28, 20)))
             .show(ctx, |ui| {
+                // Thanh Phiên bản & Cập nhật luôn nằm rõ ràng ngay trên đầu, phía trên mục chọn Model!
+                let mut start_dl: Option<crate::updater::ReleaseInfo> = None;
+                let mut want_check = false;
+                let (bar_fill, bar_stroke) = match &self.upd_state {
+                    UpdateState::Available(_) => (Color32::from_rgb(0xef, 0xf8, 0xe8), Stroke::new(1.3_f32, Color32::from_rgb(0x6d, 0xbc, 0x47))),
+                    UpdateState::Downloading(_) => (Color32::from_rgb(0xef, 0xf6, 0xff), Stroke::new(1.3_f32, Color32::from_rgb(0x6c, 0xa6, 0xeb))),
+                    UpdateState::InstallErr(_, _) => (Color32::from_rgb(0xff, 0xf4, 0xf2), Stroke::new(1.3_f32, YARN)),
+                    _ => (CARD, Stroke::new(1.0_f32, CARD_LINE)),
+                };
+                egui::Frame::new()
+                    .fill(bar_fill)
+                    .stroke(bar_stroke)
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            match &self.upd_state {
+                                UpdateState::Available(rel) => {
+                                    let msg = if vi {
+                                        format!("★ Có bản mới {}! (đang dùng v{})", rel.tag, env!("CARGO_PKG_VERSION"))
+                                    } else {
+                                        format!("★ New version {} available! (current v{})", rel.tag, env!("CARGO_PKG_VERSION"))
+                                    };
+                                    ui.label(RichText::new(msg).font(f_semi(12.8)).color(INK));
+                                }
+                                UpdateState::Downloading(rel) => {
+                                    let msg = if vi {
+                                        format!("Đang tải {} và tự động cài đè... Pawsor sẽ tự mở lại.", rel.tag)
+                                    } else {
+                                        format!("Downloading {} & installing... Pawsor will restart.", rel.tag)
+                                    };
+                                    ui.label(RichText::new(msg).font(f_semi(12.5)).color(INK));
+                                }
+                                UpdateState::InstallErr(_, err) => {
+                                    ui.label(RichText::new(err).font(f_semi(12.0)).color(YARN));
+                                }
+                                _ => {
+                                    ui.label(RichText::new(format!("Pawsor v{}", env!("CARGO_PKG_VERSION"))).font(f_semi(12.5)).color(INK));
+                                    match &self.upd_state {
+                                        UpdateState::Checking => { ui.label(RichText::new(if vi { "· Đang kiểm tra cập nhật..." } else { "· Checking for updates..." }).font(f_reg(12.0)).color(SOFT)); }
+                                        UpdateState::UpToDate => { ui.label(RichText::new(if vi { "· Đã là bản mới nhất" } else { "· Up to date" }).font(f_semi(12.0)).color(LIVE)); }
+                                        UpdateState::Err => { ui.label(RichText::new(if vi { "· Không kiểm tra được" } else { "· Check failed" }).font(f_reg(12.0)).color(SOFT)); }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                match &self.upd_state {
+                                    UpdateState::Available(rel) => {
+                                        let rel = rel.clone();
+                                        let dl = egui::Button::new(RichText::new(if vi { "Cập nhật ngay" } else { "Update now" }).font(f_semi(12.0)).color(EYE))
+                                            .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                        if ui.add(dl).clicked() { start_dl = Some(rel); }
+                                    }
+                                    UpdateState::Downloading(_) => {
+                                        let busy = egui::Button::new(RichText::new(if vi { "Đang cập nhật..." } else { "Updating..." }).font(f_semi(11.8)).color(SOFT))
+                                            .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                        ui.add_enabled(false, busy);
+                                    }
+                                    UpdateState::InstallErr(rel, _) => {
+                                        let rel = rel.clone();
+                                        let gh = egui::Button::new(RichText::new(if vi { "Mở GitHub" } else { "GitHub" }).font(f_semi(11.8)).color(INK))
+                                            .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                        if ui.add(gh).clicked() { open_url("https://github.com/John1z212/Pawsor/releases/latest"); }
+                                        let retry = egui::Button::new(RichText::new(if vi { "Thử lại" } else { "Retry" }).font(f_semi(11.8)).color(EYE))
+                                            .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                        if ui.add(retry).clicked() { start_dl = Some(rel); }
+                                    }
+                                    _ => {
+                                        let bug_btn = egui::Button::new(RichText::new(if vi { "Báo lỗi" } else { "Report issue" }).font(f_semi(11.8)).color(SOFT))
+                                            .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                        if ui.add(bug_btn).clicked() { open_url("https://github.com/John1z212/Pawsor/issues/new"); }
+                                        let chk_btn = egui::Button::new(RichText::new(if vi { "Kiểm tra cập nhật" } else { "Check updates" }).font(f_semi(11.8)).color(INK))
+                                            .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
+                                        if ui.add(chk_btn).clicked() && !matches!(self.upd_state, UpdateState::Checking) { want_check = true; }
+                                    }
+                                }
+                            });
+                        });
+                    });
+                if let Some(rel) = start_dl { self.start_update_download(rel); }
+                if want_check {
+                    self.upd_state = UpdateState::Checking;
+                    self.upd_auto = false;
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.upd_rx = Some(rx);
+                    std::thread::spawn(move || { let _ = tx.send(crate::updater::fetch_latest_release()); });
+                }
+                ui.add_space(14.0);
+
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    // Banner thông báo khi có bản cập nhật mới trên GitHub (cho phép tự tải & cài đè 1 chạm)
-                    let mut start_dl: Option<crate::updater::ReleaseInfo> = None;
-                    if !self.upd_dismissed {
-                        match &self.upd_state {
-                            UpdateState::Available(rel) => {
-                                let rel = rel.clone();
-                                egui::Frame::new()
-                                    .fill(Color32::from_rgb(0xef, 0xf8, 0xe8))
-                                    .stroke(Stroke::new(1.2_f32, Color32::from_rgb(0x7c, 0xc4, 0x56)))
-                                    .corner_radius(CornerRadius::same(12))
-                                    .inner_margin(egui::Margin::symmetric(14, 9))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let msg = if vi {
-                                                format!("Có bản mới {}! (Đang dùng v{})", rel.tag, env!("CARGO_PKG_VERSION"))
-                                            } else {
-                                                format!("New version {} available! (Current: v{})", rel.tag, env!("CARGO_PKG_VERSION"))
-                                            };
-                                            ui.label(RichText::new(msg).font(f_semi(13.0)).color(INK));
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                let cls = egui::Button::new(RichText::new("×").font(f_bold(14.0)).color(SOFT))
-                                                    .frame(false).min_size(Vec2::new(20.0, 22.0));
-                                                if ui.add(cls).clicked() { self.upd_dismissed = true; }
-                                                let dl = egui::Button::new(RichText::new(if vi { "Cập nhật ngay" } else { "Update now" }).font(f_semi(12.0)).color(EYE))
-                                                    .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
-                                                if ui.add(dl).clicked() { start_dl = Some(rel); }
-                                            });
-                                        });
-                                    });
-                                ui.add_space(14.0);
-                            }
-                            UpdateState::Downloading(rel) => {
-                                let tag = rel.tag.clone();
-                                egui::Frame::new()
-                                    .fill(Color32::from_rgb(0xef, 0xf6, 0xff))
-                                    .stroke(Stroke::new(1.2_f32, Color32::from_rgb(0x6c, 0xa6, 0xeb)))
-                                    .corner_radius(CornerRadius::same(12))
-                                    .inner_margin(egui::Margin::symmetric(14, 9))
-                                    .show(ui, |ui| {
-                                        let msg = if vi {
-                                            format!("Đang tải {tag} và tự động cài đè... Pawsor sẽ tự khởi động lại.")
-                                        } else {
-                                            format!("Downloading {tag} & installing automatically... Pawsor will restart.")
-                                        };
-                                        ui.label(RichText::new(msg).font(f_semi(12.6)).color(INK));
-                                    });
-                                ui.add_space(14.0);
-                            }
-                            UpdateState::InstallErr(rel, err) => {
-                                let rel = rel.clone();
-                                let err = err.clone();
-                                egui::Frame::new()
-                                    .fill(Color32::from_rgb(0xff, 0xf4, 0xf2))
-                                    .stroke(Stroke::new(1.2_f32, YARN))
-                                    .corner_radius(CornerRadius::same(12))
-                                    .inner_margin(egui::Margin::symmetric(14, 9))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(err).font(f_semi(12.2)).color(YARN));
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                let gh = egui::Button::new(RichText::new(if vi { "Mở GitHub" } else { "GitHub" }).font(f_semi(11.8)).color(INK))
-                                                    .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
-                                                if ui.add(gh).clicked() { open_url("https://github.com/John1z212/Pawsor/releases/latest"); }
-                                                let retry = egui::Button::new(RichText::new(if vi { "Thử lại" } else { "Retry" }).font(f_semi(11.8)).color(EYE))
-                                                    .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
-                                                if ui.add(retry).clicked() { start_dl = Some(rel); }
-                                            });
-                                        });
-                                    });
-                                ui.add_space(14.0);
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(rel) = start_dl { self.start_update_download(rel); }
 
                     if let Some(err) = &self.error {
                         egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(2.0_f32, YARN)).corner_radius(CornerRadius::same(8))
@@ -1140,56 +1149,6 @@ impl eframe::App for AppUi {
                         setting_row(ui, if vi { "Tự khởi động cùng Windows" } else { "Launch on Windows startup" }, false, |ui| { if pill_toggle(ui, &mut self.settings.autostart) { changed = true; } });
                     });
                     if changed { self.commit(); }
-
-                    ui.add_space(10.0);
-
-                    // Card 5: Phiên bản & Cập nhật
-                    let mut card_dl: Option<crate::updater::ReleaseInfo> = None;
-                    section_card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Pawsor v{}", env!("CARGO_PKG_VERSION"))).font(f_semi(12.5)).color(INK));
-                            match &self.upd_state {
-                                UpdateState::Checking => { ui.label(RichText::new(if vi { "Đang kiểm tra..." } else { "Checking..." }).font(f_reg(11.8)).color(SOFT)); }
-                                UpdateState::UpToDate => { ui.label(RichText::new(if vi { "Đã là bản mới nhất" } else { "Up to date" }).font(f_semi(11.8)).color(LIVE)); }
-                                UpdateState::Available(rel) => { ui.label(RichText::new(if vi { format!("Có bản mới {}!", rel.tag) } else { format!("Update {} available!", rel.tag) }).font(f_semi(11.8)).color(YARN)); }
-                                UpdateState::Downloading(rel) => { ui.label(RichText::new(if vi { format!("Đang tải {}...", rel.tag) } else { format!("Downloading {}...", rel.tag) }).font(f_semi(11.8)).color(INK)); }
-                                UpdateState::InstallErr(_, _) => { ui.label(RichText::new(if vi { "Cập nhật thất bại" } else { "Update failed" }).font(f_semi(11.8)).color(YARN)); }
-                                UpdateState::Err => { ui.label(RichText::new(if vi { "Không kiểm tra được" } else { "Check failed" }).font(f_reg(11.8)).color(SOFT)); }
-                                UpdateState::Idle => {}
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                let bug_btn = egui::Button::new(RichText::new(if vi { "Báo lỗi" } else { "Report issue" }).font(f_semi(11.8)).color(SOFT))
-                                    .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
-                                if ui.add(bug_btn).clicked() { open_url("https://github.com/John1z212/Pawsor/issues/new"); }
-                                match &self.upd_state {
-                                    UpdateState::Available(rel) | UpdateState::InstallErr(rel, _) => {
-                                        let rel = rel.clone();
-                                        let dl_btn = egui::Button::new(RichText::new(if vi { "Cập nhật ngay" } else { "Update now" }).font(f_semi(11.8)).color(EYE))
-                                            .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
-                                        if ui.add(dl_btn).clicked() { card_dl = Some(rel); }
-                                    }
-                                    UpdateState::Downloading(_) => {
-                                        let busy = egui::Button::new(RichText::new(if vi { "Đang cập nhật..." } else { "Updating..." }).font(f_semi(11.8)).color(SOFT))
-                                            .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
-                                        ui.add_enabled(false, busy);
-                                    }
-                                    _ => {
-                                        let chk_btn = egui::Button::new(RichText::new(if vi { "Kiểm tra cập nhật" } else { "Check updates" }).font(f_semi(11.8)).color(INK))
-                                            .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
-                                        if ui.add(chk_btn).clicked() && !matches!(self.upd_state, UpdateState::Checking) {
-                                            self.upd_state = UpdateState::Checking;
-                                            self.upd_auto = false;
-                                            let (tx, rx) = std::sync::mpsc::channel();
-                                            self.upd_rx = Some(rx);
-                                            std::thread::spawn(move || { let _ = tx.send(crate::updater::fetch_latest_release()); });
-                                        }
-                                    }
-                                }
-                            });
-                        });
-                    });
-                    if let Some(rel) = card_dl { self.start_update_download(rel); }
 
                     ui.add_space(20.0);
 

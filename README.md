@@ -122,7 +122,7 @@ Because `Pawsor.exe` is an unsigned indie binary, Windows Defender SmartScreen m
 
 1. Right-click the Pawsor icon in the system tray and choose **Quit** (or turn off **Launch on Windows startup** in Settings first).
 2. Delete `Pawsor.exe`.
-3. Optionally remove saved settings and imported models at `%APPDATA%\vn.pawsor.app`, and verify `Pawsor` is removed from Task Manager -> Startup apps (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+3. Optionally remove saved settings and imported models at `%APPDATA%\vn.pawsor.app`, and verify the `Pawsor-<PC>-<User>` logon task is removed from **Task Scheduler** (or `Pawsor` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` if the registry fallback was used).
 
 ## Build from Source
 

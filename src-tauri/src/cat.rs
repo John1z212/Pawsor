@@ -3,10 +3,11 @@ use crate::{behavior::{Brain, Btn, Ev, Sense, Shape}, cursor, pack::{self, Frame
 use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::{Instant, SystemTime}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK}, Gdi::*}, System::{LibraryLoader::*, Threading::{CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
 
-pub enum Msg { Apply(Settings), Volume, Quit }
+pub enum Msg { Apply(Settings), Volume, ShellReady, Quit }
 
 pub static HOTKEY_OK: AtomicBool = AtomicBool::new(true);
 static RELOADED: AtomicBool = AtomicBool::new(false); // Windows changed theme/display and may have reloaded the cursor
+static TASKBAR_MSG: AtomicU32 = AtomicU32::new(0);
 static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // vertical wheel delta collected from all sources
 static HWHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // horizontal wheel delta (tilt-wheel / two-finger horizontal swipe)
 static WHEEL_TID: AtomicU32 = AtomicU32::new(0);
@@ -30,6 +31,7 @@ impl Cat {
         Cat { tx, thread, join }
     }
     pub fn apply(&self, s: Settings) { self.send(Msg::Apply(s)); }
+    pub fn refresh_shell(&self) { self.send(Msg::ShellReady); }
     fn send(&self, m: Msg) { let _ = self.tx.send(m); unsafe { let _ = PostThreadMessageW(self.thread, WM_NULL, WPARAM(0), LPARAM(0)); } }
     pub fn quit(self) { self.send(Msg::Quit); let _ = self.join.join(); }
 }
@@ -56,14 +58,14 @@ struct Overlay {
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_hcur_shape: Shape, last_hcur_replaced: bool, last_hcur_precise: bool, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
-    left: bool, right: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, in_fullscreen: bool, fullscreen: bool, dpi: u32,
+    left: bool, right: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), pos_valid: bool, moved: u64, over: HWND, checked: u64, has_checked: bool, in_fullscreen: bool, fullscreen: bool, dpi: u32,
     pet_pos: (f32, f32), pet_vel: (f32, f32), chase_active: bool,
     yaw: f32, look_yaw: f32, look_yaw_vel: f32, look_roll: f32, look_roll_vel: f32, turn_rate_smooth: f32,
     trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
     hid_buf: Vec<u8>, hid_ppd: HashMap<isize, Vec<u8>>, tp_last: Option<(u64, i32, i32)>,
     last_raw_wheel: u64, last_tp_wheel: u64,
     wheel_hook: Option<(u32, std::thread::JoinHandle<()>)>,
-    raise_over: HWND, raise_tries: u8, gl_warned: bool,
+    raise_over: HWND, raise_tries: u8, gl_warned: bool, gpu_retry_at: u64, gpu_fail_since: Option<u64>,
     hid_get_val: Option<unsafe extern "system" fn(i32, u16, u16, u16, *mut u32, *const u8, *const u8, u32) -> i32>,
     band: Option<unsafe extern "system" fn(HWND, *mut u32) -> BOOL>,
 }
@@ -73,6 +75,7 @@ impl Overlay {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: w!("PawsorPet"), ..Default::default() });
+        TASKBAR_MSG.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("PawsorPet"), w!("idle"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None)?;
         // Exclude overlay window from Windows Aero Peek so hovering taskbar previews never hides the pet
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, &TRUE as *const BOOL as *const _, size_of::<BOOL>() as u32);
@@ -84,7 +87,7 @@ impl Overlay {
             .and_then(|m| GetProcAddress(m, s!("HidP_GetUsageValue")))
             .map(|f| std::mem::transmute(f));
         let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
+        let pos_valid = GetCursorPos(&mut pt).is_ok();
         let (mut dpi, mut dy) = (96, 96);
         let _ = GetDpiForMonitor(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
         let timer = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0x001F_0003).ok();
@@ -93,12 +96,12 @@ impl Overlay {
         Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None, ptr_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_hcur_shape: Shape::Normal, last_hcur_replaced: false, last_hcur_precise: false, last_real: false, shown: None, visible: false, clip: "",
-            left: false, right: false, swap_btn: GetSystemMetrics(SM_SWAPBUTTON) != 0, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, in_fullscreen: false, fullscreen: false, dpi,
+            left: false, right: false, swap_btn: GetSystemMetrics(SM_SWAPBUTTON) != 0, raw: (0, 0), pos: (pt.x, pt.y), pos_valid, moved: 0, over: HWND::default(), checked: 0, has_checked: false, in_fullscreen: false, fullscreen: false, dpi,
             pet_pos: (pt.x as f32, pt.y as f32), pet_vel: (0.0, 0.0), chase_active: false,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., look_yaw_vel: 0., look_roll: 0., look_roll_vel: 0., turn_rate_smooth: 0.,
             trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
             hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
-            wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, hid_get_val, band })
+            wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, gpu_retry_at: 0, gpu_fail_since: None, hid_get_val, band })
     }
 
     fn now(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
@@ -130,6 +133,12 @@ impl Overlay {
                 match m {
                     Msg::Apply(s) => self.apply(s),
                     Msg::Volume => if self.s.enabled { self.event(Ev::Volume) },
+                    Msg::ShellReady => {
+                        RELOADED.store(true, Relaxed);
+                        self.shown = None;
+                        self.last_hcur = HCURSOR::default();
+                        self.has_checked = false;
+                    }
                     Msg::Quit => { self.look(Look::Native); return; }
                 }
             }
@@ -310,14 +319,10 @@ impl Overlay {
             if self.gpu.is_none() {
                 self.hide();
                 self.look(Look::Native);
-                if !self.gl_warned {
-                    self.gl_warned = true;
-                    std::thread::spawn(move || unsafe {
-                        let title = w!("Pawsor - OpenGL 3.3 unavailable");
-                        let body = w!("This display adapter or Remote Desktop session does not support OpenGL 3.3 required for built-in 3D models.\n\nYour native Windows cursor has been kept intact. Update your GPU driver or import a sprite model (.zip / .png / .gif) in Settings.");
-                        let _ = MessageBoxW(None, body, title, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
-                    });
-                }
+                let now = self.now();
+                self.gpu_fail_since.get_or_insert(now);
+            } else {
+                self.gpu_fail_since = None;
             }
             let px = (self.s.size * self.dpi / 96).clamp(64, 448);
             self.rt_skin = Some(skin);
@@ -507,8 +512,24 @@ impl Overlay {
     unsafe fn step(&mut self) -> u32 {
         let now = self.now();
         let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
-        if GetCursorInfo(&mut ci).is_err() { self.hide(); self.look(Look::Native); return 200; } // lock screen or UAC Secure Desktop
+        if GetCursorInfo(&mut ci).is_err() {
+            self.pos_valid = false;
+            self.hide();
+            self.look(Look::Native);
+            return 200;
+        } // lock screen, pre-desktop logon transition, or UAC Secure Desktop
         let pos = (ci.ptScreenPos.x, ci.ptScreenPos.y);
+        if !self.pos_valid {
+            // Snap cleanly to the real cursor position when the interactive desktop becomes ready
+            self.pos = pos;
+            self.pet_pos = (pos.0 as f32, pos.1 as f32);
+            self.pet_vel = (0.0, 0.0);
+            self.trail = (0.0, 0.0);
+            self.last_step = now;
+            self.pos_valid = true;
+            self.has_checked = false;
+            self.shown = None;
+        }
         let step_dx = (pos.0 - self.pos.0) as f32;
         let step_dy = (pos.1 - self.pos.1) as f32;
         let step_dist = step_dx.hypot(step_dy);
@@ -580,8 +601,11 @@ impl Overlay {
 
         let over = GetAncestor(WindowFromPoint(ci.ptScreenPos), GA_ROOT);
         let reloaded = RELOADED.swap(false, Relaxed);
-        let slow = now - self.checked >= 1000 || reloaded;
-        if reloaded { self.last_hcur = HCURSOR::default(); }
+        let slow = !self.has_checked || now.saturating_sub(self.checked) >= 1000 || reloaded;
+        if reloaded {
+            self.last_hcur = HCURSOR::default();
+            self.shown = None;
+        }
         if slow || over != self.over {
             self.in_fullscreen = fullscreen_at(ci.ptScreenPos);
             self.fullscreen = self.s.pause_fullscreen && self.in_fullscreen;
@@ -589,6 +613,7 @@ impl Overlay {
             self.over = over;
         }
         if slow {
+            self.has_checked = true;
             self.checked = now;
             self.swap_btn = GetSystemMetrics(SM_SWAPBUTTON) != 0;
             if self.look != Look::Native && cursor::arrow_hotspot() != self.hot { let l = self.look; self.look = Look::Native; self.look(l); }
@@ -638,8 +663,7 @@ impl Overlay {
             self.raise_over = HWND::default();
             self.raise_tries = 0;
         }
-        let eff_ptr = if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() };
-        let use_native_ptr = eff_ptr == "off";
+        let use_native_ptr = self.effective_pointer() == "off";
         let covered = band_above || above;
         let app_blank = self.last_hcur_kind == BlankKind::AppBlank;
         let raw_real = !app_blank && is_real_cursor(!ci.hCursor.is_invalid(), self.last_hcur_replaced, self.last_hcur_precise, self.s.keep_shapes);
@@ -709,7 +733,7 @@ impl Overlay {
         }
         let trailing = self.trail.0.abs() > 0.35 || self.trail.1.abs() > 0.35;
 
-        let ptr_style = if !self.s.chase && !use_native_ptr && !real { Some(eff_ptr) } else { None };
+        let show_ptr = !self.s.chase && !use_native_ptr && !real;
         let ptr_k = dpi_s * (self.s.pointer_size as f32 / 100.);
         let (ox, oy) = if self.s.chase {
             (0, 0)
@@ -731,8 +755,25 @@ impl Overlay {
 
         // ---- Real-time GPU path (built-in 3D models & gpu_skin packs): native refresh rate + 360 deg + distance-driven stride ----
         if let Some(skin) = self.rt_skin {
-            // Automatically recover the OpenGL context after sleep or a GPU driver reset
-            if self.gpu.as_ref().is_some_and(|g| !g.ensure_current()) {
+            // Automatically recover the OpenGL context after early-logon startup, sleep, or a GPU driver reset
+            if self.gpu.is_none() && now >= self.gpu_retry_at {
+                self.gpu_retry_at = now + 500;
+                self.gpu = GpuRig::new_wgl();
+                if self.gpu.is_some() {
+                    self.gpu_fail_since = None;
+                    self.rebuild_hw_cursor();
+                } else {
+                    let since = *self.gpu_fail_since.get_or_insert(now);
+                    if !self.gl_warned && now.saturating_sub(since) >= 5000 {
+                        self.gl_warned = true;
+                        std::thread::spawn(move || unsafe {
+                            let title = w!("Pawsor - OpenGL 3.3 unavailable");
+                            let body = w!("This display adapter or Remote Desktop session does not support OpenGL 3.3 required for built-in 3D models.\n\nYour native Windows cursor has been kept intact. Update your GPU driver or import a sprite model (.zip / .png / .gif) in Settings.");
+                            let _ = MessageBoxW(None, body, title, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+                        });
+                    }
+                }
+            } else if self.gpu.as_ref().is_some_and(|g| !g.ensure_current()) {
                 self.gpu = GpuRig::new_wgl();
             }
             let Some(gpu) = &mut self.gpu else {
@@ -740,6 +781,7 @@ impl Overlay {
                 self.look(Look::Native);
                 return 200;
             };
+            let ptr_style = if show_ptr { Some(if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() }) } else { None };
             let spec = rig::clip_spec(pose.clip);
             let phase = if spec.looped && matches!(pose.clip, "walk" | "run") {
                 if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
@@ -793,6 +835,7 @@ impl Overlay {
         }
 
         // ---- Sprite path (user-imported .zip/.png/.webp/.gif models): full comic FX, distance-driven stride, and procedural bounce ----
+        let ptr_style = if show_ptr { Some(if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() }) } else { None };
         let Some(sheets) = &self.sheets else { return 50 };
         let turning = turning && sheets.pack.directions == 8 && sheets.pack.reach != [0., 0.];
         let name = sheets.pack.nearest(pose.clip);
@@ -995,7 +1038,10 @@ fn is_desktop_shell_class(cls: &[u16]) -> bool {
 }
 
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if matches!(m, WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_DPICHANGED) { RELOADED.store(true, Relaxed); }
+    let tb = TASKBAR_MSG.load(Relaxed);
+    if (tb != 0 && m == tb) || matches!(m, WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_DPICHANGED) {
+        RELOADED.store(true, Relaxed);
+    }
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 

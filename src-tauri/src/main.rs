@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod autostart;
 mod behavior;
 mod cat;
 mod cursor;
@@ -12,10 +13,9 @@ mod ui;
 mod updater;
 
 use settings::Settings;
-use std::{cell::RefCell, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Child, Command}, sync::{atomic::{AtomicBool, Ordering}, Mutex}};
-use windows::{core::*, Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Registry::*, Threading::{CreateMutexW, CREATE_NO_WINDOW}}, UI::{Shell::*, WindowsAndMessaging::*}}};
+use std::{cell::RefCell, path::{Path, PathBuf}, process::{Child, Command}, sync::{atomic::Ordering, mpsc, Mutex}};
+use windows::{core::*, Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
-static LEGACY_TASK_CLEANED: AtomicBool = AtomicBool::new(false);
 static PENDING_UPDATE: Mutex<Option<updater::ReleaseInfo>> = Mutex::new(None);
 
 pub const WM_OPEN_SETTINGS: u32 = WM_APP + 1;
@@ -24,6 +24,7 @@ const WM_TOGGLE: u32 = WM_APP + 3;
 pub const WM_QUIT_DAEMON: u32 = WM_APP + 4;
 const WM_UPDATE_FOUND: u32 = WM_APP + 5;
 const WM_TRAY: u32 = WM_APP + 10;
+const TIMER_TRAY_RETRY: usize = 1;
 const ID_TOGGLE: usize = 101;
 const ID_OPEN: usize = 102;
 const ID_QUIT: usize = 103;
@@ -36,26 +37,29 @@ fn data_dir() -> PathBuf {
     base.join("vn.pawsor.app")
 }
 
-/// Launch on Windows startup: uses only HKCU\...\Run so users can toggle it cleanly in Task Manager -> Startup Apps,
-/// while cleaning up any legacy Task Scheduler entry and updating the path if Pawsor.exe was moved out of Downloads.
+/// Launch on Windows startup via Task Scheduler COM API (with HKCU\...\Run fallback),
+/// migrating legacy Run entries and respecting disabled states in Task Manager and Task Scheduler.
 pub fn autostart(on: bool) -> Result<()> {
-    const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-    unsafe {
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Gau")); // clean up legacy registry entry if present
-        // Clean up legacy Task Scheduler entry on a background thread (once per session) so startup is never blocked
-        if !LEGACY_TASK_CLEANED.swap(true, Ordering::Relaxed) {
-            std::thread::spawn(|| {
-                let _ = Command::new("schtasks").args(["/Delete", "/TN", "Pawsor", "/F"]).creation_flags(CREATE_NO_WINDOW.0).output();
-            });
-        }
-        if !on {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Pawsor"));
-            return Ok(());
-        }
-        let exe = std::env::current_exe()?;
-        let exe_s = exe.display().to_string();
-        let cmd = HSTRING::from(format!("\"{exe_s}\" --autostart"));
-        RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Pawsor"), REG_SZ.0, Some(cmd.as_ptr().cast()), (cmd.len() as u32 + 1) * 2).ok()
+    autostart::apply(on, false)
+}
+
+struct AutostartWorker {
+    tx: mpsc::Sender<(bool, bool)>,
+}
+
+impl AutostartWorker {
+    fn spawn() -> Self {
+        let (tx, rx) = mpsc::channel::<(bool, bool)>();
+        let _ = std::thread::Builder::new().name("autostart-sync".into()).spawn(move || {
+            while let Ok((on, explicit)) = rx.recv() {
+                let _ = autostart::apply(on, explicit);
+            }
+        });
+        Self { tx }
+    }
+
+    fn queue(&self, on: bool, explicit: bool) {
+        let _ = self.tx.send((on, explicit));
     }
 }
 
@@ -64,11 +68,14 @@ struct Daemon {
     dir: PathBuf,
     settings: Settings,
     last_autostart: Option<bool>,
+    autostart_bg: AutostartWorker,
     model_name: String,
     available_update: Option<updater::ReleaseInfo>,
     cat: Option<cat::Cat>,
     ui_proc: Option<Child>,
     taskbar_msg: u32,
+    tray_added: bool,
+    tray_retry_timer: bool,
 }
 
 thread_local! {
@@ -90,8 +97,9 @@ impl Daemon {
         };
         if write_disk { let _ = settings::save(&self.dir, &self.settings); }
         if self.last_autostart != Some(self.settings.autostart) {
+            let explicit = self.last_autostart.is_some();
             self.last_autostart = Some(self.settings.autostart);
-            let _ = autostart(self.settings.autostart);
+            self.autostart_bg.queue(self.settings.autostart, explicit);
         }
         if let Some(c) = &self.cat { c.apply(self.settings.clone()); }
     }
@@ -130,7 +138,7 @@ impl Daemon {
         }
     }
 
-    unsafe fn add_tray(&self) {
+    unsafe fn add_tray(&mut self) -> bool {
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
         let icon = LoadIconW(Some(inst), PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION)).unwrap_or_default();
         let mut tip = [0u16; 128];
@@ -145,7 +153,20 @@ impl Daemon {
             szTip: tip,
             ..Default::default()
         };
-        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        let ok = Shell_NotifyIconW(NIM_ADD, &nid).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool();
+        if ok {
+            self.tray_added = true;
+            if self.tray_retry_timer {
+                let _ = KillTimer(Some(self.hwnd), TIMER_TRAY_RETRY);
+                self.tray_retry_timer = false;
+            }
+        } else {
+            self.tray_added = false;
+            if !self.tray_retry_timer && SetTimer(Some(self.hwnd), TIMER_TRAY_RETRY, 1000, None) != 0 {
+                self.tray_retry_timer = true;
+            }
+        }
+        ok
     }
 
     unsafe fn on_update_found(&mut self) {
@@ -153,6 +174,9 @@ impl Daemon {
         let Some(rel) = rel else { return };
         if !updater::is_newer_version(&rel.tag, env!("CARGO_PKG_VERSION")) { return; }
         self.available_update = Some(rel.clone());
+        if !self.tray_added && !self.add_tray() {
+            return;
+        }
         let now = updater::now_unix_secs();
         let show_toast = updater::should_notify_update(&self.dir, &rel.tag, now);
         if show_toast {
@@ -178,9 +202,14 @@ impl Daemon {
         let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 
-    unsafe fn remove_tray(&self) {
+    unsafe fn remove_tray(&mut self) {
+        if self.tray_retry_timer {
+            let _ = KillTimer(Some(self.hwnd), TIMER_TRAY_RETRY);
+            self.tray_retry_timer = false;
+        }
         let nid = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: 1, ..Default::default() };
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        self.tray_added = false;
     }
 
     fn menu_info(&self) -> (HWND, bool, String, Option<String>) {
@@ -257,13 +286,26 @@ extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             }
             return LRESULT(0);
         }
+        WM_TIMER => {
+            if w.0 == TIMER_TRAY_RETRY {
+                DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { unsafe { d.add_tray(); } });
+            }
+            return LRESULT(0);
+        }
         WM_ENDSESSION => {
             if w.0 != 0 { cursor::restore(); }
             return LRESULT(0);
         }
         m => {
             let recreated = DAEMON.with(|d| d.borrow().as_ref().is_some_and(|d| d.taskbar_msg != 0 && m == d.taskbar_msg));
-            if recreated { DAEMON.with(|d| if let Some(d) = d.borrow().as_ref() { unsafe { d.add_tray(); } }); return LRESULT(0); }
+            if recreated {
+                DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() {
+                    d.tray_added = false;
+                    unsafe { d.add_tray(); }
+                    if let Some(c) = &d.cat { c.refresh_shell(); }
+                });
+                return LRESULT(0);
+            }
         }
     }
     unsafe { DefWindowProcW(hwnd, msg, w, l) }
@@ -323,7 +365,7 @@ fn main() {
             let _ = PostMessageW(Some(HWND(hwnd_raw as _)), WM_TOGGLE, WPARAM(0), LPARAM(0));
         });
 
-        let mut d = Daemon { hwnd, dir, settings, last_autostart: None, model_name: "Gau".into(), available_update: None, cat: Some(cat), ui_proc: None, taskbar_msg };
+        let mut d = Daemon { hwnd, dir, settings, last_autostart: None, autostart_bg: AutostartWorker::spawn(), model_name: "Gau".into(), available_update: None, cat: Some(cat), ui_proc: None, taskbar_msg, tray_added: false, tray_retry_timer: false };
         d.add_tray();
         d.sync(false);
         // Defer secondary tasks (watchdog, %TEMP% cleanup, shader prewarm) until after the pet & tray icon are running for fast startup

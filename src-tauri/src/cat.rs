@@ -7,7 +7,8 @@ pub enum Msg { Apply(Settings), Volume, Quit }
 
 pub static HOTKEY_OK: AtomicBool = AtomicBool::new(true);
 static RELOADED: AtomicBool = AtomicBool::new(false); // Windows vừa đổi theme/màn hình, có thể đã nạp lại con trỏ
-static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // nhận cuộn chuột từ mọi nguồn (touchpad, smooth-scroll, chuột rời, mọi app)
+static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // nhận cuộn chuột dọc từ mọi nguồn
+static HWHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // nhận cuộn chuột ngang (tilt-wheel / lướt 2 ngón ngang)
 static WHEEL_TID: AtomicU32 = AtomicU32::new(0);
 const BLANK_HOT: (i32, i32) = (7, 23); // điểm bấm lạ để nhận ra con trỏ trống của mình
 
@@ -55,7 +56,7 @@ struct Overlay {
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_hcur_shape: Shape, last_hcur_replaced: bool, last_hcur_precise: bool, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
-    left: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, in_fullscreen: bool, fullscreen: bool, dpi: u32,
+    left: bool, right: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), moved: u64, over: HWND, checked: u64, in_fullscreen: bool, fullscreen: bool, dpi: u32,
     pet_pos: (f32, f32), pet_vel: (f32, f32), chase_active: bool,
     yaw: f32, look_yaw: f32, look_yaw_vel: f32, look_roll: f32, look_roll_vel: f32, turn_rate_smooth: f32,
     trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
@@ -92,7 +93,7 @@ impl Overlay {
         Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None, ptr_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_hcur_shape: Shape::Normal, last_hcur_replaced: false, last_hcur_precise: false, last_real: false, shown: None, visible: false, clip: "",
-            left: false, swap_btn: GetSystemMetrics(SM_SWAPBUTTON) != 0, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, in_fullscreen: false, fullscreen: false, dpi,
+            left: false, right: false, swap_btn: GetSystemMetrics(SM_SWAPBUTTON) != 0, raw: (0, 0), pos: (pt.x, pt.y), moved: 0, over: HWND::default(), checked: 0, in_fullscreen: false, fullscreen: false, dpi,
             pet_pos: (pt.x as f32, pt.y as f32), pet_vel: (0.0, 0.0), chase_active: false,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., look_yaw_vel: 0., look_roll: 0., look_roll_vel: 0., turn_rate_smooth: 0.,
             trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
@@ -116,6 +117,13 @@ impl Overlay {
                 let now = self.now();
                 if should_accept_hook_wheel(now, self.last_raw_wheel, self.last_tp_wheel) {
                     self.event(Ev::Wheel(wd));
+                }
+            }
+            let hwd = HWHEEL_DELTA.swap(0, Relaxed);
+            if hwd != 0 && self.s.enabled {
+                let now = self.now();
+                if should_accept_hook_wheel(now, self.last_raw_wheel, self.last_tp_wheel) {
+                    self.event(Ev::HWheel(hwd));
                 }
             }
             while let Ok(m) = rx.try_recv() {
@@ -382,14 +390,28 @@ impl Overlay {
             let (flags, data) = (m.Anonymous.Anonymous.usButtonFlags, m.Anonymous.Anonymous.usButtonData);
             let (l, r) = if self.swap_btn { (Btn::Right, Btn::Left) } else { (Btn::Left, Btn::Right) };
             for (i, b) in [l, r, Btn::Middle, Btn::Back, Btn::Forward].into_iter().enumerate() {
-                if flags >> (i * 2) & 1 == 1 { if b == Btn::Left { self.left = true; } self.event(Ev::Down(b)); }
-                if flags >> (i * 2) & 2 == 2 { if b == Btn::Left { self.left = false; } self.event(Ev::Up(b)); }
+                if flags >> (i * 2) & 1 == 1 {
+                    if b == Btn::Left { self.left = true; }
+                    if b == Btn::Right { self.right = true; }
+                    self.event(Ev::Down(b));
+                }
+                if flags >> (i * 2) & 2 == 2 {
+                    if b == Btn::Left { self.left = false; }
+                    if b == Btn::Right { self.right = false; }
+                    self.event(Ev::Up(b));
+                }
             }
-            if flags & (0x0400 | 0x0800) != 0 {
+            if flags & 0x0400 != 0 {
                 let d = data as i16 as i32;
                 if d != 0 {
                     self.last_raw_wheel = self.now();
                     self.event(Ev::Wheel(d));
+                }
+            } else if flags & 0x0800 != 0 {
+                let d = data as i16 as i32;
+                if d != 0 {
+                    self.last_raw_wheel = self.now();
+                    self.event(Ev::HWheel(d));
                 }
             }
         } else if hdr.dwType == RIM_TYPEHID.0 {
@@ -418,7 +440,8 @@ impl Overlay {
         if ppd.is_empty() { return; }
         let ppd_ptr = ppd.as_ptr();
         let now = self.now();
-        let mut emit_delta = 0i32;
+        let mut emit_v = 0i32;
+        let mut emit_h = 0i32;
         for i in 0..cnt {
             let rep = self.hid_buf.as_ptr().add(off + i * sz);
             let mut fingers = 0u32;
@@ -441,15 +464,18 @@ impl Overlay {
             if let Some((lt, lx, ly)) = self.tp_last {
                 if now.saturating_sub(lt) <= 180 {
                     let (dx, dy) = (xi - lx, yi - ly);
-                    let best = if dy.abs() >= dx.abs() { dy } else { dx };
-                    if best.abs() >= 3 { emit_delta = best; }
+                    if dy.abs() >= dx.abs() && dy.abs() >= 3 { emit_v = dy; }
+                    else if dx.abs() > dy.abs() && dx.abs() >= 3 { emit_h = dx; }
                 }
             }
             self.tp_last = Some((now, xi, yi));
         }
-        if emit_delta != 0 {
+        if emit_v != 0 {
             self.last_tp_wheel = now;
-            self.event(Ev::Wheel(emit_delta));
+            self.event(Ev::Wheel(emit_v));
+        } else if emit_h != 0 {
+            self.last_tp_wheel = now;
+            self.event(Ev::HWheel(emit_h));
         }
     }
 
@@ -473,8 +499,10 @@ impl Overlay {
         self.pos = pos;
 
         // lỡ mất tín hiệu nhả chuột (cửa sổ quyền admin) thì tự nhả
-        let key = if self.swap_btn { VK_RBUTTON } else { VK_LBUTTON };
-        if self.left && GetAsyncKeyState(key.0 as i32) >= 0 { self.left = false; self.event(Ev::Up(Btn::Left)); }
+        let key_l = if self.swap_btn { VK_RBUTTON } else { VK_LBUTTON };
+        let key_r = if self.swap_btn { VK_LBUTTON } else { VK_RBUTTON };
+        if self.left && GetAsyncKeyState(key_l.0 as i32) >= 0 { self.left = false; self.event(Ev::Up(Btn::Left)); }
+        if self.right && GetAsyncKeyState(key_r.0 as i32) >= 0 { self.right = false; self.event(Ev::Up(Btn::Right)); }
 
         let dt = now.saturating_sub(self.last_step).clamp(1, 100) as f32 / 1000.;
         self.last_step = now;
@@ -557,8 +585,13 @@ impl Overlay {
         }
         let shape = self.last_hcur_shape;
         let file_drag = self.left && FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool());
+        let left_w = wall(pos.0 - 14, pos.1);
+        let right_w = wall(pos.0 + 14, pos.1);
+        let top_w = wall(pos.0, pos.1 - 14);
+        let bot_w = wall(pos.0, pos.1 + 14);
+        let corner = (left_w || right_w) && (top_w || bot_w);
         let lpos = (draw_pos.0 * 96 / self.dpi.max(96) as i32, draw_pos.1 * 96 / self.dpi.max(96) as i32);
-        let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag, allow_idle_play: !self.last_real });
+        let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag, allow_idle_play: !self.last_real, corner });
         if let Some(s) = snd { self.play(s); }
 
         // xoay mượt góc điểm bấm quanh chấm chuột theo hướng mặt (360° liên tục cho GPU, 8 hướng cho sprite)
@@ -656,6 +689,12 @@ impl Overlay {
         let ptr_k = dpi_s * (self.s.pointer_size as f32 / 100.);
         let (ox, oy) = if self.s.chase {
             (0, 0)
+        } else if pose.clip == "corner" {
+            // Khi rúc vào bất kỳ góc nào trong 4 góc màn hình (đặc biệt 2 góc trên), dịch nhẹ pet vào trong khung màn hình
+            // để đầu pet & bong bóng "?" luôn hiện rõ 100%, trong khi điểm bấm con trỏ vẫn neo chuẩn ở đúng góc!
+            let cx = if left_w { (52.0 * dpi_s).round() as i32 } else if right_w { (-48.0 * dpi_s).round() as i32 } else { 0 };
+            let cy = if top_w { (96.0 * dpi_s).round() as i32 } else if bot_w { (-12.0 * dpi_s).round() as i32 } else { 0 };
+            (cx, cy)
         } else if self.dodge > 0.001 {
             let s = dpi_s * self.dodge;
             let bx = -self.yaw.sin();
@@ -686,10 +725,10 @@ impl Overlay {
                 let loops = (pet_step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
                 self.phase_ms = (self.phase_ms + loops * spec.ms as f32) % spec.ms as f32;
                 self.phase_ms
-            } else if spec.looped && pose.clip == "roll" {
-                // Tích phân pha cuộn liên tục theo dt và chiều cuộn: đổi chiều lên/xuống quay ngược mượt từ đúng góc hiện tại, tuyệt đối không nhảy cóc 180°!
+            } else if spec.looped && matches!(pose.clip, "roll" | "hroll") {
+                // Tích phân pha cuộn dọc/ngang liên tục theo dt và chiều cuộn: đổi chiều quay ngược mượt từ đúng góc hiện tại, tuyệt đối không nhảy cóc 180°!
                 let ms = spec.ms.max(1) as f32;
-                if self.phase_clip != "roll" { self.phase_clip = "roll"; self.phase_ms = 0.; }
+                if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
                 let dir = if pose.reverse { -1.0 } else { 1.0 };
                 self.phase_ms = (self.phase_ms + dir * dt * 1000.0).rem_euclid(ms);
                 self.phase_ms
@@ -700,7 +739,7 @@ impl Overlay {
                 self.phase_ms
             };
             let mut t = (phase / spec.ms as f32).clamp(0., 1.);
-            if pose.reverse && pose.clip != "roll" { t = 1.0 - t; }
+            if pose.reverse && !matches!(pose.clip, "roll" | "hroll") { t = 1.0 - t; }
             let (mut pose3d, blending) = self.blender.step_for(skin, pose.clip, t, dt);
             pose3d.hy = (pose3d.hy + self.look_yaw).clamp(-0.95, 0.95);
             pose3d.hr = (pose3d.hr + self.look_roll).clamp(-0.52, 0.52);
@@ -943,7 +982,8 @@ extern "system" fn wheel_hook_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let info = unsafe { &*(l.0 as *const MSLLHOOKSTRUCT) };
         let delta = ((info.mouseData >> 16) as i16) as i32;
         if delta != 0 {
-            WHEEL_DELTA.fetch_add(delta, Relaxed);
+            if w.0 as u32 == WM_MOUSEHWHEEL { HWHEEL_DELTA.fetch_add(delta, Relaxed); }
+            else { WHEEL_DELTA.fetch_add(delta, Relaxed); }
             let tid = WHEEL_TID.load(Relaxed);
             if tid != 0 { unsafe { let _ = PostThreadMessageW(tid, WM_NULL, WPARAM(0), LPARAM(0)); } }
         }

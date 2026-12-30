@@ -57,14 +57,18 @@ pub fn clip_spec(name: &str) -> ClipSpec {
         "sleep" => ClipSpec { ms: 3600, looped: true, fx: "sleep" },
         "wake" => ClipSpec { ms: 1300, looped: false, fx: "wake" },
         "left" | "right" => ClipSpec { ms: 340, looped: false, fx: "tap" },
+        "double_right" => ClipSpec { ms: 460, looped: false, fx: "r2" },
         "both" => ClipSpec { ms: 460, looped: false, fx: "impact" },
         "double" => ClipSpec { ms: 480, looped: false, fx: "impact" },
         "hold" => ClipSpec { ms: 700, looped: true, fx: "hold" },
         "file" => ClipSpec { ms: 620, looped: true, fx: "file" },
         "drag" => ClipSpec { ms: 620, looped: true, fx: "yarn" },
+        "right_drag" => ClipSpec { ms: 620, looped: true, fx: "rdrag" },
         "roll" => ClipSpec { ms: 560, looped: true, fx: "roll" },
+        "hroll" => ClipSpec { ms: 520, looped: true, fx: "hroll" },
         "meow" => ClipSpec { ms: 900, looped: false, fx: "meow" },
         "purr" => ClipSpec { ms: 1100, looped: true, fx: "purr" },
+        "nod" => ClipSpec { ms: 720, looped: true, fx: "nod" },
         "dizzy" => ClipSpec { ms: 2600, looped: false, fx: "dizzy" },
         "hop" => ClipSpec { ms: 420, looped: false, fx: "hop" },
         "rage" => ClipSpec { ms: 1100, looped: false, fx: "rage" },
@@ -74,13 +78,14 @@ pub fn clip_spec(name: &str) -> ClipSpec {
         "skid" => ClipSpec { ms: 420, looped: false, fx: "dust" },
         "bump" => ClipSpec { ms: 620, looped: false, fx: "bump" },
         "play" => ClipSpec { ms: 2200, looped: true, fx: "play" },
+        "corner" => ClipSpec { ms: 2000, looped: true, fx: "corner" },
         _ => ClipSpec { ms: 3200, looped: true, fx: "" },
     }
 }
 
-pub const ALL_CLIPS: [&str; 27] = [
-    "idle", "walk", "run", "sit", "loading", "lie", "sleep", "wake", "left", "right", "both", "double", "hold",
-    "file", "drag", "roll", "meow", "purr", "dizzy", "hop", "rage", "chase", "hand", "no", "skid", "bump", "play",
+pub const ALL_CLIPS: [&str; 32] = [
+    "idle", "walk", "run", "sit", "loading", "lie", "sleep", "wake", "left", "right", "double_right", "both", "double", "hold",
+    "file", "drag", "right_drag", "roll", "hroll", "meow", "purr", "nod", "dizzy", "hop", "rage", "chase", "hand", "no", "skid", "bump", "play", "corner",
 ];
 
 fn sm(a: f32, b: f32, x: f32) -> f32 {
@@ -421,7 +426,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
         }
         "dizzy" => {
             let mut back = STAND;
-            back.rz = 1.57; back.piv = 0.30; back.eye = 3.0; back.open = 0.55; back.grump = 0.3; back.lift = 0.04;
+            back.rz = 1.57; back.piv = 0.65; back.eye = 3.0; back.open = 0.55; back.grump = 0.3; back.lift = 0.14;
             back.legs[0][1] = [-0.26, 0.10, 0.34]; back.legs[1][1] = [0.28, 0.06, 0.18];
             back.legs[2][1] = [-0.26, 0.06, -0.46]; back.legs[3][1] = [0.28, 0.10, -0.26];
             if t < 0.30 {
@@ -569,7 +574,7 @@ impl PoseBlender {
             self.skin_key = sk;
             self.blend = 0.0;
             self.dur = match clip {
-                "left" | "right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.085,
+                "left" | "right" | "double_right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.085,
                 "roll" => 0.105,
                 "sit" | "lie" | "sleep" | "wake" | "idle" => 0.21,
                 _ => 0.135,
@@ -772,18 +777,28 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             for q in &mut st.tail { q[1] += 0.22; }
             keys(t, &[(0.0, sleep_p()), (0.35, st), (0.70, st), (1.0, F_STAND)])
         }
-        "left" | "right" => {
-            // Boop nhanh đầy năng lượng bằng chân trước
-            let side = if name == "left" { 1.0 } else { -1.0 };
-            let i = if side < 0.0 { 0 } else { 1 };
-            let x = 0.12 * side;
+        "left" => {
+            // Boop nhanh đầy năng lượng bằng chân trước trái + cúi đầu chộp tinh nghịch
             let mut up = F_STAND;
-            up.c[1] += 0.10; up.h[1] += 0.10; up.hr = -0.14 * side; up.blush = 0.75;
-            up.legs[i] = [[x, up.c[1] - 0.02, 0.28], [x * 2.0, 0.66, 0.46]];
+            up.c[1] += 0.12; up.h[1] += 0.12; up.hr = -0.18; up.blush = 0.80;
+            up.legs[1] = [[0.12, up.c[1] - 0.02, 0.28], [0.24, 0.70, 0.48]];
             let mut hit = F_STAND;
-            hit.c[2] += 0.10; hit.h[2] += 0.14; hit.hp = 0.18; hit.hr = 0.10 * side; hit.open = 0.4;
-            hit.legs[i] = [[x, hit.c[1] - 0.02, 0.36], [0.04 * side, 0.06, 0.74]];
+            hit.c[2] += 0.12; hit.h[2] += 0.18; hit.hp = 0.22; hit.hr = 0.14; hit.open = 0.45;
+            hit.legs[1] = [[0.12, hit.c[1] - 0.02, 0.36], [0.04, 0.06, 0.78]];
             keys(t, &[(0.0, F_STAND), (0.28, up), (0.48, hit), (0.68, hit), (1.0, F_STAND)])
+        }
+        "right" => {
+            // Click phải: Cú nhảy "Weasel War Dance" cong lưng bật ngang tinh nghịch đặc trưng của chồn sương!
+            let k = bump(0.06, 0.88, t);
+            let mut p = F_STAND;
+            p.lift = 0.28 * k;
+            p.rx = -0.26 * k; p.rz = 0.30 * k; p.hr = -0.22 * k;
+            p.c[1] += 0.12 * k; p.p[1] += 0.06 * k;
+            p.open = 0.72 * k; p.ear = 0.48 * k; p.blush = 0.92;
+            p.legs[0][1] = [-0.22, 0.22 + 0.16 * k, 0.44];
+            p.legs[1][1] = [0.22, 0.22 + 0.16 * k, 0.44];
+            p.shadow = 1.0 - 0.42 * k;
+            p
         }
         "both" | "double" => {
             // Malfoy Bounce! Tưng cao lên không trung vẫy chân như trong Harry Potter!
@@ -861,7 +876,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
         }
         "dizzy" => {
             let mut back = F_STAND;
-            back.rz = 1.57; back.piv = 0.26; back.eye = 3.0; back.open = 0.5; back.lift = 0.04;
+            back.rz = 1.57; back.piv = 0.62; back.eye = 3.0; back.open = 0.5; back.lift = 0.12;
             if t < 0.30 {
                 let mut p = F_STAND; p.eye = 3.0; p.ry = sm(0.0, 1.0, t / 0.30) * TAU * 2.0; return p;
             }
@@ -1487,9 +1502,13 @@ pub fn skin_rig_key(skin: f32) -> u8 {
     ((skin + 0.5) as i32).clamp(0, 15) as u8
 }
 
-/// Đánh giá dáng 3D đúng theo mã skin GPU (0..10), trong đó mỗi loài có bộ động tác & tuyệt chiêu cuộn chuột riêng biệt!
+/// Đánh giá dáng 3D đúng theo mã skin GPU (0..12), trong đó mỗi loài có bộ động tác & tuyệt chiêu cuộn chuột riêng biệt!
 pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
-    match (skin + 0.5) as i32 {
+    let sk = (skin + 0.5) as i32;
+    if matches!(name, "nod" | "double_right" | "right_drag" | "hroll" | "corner") {
+        return eval_extra_clip(sk, skin, name, t);
+    }
+    match sk {
         1 if name == "roll" => {
             // Mèo Cam (1 Braincell): Nằm ngửa chổng 4 chân đạp xe đạp trên không tung hứng 3 con cá vàng xoay vòng!
             let t = t.clamp(0.0, 1.0);
@@ -1529,6 +1548,213 @@ pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
         11 => eval_gojo_clip(name, t),
         12 => eval_cinna_clip(name, t),
         _ => eval_clip(name, t),
+    }
+}
+
+/// 5 động tác tương tác chuột mới (có nhân quả trực tiếp theo thao tác chuột thật) cho toàn bộ các loài 3D GPU:
+/// - `nod`: lắc chuột lên-xuống -> gật đầu hào hứng "YES!"
+/// - `double_right`: nháy đúp chuột phải -> 2 nhịp tương tác nhanh dứt khoát tại điểm click
+/// - `right_drag`: giữ & kéo chuột phải -> ghì người trụ chân kéo ngược dây neo căng
+/// - `hroll`: cuộn ngang / vuốt 2 ngón ngang -> lăn ngang / xoay 360° liên tục theo hướng cuộn
+/// - `corner`: rúc chuột vào góc màn hình -> thu người thò đầu ló ra ngó nghiêng "?"
+fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
+    let t = t.clamp(0.0, 1.0);
+    let a = t * TAU;
+    match name {
+        "nod" => {
+            let mut p = eval_skin_clip(skin, "idle", 0.0);
+            let nod = (a * 2.0).sin();
+            let bounce = nod.abs();
+            p.hp += 0.34 * nod;
+            p.rx += 0.14 * nod;
+            p.lift += 0.07 * bounce;
+            p.eye = 2.0;
+            p.blush = p.blush.max(0.88);
+            match sk {
+                12 => {
+                    // Cinnamoroll: đôi tai cánh dài nảy lên xuống theo từng nhịp gật đầu siêu đáng yêu!
+                    p.fan = 0.22 + 0.42 * nod;
+                    p.hr = 0.08 * nod;
+                }
+                11 => {
+                    // Gojo Cat: gật đầu tự tin hé Lục Nhãn + lắc nhẹ lưỡi dao!
+                    p.fan = 0.55 * bounce;
+                    p.ear = 0.28 * nod;
+                }
+                6 => {
+                    // Capybara: gật đầu zen điềm tĩnh giữ quả quýt thăng bằng trên đầu!
+                    p.hp = 0.24 * nod;
+                    p.rx = 0.08 * nod;
+                    p.eye = 1.0;
+                }
+                7 => {
+                    // Corgi: nảy người gật gù vểnh tai hớn hở!
+                    p.lift += 0.04 * bounce;
+                    p.ear = 0.45 * bounce;
+                }
+                8 => {
+                    // Bunny: đôi tai dài gật gù theo nhịp!
+                    p.ear = 0.65 * nod;
+                    p.lift += 0.04 * bounce;
+                }
+                9 => {
+                    // Red Panda: gật đầu + vung 2 chân trước ủng hộ!
+                    p.legs[0][1][1] += 0.10 * bounce;
+                    p.legs[1][1][1] += 0.10 * bounce;
+                }
+                10 => {
+                    // Axolotl: nổi bồng bềnh gật đầu rung mang hồng!
+                    p.lift += 0.05 + 0.04 * nod;
+                    p.ear = 0.35 * nod;
+                }
+                3 => {
+                    // Draco Ferret: thân dẻo nhún gật lém lỉnh!
+                    p.hp = 0.36 * nod;
+                    p.c[1] += 0.04 * bounce;
+                }
+                _ => {
+                    // Gấu / Cam / Tom: gật đầu rõ nhịp kèm vẫy đuôi vui vẻ!
+                    p.hr = 0.06 * nod;
+                }
+            }
+            p
+        }
+        "double_right" => {
+            // 2 nhịp tương tác chuột phải nối tiếp dứt khoát tại đúng điểm vừa click đúp!
+            let t2 = (t * 2.0).fract();
+            let beat2 = bump(0.46, 0.96, t);
+            let mut p = eval_skin_clip(skin, "right", t2);
+            p.lift += 0.10 * beat2;
+            p.blush = p.blush.max(0.95);
+            match sk {
+                12 => {
+                    // Cinnamoroll: đập tai phải 2 nhịp liên hoàn "BỘP-BỘP!" kèm nhún bật vui!
+                    p.lift += 0.04 * beat2;
+                    p.eye = 2.0;
+                }
+                11 => {
+                    // Gojo Cat: xoay cổ tay vẩy dao 360° hai vòng liên tiếp + hé Lục Nhãn ở nhịp 2!
+                    p.fan = p.fan.max(0.75 * beat2);
+                }
+                _ => {
+                    p.hr += 0.14 * beat2;
+                    if beat2 > 0.30 { p.eye = 2.0; }
+                }
+            }
+            p
+        }
+        "right_drag" => {
+            // Giữ & kéo chuột phải: ghì người ngả về sau trụ chân kéo căng dây neo chuột phải!
+            let tug = (a * 2.0).sin();
+            let mut p = eval_skin_clip(skin, "idle", 0.0);
+            p.rx -= 0.24 + 0.06 * tug;
+            p.rz = 0.12 * tug;
+            p.hy = -0.10 * tug;
+            p.c[2] -= 0.06;
+            p.h[2] -= 0.06;
+            p.legs[0][0][2] -= 0.06;
+            p.legs[1][0][2] -= 0.06;
+            p.legs[0][1][2] += 0.10;
+            p.legs[1][1][2] += 0.10;
+            p.legs[0][1][1] += 0.06 + 0.04 * tug;
+            p.legs[1][1][1] += 0.06 - 0.04 * tug;
+            match sk {
+                12 => {
+                    // Cinnamoroll: KHÔNG đụng `grump` (vì là tai trái) — dang tai cánh quạt ngược ghì dây neo!
+                    p.fan = 0.48 + 0.22 * tug;
+                    p.lift = 0.14 + 0.03 * tug.abs();
+                    p.blush = 1.0;
+                }
+                11 => {
+                    // Gojo Cat: trụ thế kê dao giữ căng dây neo + hé kính Lục Nhãn!
+                    p.ear = 0.72 + 0.16 * tug;
+                    p.grump = 0.70;
+                    p.fan = 0.45;
+                }
+                5 => {
+                    p.rx = -0.18;
+                    p.rz = 0.18 * tug;
+                }
+                _ => {
+                    p.grump = 0.65;
+                    p.blush = p.blush.max(0.75);
+                }
+            }
+            p
+        }
+        "hroll" => {
+            // Cuộn ngang / vuốt 2 ngón ngang: xoay/lăn ngang 360° liên tục đúng hướng cuộn (khác trục với cuộn dọc `roll`)!
+            let mut p = eval_skin_clip(skin, "idle", 0.0);
+            match sk {
+                12 => {
+                    // Cinnamoroll: cuộn dọc là barrel-roll (`rz`), nên cuộn ngang là xoay trực thăng tai cánh 360° (`ry`)!
+                    p.ry = a;
+                    p.rx = 0.10;
+                    p.lift = 0.22 + 0.025 * (a * 2.0).sin();
+                    p.fan = 0.76 + 0.18 * (a * 2.0).sin();
+                    p.eye = 2.0;
+                    p.blush = 0.96;
+                    p.shadow = 0.58;
+                }
+                11 => {
+                    // Gojo Cat: cuộn dọc tách đôi xoay `ry`, cuộn ngang lộn bánh xe Vô Hạn 360° (`rz`) + Lục Nhãn rực sáng!
+                    p.rz = a;
+                    p.piv = 0.54;
+                    p.lift = 0.16 + 0.025 * (a * 2.0).sin();
+                    p.fan = 0.72;
+                    p.ear = 0.25;
+                    p.shadow = 0.62;
+                }
+                3 => {
+                    // Draco Ferret: thân dài lốc xoáy ngang 360° (`ry`) gọn trong khung không bao giờ chạm biên!
+                    p.ry = a;
+                    p.piv = 0.56;
+                    p.lift = 0.16 + 0.025 * (a * 2.0).sin();
+                    p.rz = 0.14;
+                    p.eye = 2.0;
+                    p.shadow = 0.65;
+                }
+                5 => {
+                    p.rz = a;
+                    p.piv = 0.52;
+                    p.lift = 0.18;
+                    p.shadow = 0.65;
+                }
+                _ => {
+                    // Các loài còn lại (Gấu, Cam, Tom, Capybara, Corgi, Bunny, Red Panda, Axolotl): lăn tròn ngang 360° (`rz`) siêu vui mắt!
+                    p.rz = a;
+                    p.piv = 0.56;
+                    p.lift = 0.16 + 0.025 * (a * 2.0).sin();
+                    p.eye = 2.0;
+                    p.blush = p.blush.max(0.88);
+                    p.shadow = 0.62;
+                }
+            }
+            p
+        }
+        "corner" => {
+            // Rúc vào góc màn hình: ngồi gọn thu người, thò đầu nghiêng ngó trái-phải tò mò "?"!
+            let mut p = eval_skin_clip(skin, "sit", t);
+            p.lift = (p.lift - 0.03).max(-0.02) + 0.015 * a.sin();
+            p.rx += 0.12;
+            p.hy = 0.34 * a.sin();
+            p.hr = 0.18 * a.sin();
+            p.blush = p.blush.max(0.85);
+            match sk {
+                11 => {
+                    // Gojo Cat: hạ nhẹ kính râm ngó nghiêng từ góc màn hình!
+                    p.fan = 0.52 + 0.15 * a.sin().abs();
+                    p.ear = -0.15;
+                }
+                12 => {
+                    // Cinnamoroll (kèm bé Milk trên đầu từ `sit`!): rủ nhẹ đôi tai thò đầu ngó ra!
+                    p.fan = -0.16 + 0.14 * a.sin().abs();
+                }
+                _ => {}
+            }
+            p
+        }
+        _ => eval_skin_clip(skin, "idle", t),
     }
 }
 
@@ -1636,23 +1862,33 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p.legs[0][1][1] += 0.12 * bounce; p.legs[1][1][1] += 0.12 * bounce;
             p
         }
-        "left" | "right" => {
-            let idx = if name == "left" { 0 } else { 1 };
+        "left" => {
+            // Click trái: Cúi đầu húc nhẹ nảy quả quýt trên đầu lên rồi đỡ lại cực chill!
             let mut p = stand();
-            let k = bump(0.18, 0.82, t);
-            p.legs[idx][1][1] += 0.22 * bump(0.12, 0.48, t);
-            p.legs[idx][1][2] += 0.26 * k;
-            p.fan = 0.24 * bump(0.38, 0.85, t);
-            p.hp = 0.14 * k;
+            let k = bump(0.10, 0.80, t);
+            p.rx = 0.18 * k; p.hp = 0.32 * k;
+            p.legs[0][1][1] += 0.24 * bump(0.08, 0.46, t);
+            p.legs[0][1][2] += 0.30 * k;
+            p.fan = 0.72 * bump(0.24, 0.88, t);
+            p
+        }
+        "right" => {
+            // Click phải: Ngáp thư giãn nghiêng đầu vẩy tai siêu vô tri (kèm khói onsen nhẹ!)
+            let mut p = stand();
+            let k = bump(0.10, 0.86, t);
+            p.hr = 0.26 * k; p.hp = -0.14 * k;
+            p.open = 0.48 * k; p.ear = 0.58 * k; p.blush = 0.92;
+            p.legs[1][1][1] += 0.18 * k;
             p
         }
         "both" | "double" => {
+            // Double-click: Nhảy bật tung quả quýt lên thật cao rồi đỡ gọn bằng đầu!
             let mut p = stand();
-            let k = bump(0.15, 0.82, t);
-            p.lift = 0.18 * bump(0.10, 0.55, t);
-            p.legs[0][1][2] += 0.26 * k; p.legs[1][1][2] += 0.26 * k;
-            p.fan = 0.48 * bump(0.22, 0.88, t);
-            p.open = 0.35 * k;
+            let k = bump(0.10, 0.86, t);
+            p.lift = 0.28 * bump(0.08, 0.58, t);
+            p.legs[0][1][2] += 0.30 * k; p.legs[1][1][2] += 0.30 * k;
+            p.fan = 1.0 * bump(0.16, 0.90, t);
+            p.open = 0.58 * k; p.blush = 0.95;
             p
         }
         "hold" => {
@@ -1854,21 +2090,37 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p.legs[0][1][1] += 0.18 * hop; p.legs[1][1][1] += 0.18 * hop;
             p
         }
-        "left" | "right" => {
-            let idx = if name == "left" { 0 } else { 1 };
+        "left" => {
+            // Click trái: Giơ chân trước đập boop hớn hở + thè lưỡi cười tít mắt!
             let mut p = stand();
-            let k = bump(0.16, 0.80, t);
-            p.legs[idx][1][1] += 0.24 * bump(0.10, 0.45, t);
-            p.legs[idx][1][2] += 0.28 * k;
-            p.fan = 1.0; p.hp = 0.12 * k;
+            let k = bump(0.10, 0.80, t);
+            p.rx = 0.18 * k; p.hp = 0.16 * k;
+            p.legs[0][1][1] += 0.30 * bump(0.08, 0.44, t);
+            p.legs[0][1][2] += 0.34 * k;
+            p.fan = 1.0; p.eye = if k > 0.3 { 2.0 } else { 0.0 };
+            p
+        }
+        "right" => {
+            // Click phải: LẮC MÔNG BÁNH MÌ ĐỘC QUYỀN CORGI (quay nhẹ hông + rung mông trái tim cực dẻo)!
+            let mut p = stand();
+            let k = bump(0.06, 0.88, t);
+            let wag = (a * 4.0).sin();
+            p.ry = 0.44 * k;
+            p.p[0] += 0.18 * wag * k;
+            p.rz = 0.20 * wag * k;
+            p.hr = -0.22 * k;
+            p.fan = 1.0; p.eye = 2.0; p.blush = 0.96;
             p
         }
         "both" | "double" => {
+            // Double-click: Cú nhảy Zoomie cực cao + sủa vui lè lưỡi!
             let mut p = stand();
-            let k = bump(0.12, 0.82, t);
-            p.lift = 0.24 * bump(0.08, 0.50, t);
-            p.legs[0][1][2] += 0.32 * k; p.legs[1][1][2] += 0.32 * k;
-            p.open = 0.65 * k; p.fan = 1.0;
+            let k = bump(0.08, 0.86, t);
+            p.lift = 0.38 * bump(0.06, 0.62, t);
+            p.rx = -0.22 * bump(0.06, 0.42, t) + 0.22 * bump(0.42, 0.84, t);
+            p.legs[0][1][2] += 0.36 * k; p.legs[1][1][2] += 0.36 * k;
+            p.open = 0.72 * k; p.fan = 1.0; p.eye = 2.0;
+            p.shadow = 1.0 - 0.45 * k;
             p
         }
         "hold" => {
@@ -2072,18 +2324,35 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p.fan = 1.0; p.eye = 2.0; p.blush = 0.95;
             p
         }
-        "left" | "right" => {
-            let idx = if name == "left" { 0 } else { 1 };
+        "left" => {
+            // Click trái: Nhún boop nhẹ + bật bung đôi tai cụp lên cực cute!
             let mut p = stand();
-            let k = bump(0.15, 0.80, t);
-            p.legs[idx][1][1] += 0.26 * bump(0.10, 0.48, t);
-            p.legs[idx][1][2] += 0.28 * k;
-            p.fan = 0.48 * k;
+            let k = bump(0.10, 0.80, t);
+            p.rx = 0.18 * k; p.hr = 0.14 * k;
+            p.legs[0][1][1] += 0.30 * bump(0.08, 0.46, t);
+            p.legs[0][1][2] += 0.32 * k;
+            p.fan = 0.78 * k; p.eye = if k > 0.3 { 2.0 } else { 0.0 };
+            p
+        }
+        "right" => {
+            // Click phải: Cú GIẬM CHÂN SAU "THUMP!" đặc trưng của thỏ + bung đôi tai cụp!
+            let mut p = stand();
+            let k = bump(0.08, 0.84, t);
+            let stomp = bump(0.28, 0.72, t);
+            p.lift = 0.16 * bump(0.06, 0.38, t);
+            p.rx = -0.26 * k; p.hp = -0.14 * k;
+            p.legs[3][1][1] += 0.20 * bump(0.06, 0.36, t);
+            p.legs[3][1][2] += 0.22 * stomp;
+            p.fan = 0.88 * k; p.blush = 1.0; p.grump = 0.45 * k;
             p
         }
         "both" | "double" => {
-            let mut p = bunny_hop(0.30, 0.10);
-            p.open = 0.45 * bump(0.18, 0.72, t); p.fan = 0.95;
+            // Double-click: Cú nhảy "BINKY JUMP" xoắn người bung đôi tai ngang đặc trưng của thỏ vui sướng!
+            let mut p = bunny_hop(0.42, 0.16);
+            let k = bump(0.08, 0.88, t);
+            p.rz = 0.38 * (a * 2.0).sin() * k;
+            p.ry = 0.55 * (a * 2.0).sin() * k;
+            p.open = 0.52 * k; p.fan = 1.0; p.eye = 2.0; p.blush = 1.0;
             p
         }
         "hold" => {
@@ -2293,17 +2562,27 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "double" | "both" => {
-            let k = bump(0.12, 0.85, t);
-            let mut p = mix(&stand(), &tpose_threat(), k * 0.92);
-            p.lift = 0.16 * bump(0.15, 0.55, t);
+            // Double-click: Đứng bật lên 2 chân giơ 2 tay dọa RAWR! đầy uy lực + bật nhảy!
+            let k = bump(0.10, 0.86, t);
+            let mut p = mix(&stand(), &tpose_threat(), k * 0.96);
+            p.lift = 0.24 * bump(0.12, 0.58, t);
             p
         }
-        "left" | "right" => {
-            let idx = if name == "left" { 0 } else { 1 };
+        "left" => {
+            // Click trái: Cào chân trước sắc nét + nghiêng thân tung lá phong!
             let mut p = stand();
-            let k = bump(0.16, 0.82, t);
-            p.legs[idx][1][1] += 0.30 * bump(0.10, 0.48, t);
-            p.legs[idx][1][2] += 0.30 * k;
+            let k = bump(0.10, 0.82, t);
+            p.rx = 0.20 * k; p.rz = 0.18 * k;
+            p.legs[0][1][1] += 0.34 * bump(0.08, 0.46, t);
+            p.legs[0][1][2] += 0.36 * k;
+            p
+        }
+        "right" => {
+            // Click phải: Đứng nhổm lên nửa người vẫy tay chào cực đáng yêu!
+            let k = bump(0.08, 0.86, t);
+            let mut p = mix(&stand(), &tpose_threat(), k * 0.62);
+            p.hr = 0.22 * k; p.eye = 2.0; p.blush = 0.94;
+            p.legs[1][1][1] += 0.14 * (a * 3.0).sin().abs() * k;
             p
         }
         "hold" => {
@@ -2456,17 +2735,33 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
             p.lift += 0.18 * snap; p.hp = -0.26 * snap; p.open = 0.75 * snap; p.eye = 2.0; p.blush = 0.92;
             p
         }
-        "left" | "right" => {
-            let side = if name == "left" { -1.0f32 } else { 1.0 };
-            let mut p = swim(0.08, 1.0, 0.24, 0.1);
-            let k = bump(0.15, 0.80, t);
-            p.h[2] += 0.18 * k; p.rz = side * 0.24 * k; p.open = 0.4 * k;
+        "left" => {
+            // Click trái: Phồng má phun bong bóng nước "BLUB!" về phía trước!
+            let mut p = swim(0.10, 1.0, 0.24, 0.15);
+            let wind = bump(0.04, 0.34, t);
+            let spit = bump(0.28, 0.82, t);
+            p.h[2] += -0.08 * wind + 0.26 * spit;
+            p.rx = -0.14 * wind + 0.18 * spit;
+            p.open = 0.85 * spit; p.fan = 0.65 * spit; p.blush = 0.98;
+            p
+        }
+        "right" => {
+            // Click phải: Xòe rộng 6 nhánh mang tua rua hồng + lắc thân chữ S vui vẻ!
+            let mut p = swim(0.18, 2.0, 0.28, 0.35);
+            let k = bump(0.06, 0.88, t);
+            let wig = (a * 3.0).sin();
+            p.rz = 0.34 * wig * k; p.ry = 0.32 * wig * k;
+            p.fan = 1.0 * k; p.eye = 2.0; p.blush = 1.0;
             p
         }
         "both" | "double" => {
-            let mut p = swim(0.12, 2.0, 0.28, 0.2);
-            let k = bump(0.12, 0.82, t);
-            p.lift += 0.24 * k; p.open = 0.65 * k; p.fan = 0.8 * k;
+            // Double-click: Cú nhảy cá heo lộn vòng 360° tung mưa bong bóng cầu vồng!
+            let mut p = swim(0.14, 2.0, 0.28, 0.65);
+            let k = bump(0.06, 0.90, t);
+            let spin_u = ((t - 0.08) / 0.80).clamp(0.0, 1.0);
+            p.lift += 0.42 * k;
+            p.rz = TAU * spin_u * spin_u * (3.0 - 2.0 * spin_u);
+            p.open = 0.72 * k; p.fan = 1.0 * k; p.eye = 2.0; p.blush = 1.0;
             p
         }
         "hop" => {
@@ -3215,32 +3510,34 @@ mod tests {
                 assert!(bl.h[1].is_finite() && bl.r[0] > 0.0, "blend skin={skin} {c}");
             }
         }
-        // Kiểm tra tính mượt liên tục khi cuộn chuột ("roll") cho TẤT CẢ 11 model built-in:
+        // Kiểm tra tính mượt liên tục khi cuộn dọc ("roll") và cuộn ngang ("hroll") cho TẤT CẢ 11 model built-in:
         // Không bị giật khung giữa t=0 và t=1, không bị rớt/nhảy lên xuống lặp lại, và model xoay 360° phải quay đều không khựng!
         let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
-        for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
-            let p0 = eval_skin_clip(skin, "roll", 0.0);
-            let p1 = eval_skin_clip(skin, "roll", 1.0);
-            assert!((p0.lift - p1.lift).abs() < 0.02, "skin {skin} roll lift seam jump: {} vs {}", p0.lift, p1.lift);
-            assert!(wrap(p0.rx - p1.rx).abs() < 0.02 && wrap(p0.ry - p1.ry).abs() < 0.02 && wrap(p0.rz - p1.rz).abs() < 0.02, "skin {skin} roll angle seam jump");
-            let samples: Vec<Pose3D> = (0..=10).map(|i| eval_skin_clip(skin, "roll", i as f32 / 10.0)).collect();
-            let min_l = samples.iter().map(|s| s.lift).fold(f32::MAX, f32::min);
-            let max_l = samples.iter().map(|s| s.lift).fold(f32::MIN, f32::max);
-            assert!(max_l - min_l < 0.18, "skin {skin} roll bobs too much vertically ({min_l}..{max_l}) when scrolling continuously");
-            // Nếu model quay trọn vòng 360° ở trục rx/ry/rz thì mỗi bước 10% phải quay đều >= 0.40 rad (không bị khựng đứng!)
-            let mut full_spin = false;
-            for (axis, get) in [("rx", (|s: &Pose3D| s.rx) as fn(&Pose3D) -> f32), ("ry", |s| s.ry), ("rz", |s| s.rz)] {
-                let sweep = (get(&p1) - get(&p0)).abs();
-                if sweep > PI * 1.5 {
-                    full_spin = true;
-                    for w in samples.windows(2) {
-                        let d = (get(&w[1]) - get(&w[0])).abs();
-                        assert!(d >= 0.40, "skin {skin} roll {axis} stalled mid-loop: step={d}");
+        for clip in ["roll", "hroll"] {
+            for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
+                let p0 = eval_skin_clip(skin, clip, 0.0);
+                let p1 = eval_skin_clip(skin, clip, 1.0);
+                assert!((p0.lift - p1.lift).abs() < 0.02, "skin {skin} {clip} lift seam jump: {} vs {}", p0.lift, p1.lift);
+                assert!(wrap(p0.rx - p1.rx).abs() < 0.02 && wrap(p0.ry - p1.ry).abs() < 0.02 && wrap(p0.rz - p1.rz).abs() < 0.02, "skin {skin} {clip} angle seam jump");
+                let samples: Vec<Pose3D> = (0..=10).map(|i| eval_skin_clip(skin, clip, i as f32 / 10.0)).collect();
+                let min_l = samples.iter().map(|s| s.lift).fold(f32::MAX, f32::min);
+                let max_l = samples.iter().map(|s| s.lift).fold(f32::MIN, f32::max);
+                assert!(max_l - min_l < 0.18, "skin {skin} {clip} bobs too much vertically ({min_l}..{max_l}) when scrolling continuously");
+                // Nếu model quay trọn vòng 360° ở trục rx/ry/rz thì mỗi bước 10% phải quay đều >= 0.40 rad (không bị khựng đứng!)
+                let mut full_spin = false;
+                for (axis, get) in [("rx", (|s: &Pose3D| s.rx) as fn(&Pose3D) -> f32), ("ry", |s| s.ry), ("rz", |s| s.rz)] {
+                    let sweep = (get(&p1) - get(&p0)).abs();
+                    if sweep > PI * 1.5 {
+                        full_spin = true;
+                        for w in samples.windows(2) {
+                            let d = (get(&w[1]) - get(&w[0])).abs();
+                            assert!(d >= 0.40, "skin {skin} {clip} {axis} stalled mid-loop: step={d}");
+                        }
                     }
                 }
-            }
-            if matches!(skin as i32, 2 | 6 | 7 | 8 | 9 | 10 | 11 | 12) {
-                assert!(full_spin, "skin {skin} roll must perform a full continuous 360-degree spin");
+                if clip == "hroll" || matches!(skin as i32, 2 | 6 | 7 | 8 | 9 | 10 | 11 | 12) {
+                    assert!(full_spin, "skin {skin} {clip} must perform a full continuous 360-degree spin");
+                }
             }
         }
         // Kiểm tra hồi quy lỗi đảo vòng khi bắt đầu cuộn ngược (t=0.97) hoặc dừng cuộn (t=0.75 -> idle):

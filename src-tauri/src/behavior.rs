@@ -5,14 +5,14 @@ use std::collections::VecDeque;
 pub enum Btn { Left, Right, Middle, Back, Forward }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Ev { Down(Btn), Up(Btn), Wheel(i32), Volume, Push(i32, i32) }
+pub enum Ev { Down(Btn), Up(Btn), Wheel(i32), HWheel(i32), Volume, Push(i32, i32) }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Shape { #[default] Normal, Busy, Hand, No }
 
 /// Những gì nhìn thấy ở mỗi nhịp.
 #[derive(Clone, Copy, Default)]
-pub struct Sense { pub pos: (i32, i32), pub shape: Shape, pub file_drag: bool, pub allow_idle_play: bool }
+pub struct Sense { pub pos: (i32, i32), pub shape: Shape, pub file_drag: bool, pub allow_idle_play: bool, pub corner: bool }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pose { pub clip: &'static str, pub dir: u8, pub want_yaw: f32, pub since: u64, pub reverse: bool, pub speed: f32 }
@@ -29,9 +29,11 @@ pub struct Brain {
     dir: u8, want: u8, want_yaw: f32, turned: u64,
     pos: Option<(i32, i32)>, tick: u64, vel: (f32, f32), moved: u64, run_since: Option<u64>,
     active: u64,
-    down: Option<(u64, (i32, i32))>, dragging: bool, downs: VecDeque<u64>, last_down: Option<(u64, Btn, (i32, i32))>,
-    wheel: Option<(u64, i32)>,
+    down: Option<(u64, (i32, i32))>, dragging: bool, right_down: Option<(u64, (i32, i32))>, right_dragging: bool,
+    downs: VecDeque<u64>, last_down: Option<(u64, Btn, (i32, i32))>,
+    wheel: Option<(u64, i32)>, hwheel: Option<(u64, i32)>,
     flips: VecDeque<(u64, f32)>, side: i8, peak: f32, purr_until: u64,
+    vflips: VecDeque<(u64, f32)>, vside: i8, vpeak: f32, nod_until: u64,
     turns: VecDeque<(u64, f32)>, heading: Option<f32>, chase_until: u64,
     push: (u64, i32), bumped: Option<u64>,
 }
@@ -39,8 +41,11 @@ pub struct Brain {
 impl Brain {
     pub fn new(now: u64, ms: impl Fn(&str) -> u64 + Send + 'static) -> Self {
         Brain { ms: Box::new(ms), act: None, cur: ("idle", now), dir: 1, want: 1, want_yaw: std::f32::consts::FRAC_PI_4, turned: now, pos: None, tick: now, vel: (0., 0.),
-            moved: 0, run_since: None, active: now, down: None, dragging: false, downs: VecDeque::new(), last_down: None, wheel: None,
-            flips: VecDeque::new(), side: 0, peak: 0., purr_until: 0, turns: VecDeque::new(), heading: None, chase_until: 0, push: (0, 0), bumped: None }
+            moved: 0, run_since: None, active: now, down: None, dragging: false, right_down: None, right_dragging: false,
+            downs: VecDeque::new(), last_down: None, wheel: None, hwheel: None,
+            flips: VecDeque::new(), side: 0, peak: 0., purr_until: 0,
+            vflips: VecDeque::new(), vside: 0, vpeak: 0., nod_until: 0,
+            turns: VecDeque::new(), heading: None, chase_until: 0, push: (0, 0), bumped: None }
     }
 
     pub fn set_durations(&mut self, ms: impl Fn(&str) -> u64 + Send + 'static) { self.ms = Box::new(ms); }
@@ -54,28 +59,43 @@ impl Brain {
         if !matches!(ev, Ev::Push(..)) { self.active = now; }
         match ev {
             Ev::Down(b) => {
+                let chord = (b == Btn::Left && self.right_down.is_some()) || (b == Btn::Right && self.down.is_some());
                 if b == Btn::Left { self.down = Some((now, pos)); }
+                if b == Btn::Right { self.right_down = Some((now, pos)); }
                 if self.busy_with(&["rage", "dizzy"]) { return None; }
                 self.downs.push_back(now);
                 while self.downs.front().is_some_and(|t| now - t > 1600) { self.downs.pop_front(); }
                 if self.downs.len() >= 7 { self.downs.clear(); self.last_down = None; self.start("rage", now); return Some("rage"); }
+                if chord {
+                    self.last_down = None;
+                    self.start("both", now);
+                    return None;
+                }
                 let twice = self.last_down.is_some_and(|(t, lb, p)| lb == b && now - t < 400 && dist(p, pos) < 8.);
                 self.last_down = if twice { None } else { Some((now, b, pos)) };
                 match b {
                     Btn::Left => self.start(if twice { "double" } else { "left" }, now),
-                    Btn::Right => self.start("right", now),
+                    Btn::Right => self.start(if twice { "double_right" } else { "right" }, now),
                     Btn::Middle => self.start("both", now),
                     Btn::Back => { self.want = 6; self.dir = 6; self.want_yaw = -std::f32::consts::FRAC_PI_2; self.start("hop", now) }
                     Btn::Forward => { self.want = 2; self.dir = 2; self.want_yaw = std::f32::consts::FRAC_PI_2; self.start("hop", now) }
                 }
             }
             Ev::Up(Btn::Left) => { self.down = None; self.dragging = false; }
+            Ev::Up(Btn::Right) => { self.right_down = None; self.right_dragging = false; }
             Ev::Up(_) => {}
             Ev::Wheel(d) if d != 0 => {
                 self.wheel = Some((now, d));
+                self.hwheel = None;
                 if self.act.is_some_and(|(c, ..)| !matches!(c, "rage" | "dizzy")) { self.act = None; }
             }
             Ev::Wheel(_) => {}
+            Ev::HWheel(d) if d != 0 => {
+                self.hwheel = Some((now, d));
+                self.wheel = None;
+                if self.act.is_some_and(|(c, ..)| !matches!(c, "rage" | "dizzy")) { self.act = None; }
+            }
+            Ev::HWheel(_) => {}
             Ev::Volume => {
                 if self.dragging || self.busy_with(&["rage", "dizzy"]) { return None; }
                 if self.busy_with(&["meow"]) { return None; }
@@ -99,17 +119,22 @@ impl Brain {
         self.motion(now, s.pos, &mut sound);
         let moving = self.moved > 0 && now - self.moved < STILL;
         if let Some((_, p)) = self.down { if dist(p, s.pos) > 8. { self.dragging = true; } }
+        if let Some((_, p)) = self.right_down { if dist(p, s.pos) > 8. { self.right_dragging = true; } }
         let wheel_now = self.wheel.is_some_and(|(t, _)| now - t < 520);
-        if was_asleep && self.active == now && self.act.is_none() && !wheel_now { self.start("wake", now); }
+        let hwheel_now = self.hwheel.is_some_and(|(t, _)| now - t < 520);
+        if was_asleep && self.active == now && self.act.is_none() && !wheel_now && !hwheel_now { self.start("wake", now); }
         if self.act.is_some_and(|(c, t, end)| now >= end || (moving && (c == "skid" || c == "bump" || (c == "wake" && now - t > 500)))) { self.act = None; }
 
         let quiet = now - self.active;
         let clip = match self.act {
             Some((c @ ("rage" | "dizzy"), ..)) => c,
             _ if self.dragging => if s.file_drag { "file" } else { "drag" },
+            _ if self.right_dragging => "right_drag",
             Some((c, ..)) => c,
+            None if hwheel_now => "hroll",
             None if wheel_now => "roll",
             None if now < self.purr_until => "purr",
+            None if now < self.nod_until => "nod",
             None if now < self.chase_until => "chase",
             None if moving => if self.run_since.is_some() { "run" } else { "walk" },
             None if self.down.is_some_and(|(t, _)| now - t >= (self.ms)("left").min(340)) => "hold",
@@ -117,6 +142,7 @@ impl Brain {
                 Shape::Busy => { self.active = now; "loading" }
                 Shape::No => "no",
                 Shape::Hand if quiet < LIE_AFTER => "hand",
+                _ if s.corner && (800..LIE_AFTER).contains(&quiet) => "corner",
                 _ if quiet < SIT_AFTER => "idle",
                 _ if s.allow_idle_play && (13_000..15_400).contains(&quiet) => "play",
                 _ if quiet < LIE_AFTER => "sit",
@@ -128,7 +154,7 @@ impl Brain {
         self.cur = (clip, since);
 
         // đứng yên một lúc thì quay mặt ra phía người dùng; mỗi lần chỉ xoay một nấc cho mượt
-        if !moving && !self.dragging && self.act.is_none() && quiet > 1200 {
+        if !moving && !self.dragging && !self.right_dragging && self.act.is_none() && quiet > 1200 {
             if !matches!(self.want, 0 | 1 | 7) { self.want = if self.want <= 4 { 1 } else { 7 }; }
             if self.want_yaw.cos() < 0.5 { self.want_yaw = if self.want_yaw.sin() >= 0.0 { std::f32::consts::FRAC_PI_4 } else { -std::f32::consts::FRAC_PI_4 }; }
         }
@@ -137,7 +163,8 @@ impl Brain {
             self.dir = (self.dir + if right { 1 } else { 7 }) % 8;
             self.turned = now;
         }
-        let reverse = clip == "roll" && self.wheel.is_some_and(|(_, d)| d > 0);
+        let reverse = (clip == "roll" && self.wheel.is_some_and(|(_, d)| d > 0))
+            || (clip == "hroll" && self.hwheel.is_some_and(|(_, d)| d < 0));
         let v = self.vel.0.hypot(self.vel.1);
         let speed = match clip { "walk" => (v / 420.).clamp(0.75, 1.55), "run" => (v / 1400.).clamp(0.85, 1.50), _ => 1.0 };
         (Pose { clip, dir: self.dir, want_yaw: self.want_yaw, since, reverse, speed }, sound)
@@ -152,7 +179,17 @@ impl Brain {
         self.vel.0 += (dx / dt - self.vel.0) * k;
         self.vel.1 += (dy / dt - self.vel.1) * k;
         if (dx, dy) == (0., 0.) {
-            if self.run_since.is_some_and(|t| now - t > 180) && now - self.moved >= STILL && self.act.is_none() && !self.dragging { self.start("skid", now); }
+            if self.run_since.is_some_and(|t| now - t > 180)
+                && now - self.moved >= STILL
+                && self.act.is_none()
+                && !self.dragging
+                && !self.right_dragging
+                && now >= self.purr_until
+                && now >= self.nod_until
+                && now >= self.chase_until
+            {
+                self.start("skid", now);
+            }
             if now - self.moved >= STILL { self.run_since = None; self.heading = None; }
             return;
         }
@@ -175,17 +212,30 @@ impl Brain {
         while self.turns.front().is_some_and(|t| now - t.0 > 1500) { self.turns.pop_front(); }
         let turned = self.turns.iter().map(|t| t.1).sum::<f32>().abs();
         if turned > std::f32::consts::TAU * 2. && !self.dragging { self.chase_until = now + 500; }
-        if turned > std::f32::consts::PI { self.flips.clear(); } // xoay tròn cũng đổi chiều liên tục nhưng không phải lắc
+        if turned > std::f32::consts::PI { self.flips.clear(); self.vflips.clear(); } // xoay tròn cũng đổi chiều liên tục nhưng không phải lắc
 
-        // lắc: đổi chiều trái/phải liên tục
+        // lắc ngang: đổi chiều trái/phải liên tục (vuốt ve purr / chóng mặt dizzy)
         self.peak = self.peak.max(dx.abs() / dt);
         let side = if self.vel.0 > 300. { 1 } else if self.vel.0 < -300. { -1 } else { self.side };
         if side != self.side { if self.side != 0 { self.flips.push_back((now, self.peak)); } self.side = side; self.peak = 0.; }
         while self.flips.front().is_some_and(|f| now - f.0 > 900) { self.flips.pop_front(); }
-        if self.flips.len() >= 4 && !self.dragging && !self.busy_with(&["dizzy", "rage"]) {
+        if self.flips.len() >= 4 && !self.dragging && !self.right_dragging && !self.busy_with(&["dizzy", "rage"]) {
             let mean = self.flips.iter().map(|f| f.1).sum::<f32>() / self.flips.len() as f32;
-            if self.flips.len() >= 6 && mean > 3800. { self.flips.clear(); self.purr_until = 0; self.start("dizzy", now); }
-            else if self.act.is_none() { if now >= self.purr_until { *sound = Some("purr"); } self.purr_until = now + 1100; }
+            if self.flips.len() >= 6 && mean > 3800. { self.flips.clear(); self.purr_until = 0; self.nod_until = 0; self.start("dizzy", now); }
+            else if self.act.is_none() { if now >= self.purr_until { *sound = Some("purr"); } self.purr_until = now + 1100; self.run_since = None; }
+        }
+
+        // lắc dọc lên-xuống liên tục -> pet gật đầu đồng tình/cổ vũ ("nod")!
+        self.vpeak = self.vpeak.max(dy.abs() / dt);
+        let vside = if self.vel.1 > 300. { 1 } else if self.vel.1 < -300. { -1 } else { self.vside };
+        if vside != self.vside { if self.vside != 0 { self.vflips.push_back((now, self.vpeak)); } self.vside = vside; self.vpeak = 0.; }
+        while self.vflips.front().is_some_and(|f| now - f.0 > 900) { self.vflips.pop_front(); }
+        if self.flips.len() >= 3 { self.vflips.clear(); }
+        if self.vflips.len() >= 4 && !self.dragging && !self.right_dragging && self.act.is_none() && now >= self.purr_until {
+            self.nod_until = now + 950;
+            self.run_since = None;
+            self.want = 0;
+            self.want_yaw = 0.0;
         }
     }
 }
@@ -305,5 +355,35 @@ mod tests {
     #[test] fn pushing_screen_edge_bumps_with_cooldown() {
         let mut s = Sim::new(); for _ in 0..30 { s.ev(Ev::Push(20, 0)); s.step(); }
         assert_eq!(s.seen.iter().filter(|c| **c == "bump").count(), 1);
+    }
+    #[test] fn left_right_chord_triggers_both() {
+        let mut s = Sim::new();
+        s.ev(Ev::Down(Btn::Left)); s.wait(20); s.ev(Ev::Down(Btn::Right));
+        assert_eq!(s.step().clip, "both");
+        s.ev(Ev::Up(Btn::Right)); s.ev(Ev::Up(Btn::Left));
+        assert_eq!(s.wait(900).clip, "idle");
+    }
+    #[test] fn double_right_click_and_right_drag() {
+        let mut s = Sim::new();
+        s.click(Btn::Right); s.wait(80); s.click(Btn::Right);
+        assert_eq!(s.step().clip, "double_right");
+        let mut d = Sim::new();
+        d.ev(Ev::Down(Btn::Right)); d.wait(40); d.go(200., 0., 120);
+        assert_eq!(d.step().clip, "right_drag");
+        d.ev(Ev::Up(Btn::Right)); assert_eq!(d.wait(400).clip, "idle");
+    }
+    #[test] fn horizontal_wheel_hrolls_both_ways() {
+        let mut s = Sim::new();
+        s.ev(Ev::HWheel(120)); let a = s.step(); assert_eq!((a.clip, a.reverse), ("hroll", false));
+        s.ev(Ev::HWheel(-120)); let b = s.step(); assert_eq!((b.clip, b.reverse), ("hroll", true));
+        assert_eq!(s.wait(600).clip, "idle");
+    }
+    #[test] fn vertical_shake_nods_and_corner_peeks() {
+        let mut s = Sim::new();
+        for i in 0..8 { s.go(0., if i % 2 == 0 { 1000. } else { -1000. }, 130); }
+        assert!(s.seen.contains(&"nod") && !s.seen.contains(&"purr"), "{:?}", s.seen);
+        let mut c = Sim::new(); c.s.corner = true;
+        assert_eq!(c.wait(1200).clip, "corner");
+        assert_eq!(c.go(400., 0., 200).clip, "walk");
     }
 }

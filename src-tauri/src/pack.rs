@@ -141,8 +141,8 @@ impl Pack {
         let mut c = clip;
         while !self.clips.contains_key(c) {
             c = match c {
-                "sleep" => "lie", "lie" | "loading" | "purr" | "no" => "sit", "run" | "drag" | "roll" => "walk", "file" => "drag", "chase" | "skid" => "run",
-                "double" => "both", "both" | "right" | "hand" => "left", "rage" => "meow", "hold" => "sit", "play" => "hop", _ => "idle",
+                "sleep" => "lie", "lie" | "loading" | "purr" | "no" | "corner" => "sit", "run" | "drag" | "roll" => "walk", "file" | "right_drag" => "drag", "hroll" => "roll", "chase" | "skid" => "run",
+                "double" => "both", "double_right" => "right", "both" | "right" | "hand" => "left", "rage" => "meow", "hold" => "sit", "play" | "nod" => "hop", _ => "idle",
             };
         }
         self.clips.get_key_value(c).unwrap().0

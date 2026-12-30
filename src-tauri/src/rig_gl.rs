@@ -2986,6 +2986,13 @@ impl<'a> Painter<'a> {
                 '8' => { self.line(l, t, r, t, lw, ink); self.line(r, t, r, b, lw, ink); self.line(r, b, l, b, lw, ink); self.line(l, b, l, t, lw, ink); self.line(l, m, r, m, lw, ink); }
                 '9' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, m, lw, ink); self.line(l, m, r, m, lw, ink); self.line(r, t, r, b, lw, ink); self.line(l, b, r, b, lw, ink); }
                 '-' => { self.line(l, m, r, m, lw, ink); }
+                '\'' => { self.line(x, t, x - 1.2 * s, t + 4.2 * s, lw, ink); }
+                ',' => { self.line(x + 0.6 * s, b - 2.0 * s, x - 1.4 * s, b + 2.4 * s, lw, ink); }
+                '?' => {
+                    self.line(l, t + 2.5 * s, x, t, lw, ink); self.line(x, t, r, t + 2.5 * s, lw, ink);
+                    self.line(r, t + 2.5 * s, x, m + 1.0 * s, lw, ink); self.line(x, m + 1.0 * s, x, b - 4.0 * s, lw, ink);
+                    self.circle(x, b, lw * 0.65, ink, 1.0);
+                }
                 '!' => { self.line(x, t, x, b - 4.0 * s, lw, ink); self.circle(x, b, lw * 0.65, ink, 1.0); }
                 _ => {}
             }
@@ -3062,10 +3069,104 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 }
                 return;
             }
+            if capy {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    if pose.ear > 0.25 {
+                        // Click phải: làn khói onsen thư giãn bốc lên!
+                        let [sx, sy] = pl.px([0.28, 0.92 + t * 0.28, 0.24], s);
+                        p.steam_wisp(sx, sy, 10.5 * k * s, t * TAU * 2.0);
+                    } else {
+                        // Click trái: tia lấp lánh vàng cam khi húc nảy quả quýt!
+                        let [sx, sy] = pl.px([0.0, 1.38 + 0.16 * k, 0.30], s);
+                        p.spark4(sx, sy, 10.5 * k * s, t * TAU * 2.0, [255, 194, 48]);
+                        p.spark4(sx + 16.0 * s, sy + 8.0 * s, 6.5 * k * s, -t * TAU * 2.0, [118, 206, 86]);
+                    }
+                }
+                return;
+            }
+            if corgi {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    if pose.ry.abs() > 0.12 {
+                        // Click phải: tim hồng & sao vàng bật ra khi Corgi lắc mông bánh mì!
+                        let [bx, by] = pl.px([-0.34, 0.64, -0.26], s);
+                        p.heart(bx, by - t * 14.0 * s, 10.5 * k * s, [248, 128, 152]);
+                        p.spark4(bx + 18.0 * s, by - 8.0 * s, 8.0 * k * s, t * TAU * 2.0, [252, 204, 62]);
+                    } else {
+                        // Click trái: quả bóng tennis xanh lá nảy nhẹ + tia lấp lánh!
+                        let [tx, ty] = pl.px([0.08, 0.12 + 0.18 * k, rig::CONTACT_Z], s);
+                        p.tennis_ball(tx, ty, 9.5 * k * s, t * TAU * 2.0);
+                        p.spark4(tx + 14.0 * s, ty - 10.0 * s, 7.5 * k * s, t * TAU * 2.0, [255, 224, 92]);
+                    }
+                }
+                return;
+            }
+            if bunny {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    if pose.grump > 0.15 {
+                        // Click phải: sóng giậm chân THUMP! hồng phấn + dâu tây!
+                        let [tx, ty] = pl.px([0.0, 0.06, 0.18], s);
+                        p.arc(tx, ty, (24.0 + 26.0 * t) * s, (10.0 + 10.0 * t) * s, 0.0, TAU, (3.4 * k * s).max(1.2), [250, 146, 178]);
+                        p.spark4(tx + 24.0 * s, ty - 10.0 * s, 8.0 * k * s, t * TAU * 2.0, [255, 214, 92]);
+                    } else {
+                        // Click trái: cánh hoa anh đào hồng & tia sao bay lên!
+                        let [px, py] = pl.px([0.16, 0.34 + 0.20 * k, rig::CONTACT_Z], s);
+                        p.sakura_petal(px, py, 9.2 * k * s, t * TAU * 2.0);
+                        p.spark4(px - 14.0 * s, py - 10.0 * s, 7.5 * k * s, -t * TAU * 2.0, [255, 222, 108]);
+                    }
+                }
+                return;
+            }
+            if rp {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    let [lx, ly] = pl.px([0.12, 0.44 + 0.18 * k, rig::CONTACT_Z], s);
+                    p.maple_leaf(lx, ly, 11.2 * k * s, t * TAU * 2.0);
+                    p.arc(lx, ly, 28.0 * s, 28.0 * s, -1.2, 0.6, (3.6 * k * s).max(1.2), [244, 134, 52]);
+                }
+                return;
+            }
+            if axo {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    if pose.eye > 1.5 {
+                        // Click phải: tia lấp lánh hồng-xanh quanh 6 nhánh mang đang xòe!
+                        let [gx, gy] = pl.px([0.52, 0.68, 0.30], s);
+                        p.spark4(gx, gy, 9.5 * k * s, t * TAU * 2.0, [252, 132, 182]);
+                        p.spark4(gx - 68.0 * s, gy + 4.0 * s, 8.5 * k * s, -t * TAU * 2.0, [108, 212, 255]);
+                    } else {
+                        // Click trái: phun 2 bong bóng nước trong suốt ngay trước mõm!
+                        let [bx, by] = pl.px([0.04, 0.42 + 0.14 * t, rig::CONTACT_Z + 0.12 * t], s);
+                        p.sleep_bubble(bx, by, 10.5 * k * s);
+                        p.sleep_bubble(bx + 15.0 * s, by - 12.0 * s, 6.8 * k * s);
+                    }
+                }
+                return;
+            }
+            if draco {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.08, 0.34 + 0.20 * k, rig::CONTACT_Z], s);
+                    p.clover(cx, cy, 10.5 * k * s, t * TAU * 2.0, [122, 206, 78]);
+                    p.spark4(cx + 16.0 * s, cy - 10.0 * s, 8.0 * k * s, t * TAU * 2.0, [248, 208, 68]);
+                }
+                return;
+            }
+            if tom {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    let [tx, ty] = pl.px([0.08, 0.26, rig::CONTACT_Z], s);
+                    p.arc(tx, ty, 32.0 * s, 26.0 * s, -1.2, 0.8, (4.0 * k * s).max(1.4), [226, 44, 44]);
+                    p.note(tx + 16.0 * s, ty - 14.0 * s, 9.2 * k * s, [248, 198, 52]);
+                }
+                return;
+            }
             let k = sm(0.44, 0.66, t); if k <= 0.0 || t > 0.78 { return; }
             let [x, y] = pl.px([0.0, 0.02, rig::CONTACT_Z], s);
             let w = (3.6 * (1.0 - k) + 1.2) * s;
-            let (out_c, in_c) = if draco { ([76, 148, 56], [246, 208, 78]) } else if tom { ([215, 36, 36], [255, 212, 64]) } else { ([255, 255, 255], [12, 12, 14]) };
+            let (out_c, in_c) = if sk == 1 { ([245, 168, 54], [255, 242, 186]) } else { ([176, 224, 146], [255, 255, 255]) };
             for a in [-0.95f32, 0.0, 0.95] {
                 let (x0, y0) = (x + a.sin() * (15.0 + 10.0 * k) * s, y + (a.cos() * (7.0 + 6.0 * k) + 4.0) * s);
                 let (x1, y1) = (x + a.sin() * (24.0 + 16.0 * k) * s, y + (a.cos() * (12.0 + 10.0 * k) + 8.0) * s);
@@ -3074,6 +3175,90 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "impact" => {
+            if capy {
+                let k = sm(0.14, 0.34, t) * (1.0 - sm(0.76, 0.95, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.0, 1.44 + 0.16 * k, 0.30], s);
+                    p.tangerine(cx, cy, 10.5 * k * s);
+                    for i in 0..3 {
+                        let a = t * TAU * 2.0 + i as f32 * TAU / 3.0;
+                        p.spark4(cx + a.cos() * 24.0 * s, cy + a.sin() * 16.0 * s, 8.0 * k * s, a, [255, 198, 54]);
+                    }
+                }
+                return;
+            }
+            if corgi {
+                let k = sm(0.14, 0.34, t) * (1.0 - sm(0.76, 0.95, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.0, 0.56, 0.42], s);
+                    p.tennis_ball(cx + 28.0 * s, cy - 16.0 * s, 10.5 * k * s, t * TAU * 3.0);
+                    for i in 0..4 {
+                        let a = t * TAU + i as f32 * TAU / 4.0;
+                        p.spark4(cx + a.cos() * (24.0 + 20.0 * t) * s, cy + a.sin() * (16.0 + 14.0 * t) * s, 9.0 * k * s, a * 2.0, [252, 204, 62]);
+                    }
+                }
+                return;
+            }
+            if bunny {
+                let k = sm(0.14, 0.34, t) * (1.0 - sm(0.76, 0.95, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.0, 0.66, 0.36], s);
+                    for i in 0..4 {
+                        let a = t * TAU + i as f32 * TAU / 4.0;
+                        let r = (24.0 + 26.0 * t) * s;
+                        if i % 2 == 0 { p.sakura_petal(cx + a.cos() * r, cy + a.sin() * r * 0.72, 9.0 * k * s, a * 2.0); }
+                        else { p.star(cx + a.cos() * r, cy + a.sin() * r * 0.72, 9.5 * k * s, a, [255, 218, 92]); }
+                    }
+                }
+                return;
+            }
+            if rp {
+                let k = sm(0.14, 0.34, t) * (1.0 - sm(0.76, 0.95, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.0, 0.78, 0.36], s);
+                    for i in 0..4 {
+                        let a = t * TAU + i as f32 * TAU / 4.0;
+                        let r = (26.0 + 26.0 * t) * s;
+                        p.maple_leaf(cx + a.cos() * r, cy + a.sin() * r * 0.76, 10.5 * k * s, a * 2.0);
+                    }
+                }
+                return;
+            }
+            if axo {
+                let k = sm(0.12, 0.32, t) * (1.0 - sm(0.78, 0.96, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.0, 0.56, 0.36], s);
+                    for i in 0..5 {
+                        let a = t * TAU + i as f32 * TAU / 5.0;
+                        let r = (22.0 + 28.0 * t) * s;
+                        p.sleep_bubble(cx + a.cos() * r, cy + a.sin() * r * 0.76, (6.5 + (i % 3) as f32 * 2.2) * k * s);
+                    }
+                }
+                return;
+            }
+            if draco {
+                let k = sm(0.14, 0.34, t) * (1.0 - sm(0.76, 0.95, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.0, 0.62, 0.36], s);
+                    for i in 0..4 {
+                        let a = t * TAU + i as f32 * TAU / 4.0;
+                        let r = (24.0 + 24.0 * t) * s;
+                        if i % 2 == 0 { p.clover(cx + a.cos() * r, cy + a.sin() * r * 0.74, 9.5 * k * s, a * 2.0, [122, 206, 78]); }
+                        else { p.spark4(cx + a.cos() * r, cy + a.sin() * r * 0.74, 9.5 * k * s, a * 2.0, [248, 208, 68]); }
+                    }
+                }
+                return;
+            }
+            if tom {
+                let k = sm(0.14, 0.34, t) * (1.0 - sm(0.76, 0.95, t));
+                if k > 0.05 {
+                    let [cx, cy] = pl.px([0.0, 0.44, 0.38], s);
+                    p.arc(cx, cy, (26.0 + 24.0 * t) * s, (16.0 + 16.0 * t) * s, 0.0, TAU, (3.8 * k * s).max(1.4), [224, 42, 42]);
+                    p.spark4(cx + 30.0 * s, cy - 16.0 * s, 9.5 * k * s, t * TAU * 2.0, [248, 198, 52]);
+                    p.spark4(cx - 30.0 * s, cy + 12.0 * s, 8.5 * k * s, -t * TAU * 2.0, [248, 198, 52]);
+                }
+                return;
+            }
             if cinna {
                 // Double-click: bung vòng 5 ngôi sao vàng & tim hồng pastel lấp lánh!
                 let k = sm(0.12, 0.30, t) * (1.0 - sm(0.76, 0.96, t));
@@ -3112,7 +3297,10 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             let k = sm(0.52, 0.72, t); if k <= 0.0 || t > 0.82 { return; }
             let [x, y] = pl.px([0.0, 0.02, rig::CONTACT_Z], s);
             let w = (4.0 * (1.0 - k) + 1.2) * s;
-            let (out_c, in_c) = if draco { ([76, 148, 56], [246, 208, 78]) } else if tom { ([215, 36, 36], [255, 212, 64]) } else { ([255, 255, 255], [12, 12, 14]) };
+            let (out_c, in_c) = if sk == 1 { ([245, 168, 54], [255, 242, 186]) } else { ([176, 224, 146], [255, 255, 255]) };
+            if sk == 1 {
+                p.fish(x + 18.0 * s, y - (12.0 + 14.0 * k) * s, 9.5 * (1.0 - k * 0.4) * s, [248, 164, 52], 1.0);
+            }
             for a in [-1.15f32, -0.55, 0.55, 1.15] {
                 let (x0, y0) = (x + a.sin() * (26.0 + 14.0 * k) * s, y - a.cos() * (14.0 + 10.0 * k) * s);
                 let (x1, y1) = (x + a.sin() * (36.0 + 24.0 * k) * s, y - a.cos() * (22.0 + 18.0 * k) * s);
@@ -3837,8 +4025,8 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             } else if cinna {
                 p.bubble_col(x, y, "CINNA!", k, [74, 146, 228]);
                 if k > 0.2 {
-                    let nx = (x + 42.0 * s).clamp(16.0 * s, p.n as f32 - 16.0 * s);
-                    p.star(nx, (y - 26.0 * s).max(16.0 * s), 9.5 * k * s, t * TAU, [255, 222, 92]);
+                    let nx = (x + 58.0 * s).clamp(16.0 * s, p.n as f32 - 16.0 * s);
+                    p.star(nx, (y - 34.0 * s).max(16.0 * s), 9.5 * k * s, t * TAU, [255, 222, 92]);
                 }
             } else if axo {
                 p.bubble_col(x, y, "BLUB!", k, [218, 66, 126]);
@@ -4113,6 +4301,57 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 p.star(x, y, 16.0 * k * s, t * 4.0, [246, 202, 68]);
             }
         }
+        "nod" => {
+            // Lắc chuột lên-xuống -> pet gật đầu đồng tình + bóng thoại/tia cổ vũ!
+            let k = 0.88 + 0.10 * (t * TAU * 2.0).sin().abs();
+            let [x, y] = pl.px([0.0, (pose.h[1] + 0.62).max(1.42), 0.24], s);
+            let col = if gojo { [124, 52, 218] } else if cinna { [74, 152, 232] } else if axo { [224, 72, 134] } else if rp { [212, 76, 32] } else if draco { [64, 142, 52] } else { [52, 142, 88] };
+            p.bubble_col(x, y, "YES!", k, col);
+            let [sx, sy] = pl.px([0.48, (pose.h[1] + 0.24).max(1.0), 0.30], s);
+            p.spark4(sx, sy - (t * TAU * 2.0).sin().abs() * 8.0 * s, 8.5 * s, t * TAU * 2.0, [255, 216, 78]);
+        }
+        "r2" => {
+            // Click phải 2 lần nhanh -> vòng gõ đúp 2 nhịp + sao/tim ngay tại điểm click!
+            let k = sm(0.08, 0.26, t) * (1.0 - sm(0.76, 0.96, t));
+            if k > 0.05 {
+                let [x, y] = pl.px([0.14, 0.34, rig::CONTACT_Z], s);
+                let col = if gojo { [148, 82, 252] } else if cinna { [252, 142, 186] } else if axo { [108, 212, 255] } else if rp { [244, 128, 48] } else { [246, 198, 64] };
+                p.arc(x, y, (18.0 + 18.0 * t) * s, (12.0 + 12.0 * t) * s, 0.0, TAU, (3.2 * k * s).max(1.2), col);
+                p.arc(x, y, (10.0 + 14.0 * t) * s, (7.0 + 9.0 * t) * s, 0.0, TAU, (2.2 * k * s).max(1.0), [255, 255, 255]);
+                if cinna || bunny { p.heart(x + 18.0 * s, y - 12.0 * s, 10.0 * k * s, [252, 142, 182]); }
+                else { p.spark4(x + 18.0 * s, y - 12.0 * s, 9.5 * k * s, t * TAU * 3.0, col); }
+            }
+        }
+        "rdrag" => {
+            // Kéo giữ bằng chuột phải -> sợi dây năng lượng/ruy-băng căng ra trước điểm kéo + tia bám!
+            let [x0, y0] = pl.px([0.0, 0.38, 0.34], s);
+            let [x1, y1] = pl.px([0.12 * (t * TAU * 2.0).sin(), 0.22, 0.88], s);
+            let col = if gojo { [158, 82, 252] } else if cinna { [112, 194, 255] } else if draco { [118, 204, 78] } else if tom { [224, 48, 48] } else { [246, 178, 56] };
+            p.line(x0, y0, x1, y1, (4.8 * s).max(1.8), [255, 255, 255]);
+            p.line(x0, y0, x1, y1, (2.6 * s).max(1.1), col);
+            p.circle(x1, y1, 7.5 * s, [255, 255, 255], 0.95);
+            p.circle(x1, y1, 5.2 * s, col, 1.0);
+            p.spark4(x1, y1, 9.0 * s, t * TAU * 3.0, [255, 232, 118]);
+        }
+        "hroll" => {
+            // Cuộn ngang 2 ngón / nghiêng bánh xe -> dải trượt ngang 2 lớp + sao tốc độ!
+            let [cx, cy] = pl.px([0.0, 0.50, 0.0], s);
+            let a = t * TAU * 2.0;
+            let c1 = if gojo { [162, 86, 252] } else if cinna { [118, 198, 255] } else if rp { [244, 134, 52] } else if axo { [252, 142, 188] } else { [246, 198, 64] };
+            let c2 = if gojo { [72, 196, 255] } else if cinna { [255, 214, 228] } else { [255, 255, 255] };
+            p.draw_behind(|u| {
+                u.arc(cx, cy, 62.0 * s, 22.0 * s, a, a + 2.5, (3.4 * s).max(1.2), c1);
+                u.arc(cx, cy, 52.0 * s, 16.0 * s, a + std::f32::consts::PI, a + std::f32::consts::PI + 2.2, (2.6 * s).max(1.0), c2);
+            });
+            p.spark4(cx + a.cos() * 62.0 * s, cy + a.sin() * 22.0 * s, 8.8 * s, a * 2.0, [255, 232, 112]);
+        }
+        "corner" => {
+            // Chui góc màn hình thò đầu ngó nghiêng -> dấu hỏi tò mò "?" bồng bềnh!
+            let bob = (t * TAU).sin() * 4.5 * s;
+            let [x, y] = pl.px([0.24 * (t * TAU).sin(), (pose.h[1] + 0.58).max(1.36), 0.24], s);
+            let col = if gojo { [124, 52, 218] } else if cinna { [74, 152, 232] } else { [78, 86, 108] };
+            p.bubble_col(x, y + bob, "?", 0.90, col);
+        }
         _ => {}
     }
 }
@@ -4293,13 +4532,13 @@ mod tests {
                 assert!(!border_hit, "skin {skin} clipped at viewport border when walking sideways (yaw={yaw})");
             }
         }
-        // KIỂM TOÁN TOÀN DIỆN 11 MODEL MẶC ĐỊNH × TẤT CẢ CÁC CLIP CÓ HIỆU ỨNG!
+        // KIỂM TOÁN TOÀN DIỆN 11 MODEL MẶC ĐỊNH × TẤT CẢ 21 CLIP CÓ HIỆU ỨNG!
         let mut buf_plain = vec![0u32; n * n];
-        let fx_checks: [(&str, f32); 16] = [
-            ("file", 0.35), ("drag", 0.35), ("roll", 0.45), ("play", 0.35),
-            ("meow", 0.45), ("rage", 0.45), ("sleep", 0.40), ("purr", 0.35),
-            ("dizzy", 0.40), ("loading", 0.35), ("hold", 0.35), ("hop", 0.45),
-            ("bump", 0.40), ("hand", 0.35), ("no", 0.35), ("skid", 0.35),
+        let fx_checks: [(&str, f32); 21] = [
+            ("file", 0.35), ("drag", 0.35), ("right_drag", 0.35), ("roll", 0.45), ("hroll", 0.45), ("play", 0.35),
+            ("meow", 0.45), ("rage", 0.45), ("sleep", 0.40), ("purr", 0.35), ("nod", 0.35),
+            ("dizzy", 0.40), ("loading", 0.35), ("hold", 0.35), ("hop", 0.45), ("double_right", 0.45),
+            ("bump", 0.40), ("hand", 0.35), ("no", 0.35), ("skid", 0.35), ("corner", 0.35),
         ];
         for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
             for &(cname, t) in &fx_checks {
@@ -4836,6 +5075,79 @@ mod tests {
         }
         if let Ok(out_dir) = std::env::var("PAWSOR_DUMP_DIR") {
             let _ = cn_motion.save(std::path::Path::new(&out_dir).join("cinna_motion_test.png"));
+        }
+
+        // 9. KIỂM TOÁN TOÀN DIỆN 100%: 11 MODEL BUILT-IN × TOÀN BỘ 32 HOẠT ẢNH (352 CLIPS) — liên thông hình khối + chạm biên + ảnh lưới 8x4 từng model!
+        if let Ok(audit_dir) = std::env::var("PAWSOR_AUDIT_ALL27") {
+            let cn = 160usize;
+            let mut cbuf = vec![0u32; cn * cn];
+            let mut plain = vec![0u32; cn * cn];
+            let models: [(&str, f32, [u8; 3]); 11] = [
+                ("gau", 0.0, [42, 46, 56]), ("cam", 1.0, [42, 46, 56]), ("tom", 2.0, [42, 46, 56]),
+                ("draco", 3.0, [42, 46, 56]), ("capybara", 6.0, [42, 46, 56]), ("corgi", 7.0, [42, 46, 56]),
+                ("bunny", 8.0, [42, 46, 56]), ("redpanda", 9.0, [42, 46, 56]), ("axolotl", 10.0, [42, 46, 56]),
+                ("gojo", 11.0, [34, 38, 46]), ("cinna", 12.0, [222, 238, 252]),
+            ];
+            let mut detached_log = Vec::new();
+            let mut clipped_log = Vec::new();
+            for (name, skin, bg) in models {
+                let mut grid = image::RgbaImage::from_pixel((cn * 8) as u32, (cn * 4) as u32, image::Rgba([bg[0], bg[1], bg[2], 255]));
+                for (ci, &clip) in rig::ALL_CLIPS.iter().enumerate() {
+                    let t = match clip { "left" | "right" => 0.52, "double" | "both" | "double_right" => 0.56, "roll" | "hroll" => 0.30, _ => 0.42 };
+                    let yaw = if matches!(clip, "walk" | "run" | "skid") { 0.72 } else if matches!(name, "gojo" | "cinna") { 0.08 } else { 0.28 };
+                    let pose = rig::eval_skin_clip(skin, clip, t);
+                    let sp = rig::clip_spec(clip);
+                    gpu.snap_yaw(yaw);
+                    gpu.render(&pose, yaw, skin, "", t, &mut plain, cn, false);
+                    let border = (0..cn).any(|i| (plain[i] >> 24) > 20 || (plain[(cn - 1) * cn + i] >> 24) > 20 || (plain[i * cn] >> 24) > 20 || (plain[i * cn + (cn - 1)] >> 24) > 20);
+                    if border { clipped_log.push(format!("{name}:{clip}")); }
+                    let mut vis = vec![false; cn * cn];
+                    let mut comps = Vec::new();
+                    let mut st = Vec::new();
+                    for y in 0..cn {
+                        for x in 0..cn {
+                            let i = y * cn + x;
+                            if !vis[i] && (plain[i] >> 24) >= 180 {
+                                vis[i] = true; st.push((x, y));
+                                let mut cnt = 0usize;
+                                while let Some((cx, cy)) = st.pop() {
+                                    cnt += 1;
+                                    for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                                        let (nx, ny) = (cx as isize + dx, cy as isize + dy);
+                                        if nx >= 0 && ny >= 0 && (nx as usize) < cn && (ny as usize) < cn {
+                                            let ni = ny as usize * cn + nx as usize;
+                                            if !vis[ni] && (plain[ni] >> 24) >= 180 { vis[ni] = true; st.push((nx as usize, ny as usize)); }
+                                        }
+                                    }
+                                }
+                                if cnt >= 20 { comps.push(cnt); }
+                            }
+                        }
+                    }
+                    let allowed_split = (name == "gojo" && clip == "roll") || (name == "capybara" && matches!(clip, "play" | "double" | "both" | "left" | "skid" | "bump" | "nod" | "double_right"));
+                    if comps.len() != 1 && !allowed_split {
+                        detached_log.push(format!("{name}:{clip} comps={comps:?}"));
+                    }
+                    gpu.snap_yaw(yaw);
+                    gpu.render(&pose, yaw, skin, sp.fx, t, &mut cbuf, cn, false);
+                    let (ox, oy) = ((ci % 8) * cn, (ci / 8) * cn);
+                    for y in 0..cn {
+                        for x in 0..cn {
+                            let px = cbuf[y * cn + x];
+                            let a = (px >> 24) as u32;
+                            if a == 0 { continue; }
+                            let dst = grid.get_pixel_mut((ox + x) as u32, (oy + y) as u32);
+                            let inv = 255 - a;
+                            dst[0] = ((px & 0xff) + (dst[0] as u32 * inv) / 255).min(255) as u8;
+                            dst[1] = (((px >> 8) & 0xff) + (dst[1] as u32 * inv) / 255).min(255) as u8;
+                            dst[2] = (((px >> 16) & 0xff) + (dst[2] as u32 * inv) / 255).min(255) as u8;
+                            dst[3] = 255;
+                        }
+                    }
+                }
+                let _ = grid.save(std::path::Path::new(&audit_dir).join(format!("audit27_{name}.png")));
+            }
+            eprintln!("AUDIT 297 CLIPS DONE! detached={detached_log:?} clipped={clipped_log:?}");
         }
     }
 

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <meta charset="utf-8">
-<title>Gau: xưởng dựng hình</title>
+<title>Gau: Rig Workshop</title>
 <style>
   body {
     margin: 0;
@@ -22,7 +22,7 @@ uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uSkin;
 uniform vec3 uP, uC, uH, uLeg[8]; uniform vec2 uR; uniform vec4 uRL; uniform mat3 uHR;
 uniform vec3 uTail[19];
 
-// ---- màu phẳng, không đánh bóng ----
+// ---- flat unshaded colors ----
 const vec3 CAT  = vec3(.045,.045,.052);
 const vec3 EYE  = vec3(.75,.90,.62);
 const vec3 ORG  = vec3(.91,.53,.24);
@@ -41,14 +41,14 @@ const vec3 SCF2 = vec3(.72,.89,.48);
 const vec3 COCO = vec3(.28,.17,.14);
 
 float smin(float a, float b, float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }
-float cone(vec3 p, vec3 a, vec3 b, float r1, float r2){          // khúc xương thuôn
+float cone(vec3 p, vec3 a, vec3 b, float r1, float r2){          // tapered capsule segment
   vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);
   return length(pa-ba*h)-mix(r1,r2,h);
 }
 float ell(vec3 p, vec3 r){ float k0=length(p/r), k1=length(p/(r*r)); return k0*(k0-1.)/k1; }
 
 vec3 toHead(vec3 p){ return (p-uH)*uHR; }
-// tai: tam giác bẹt, chân rộng, góc bo tròn
+// ears: flattened rounded triangles with wide base
 float tri(vec2 p, vec2 a, vec2 b, vec2 c){
   vec2 e0=b-a,e1=c-b,e2=a-c, v0=p-a,v1=p-b,v2=p-c;
   vec2 q0=v0-e0*clamp(dot(v0,e0)/dot(e0,e0),0.,1.), q1=v1-e1*clamp(dot(v1,e1)/dot(e1,e1),0.,1.), q2=v2-e2*clamp(dot(v2,e2)/dot(e2,e2),0.,1.);
@@ -63,7 +63,7 @@ float ear(vec3 m){
   return (length(max(w,0.))+min(max(w.x,w.y),0.)-.056)*.9;
 }
 float hatD(vec3 h){
-  // mũ đĩa than + chỏm lông xù nhọn nhô lên từ lỗ đĩa (không tròn như cái nút)
+  // vinyl record hat + spiky fur tuft poking through center hole
   vec3 q=h-vec3(0.,.38,-.01);
   float r=length(q.xz);
   float coneY=q.y + r*.06;
@@ -77,20 +77,20 @@ float hatD(vec3 h){
 }
 float whiskD(vec3 h){
   vec3 m=vec3(abs(h.x),h.yz);
-  // ria mèo rủ dài thanh mảnh kiểu Chinese Tom (mọc từ mép ngoài đệm ria cho mặt thoáng sạch)
+  // drooping whiskers for Chinese Tom
   float w1=cone(m, vec3(.145,-.11,.26), vec3(.25,-.38,.24), .011, .005);
   float w2=cone(m, vec3(.165,-.13,.23), vec3(.31,-.32,.19), .009, .004);
   return min(w1, w2);
 }
 float roundEar(vec3 m){
-  // tai chồn sương thật: nhỏ-vừa, tròn gọn áp sát 2 bên đỉnh đầu (không to bẹt như thỏ/chinchilla)
+  // compact rounded ferret ears
   vec3 q=m-vec3(.23,.26+uEar*.03,-.02);
   float ca=.90, sa=.44;
   vec3 r=vec3(q.x*ca+q.y*sa, -q.x*sa+q.y*ca, q.z);
   return ell(r, vec3(.145,.175,.058));
 }
 float scarfD(vec3 p){
-  // khăn choàng Slytherin sọc xanh lá - cốm quấn gọn cổ chồn sương + dải khăn bay nhẹ phía sau
+  // striped Slytherin scarf wrapped around neck + trailing tail
   vec3 nc=mix(uC, uH, .48) + vec3(0.,-.03,.04);
   vec3 q=p-nc;
   vec2 tr=vec2(length(q.xz)-.225, q.y);
@@ -104,19 +104,19 @@ float scarfD(vec3 p){
 float headD(vec3 h){
   vec3 m=vec3(abs(h.x),h.yz);
   if(uSkin>2.5){
-    // đầu chồn sương thon đáng yêu: trán gọn + má mềm + mõm chồn ngắn thon có mũi hồng
+    // rounded ferret head with soft cheeks and short snout
     float d=ell(h,vec3(.31,.26,.34));
     d=smin(d, ell(m-vec3(.14,-.08,.09), vec3(.15,.12,.15)), .08);
     d=smin(d, ell(h-vec3(0.,-.06,.27), vec3(.12,.095,.14)), .06);
     return smin(d, roundEar(m), .04);
   }
   if(uSkin>1.5){
-    // đầu mèo Tom gọn sắc: chỏm lông má nhọn + đệm ria mèo nhỏ gọn (không phù mỏ) + tai nhọn ló dưới nón
+    // Chinese Tom head: spiky cheek tufts, compact whisker pads, pointed ears under hat
     float d=ell(h,vec3(.35,.32,.32));
-    d=smin(d, cone(m, vec3(.21,-.10,.03), vec3(.44,-.15,.01), .13, .030), .055);   // chỏm lông má nhọn đặc trưng Tom
-    d=smin(d, ell(m-vec3(.078,-.115,.22), vec3(.092,.074,.090)), .032);            // 2 đệm ria mèo gọn gàng, không phù mỏ
-    d=smin(d, ell(h-vec3(0.,-.16,.21), vec3(.070,.050,.075)), .030);               // cằm nhỏ gọn
-    d=smin(d, cone(m, vec3(.23,.10,-.02), vec3(.43,.30,-.04), .115, .020), .035);  // tai mèo nhọn dưới vành đĩa
+    d=smin(d, cone(m, vec3(.21,-.10,.03), vec3(.44,-.15,.01), .13, .030), .055);
+    d=smin(d, ell(m-vec3(.078,-.115,.22), vec3(.092,.074,.090)), .032);
+    d=smin(d, ell(h-vec3(0.,-.16,.21), vec3(.070,.050,.075)), .030);
+    d=smin(d, cone(m, vec3(.23,.10,-.02), vec3(.43,.30,-.04), .115, .020), .035);
     d=min(d, hatD(h));
     return min(d, whiskD(h));
   }
@@ -126,7 +126,7 @@ float headD(vec3 h){
 }
 float leg(vec3 p, vec3 hip, vec3 foot, float r){
   float d=cone(p,hip,foot,r,.082);
-  return smin(d, ell(p-foot-vec3(0.,-.008,.035),vec3(.092,.072,.115)), .05);      // bàn chân
+  return smin(d, ell(p-foot-vec3(0.,-.008,.035),vec3(.092,.072,.115)), .05);      // paw
 }
 float map(vec3 p){
   float d=cone(p,uP,uC,uR.x,uR.y);
@@ -135,7 +135,7 @@ float map(vec3 p){
   d=smin(d,b,.08); d=smin(d,a,.06);
   float tl=9.;
   if(uSkin>2.5){
-    // đuôi chồn sương dài thuôn mượt (xù phồng vừa phải kiểu đuôi chồn thật, không bự như sóc)
+    // slender fluffy ferret tail
     for(int i=0;i<18;i++){
       float f0=float(i)/18., f1=float(i+1)/18.;
       float r0=mix(.105, .042, f0) + .032*sin(f0*3.14159);
@@ -146,7 +146,7 @@ float map(vec3 p){
     vec3 td=normalize(uTail[18]-uTail[17]);
     tl=min(tl, cone(p, uTail[18], uTail[18]+td*.14, .052, .012));
   } else if(uSkin>1.5){
-    // đuôi Tom thon dần rồi phồng nhẹ chóp lông và vuốt nhọn ở đầu đuôi
+    // tapered cartoon Tom tail with fluffy tip
     for(int i=0;i<18;i++){
       float f0=float(i)/18., f1=float(i+1)/18.;
       float r0=mix(.078,.046,f0) + .026*exp(-pow((f0-.84)/.10,2.));
@@ -171,36 +171,36 @@ void main(){
   vec3 ro=uRo+uRx*uv.x+uUp*uv.y;
   float t=2.2, d=1., near=1.;
   for(int i=0;i<110;i++){ d=map(ro+uRd*t); near=min(near,d); if(d<.0008||t>5.8) break; t+=d*.88; }
-  if(d>=.0008){ gl_FragColor=vec4(clamp(1.-near*uRes.x/(2.*HALF),0.,1.),0.,0.,0.); return; }  // độ phủ mép
+  if(d>=.0008){ gl_FragColor=vec4(clamp(1.-near*uRes.x/(2.*HALF),0.,1.),0.,0.,0.); return; }  // edge coverage
   vec3 p=ro+uRd*t, h=toHead(p);
   float hd=headD(h);
   vec3 col=CAT, eyeC=EYE, pupC=CAT, mouthC=vec3(.55,.55,.60);
   if(uSkin>2.5){
-    // Chồn tuyết khăn xanh lá: lông trắng mịn, bóng hồng kem ấm, tai trong hồng, khăn sọc xanh lá-cốm, chóp đuôi ửng hồng
+    // Snow ferret with green scarf: white coat, warm shading, pink inner ears & tail tip
     vec2 ne=vec2(.003,0.);
     vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
     float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
     col=mix(SNSH, SNOW, softLit);
     eyeC=COCO; pupC=COCO; mouthC=vec3(.62,.34,.32);
 
-    // lòng tai hồng gọn
+    // pink inner ear
     vec3 hm=vec3(abs(h.x),h.yz);
     vec3 qe=hm-vec3(.23,.26+uEar*.03,-.02);
     vec3 re=vec3(qe.x*.90+qe.y*.44, -qe.x*.44+qe.y*.90, qe.z);
     float earIn=smoothstep(.010,-.010,ell(re-vec3(0.,-.01,.032), vec3(.092,.120,.055)))*step(-.01,h.z);
     col=mix(col, PINK, earIn*.92);
 
-    // chóp đuôi phớt hồng ấm + bàn chân hồng nhạt
+    // pink tail tip & paws
     float tipP=smoothstep(.24,.06,length(p-uTail[18]));
     float dPaw=min(min(length(p-uLeg[1]),length(p-uLeg[3])),min(length(p-uLeg[5]),length(p-uLeg[7])));
     float pawP=smoothstep(.100,.062,dPaw);
     col=mix(col, PINK, max(tipP*.55, pawP*.55));
 
-    // mũi hồng nhỏ xinh ở đầu mõm chồn
+    // small pink nose
     float nose=smoothstep(.008,-.005,length(vec2(h.x*1.25, h.y+.052))-.026)*step(.30,h.z);
     col=mix(col, vec3(.94,.54,.58), nose);
 
-    // khăn choàng Slytherin sọc xanh lá - cốm (tách khối sắc nét)
+    // striped Slytherin scarf
     float dSc=scarfD(p);
     if(dSc<.018){
       vec3 nc=mix(uC, uH, .48) + vec3(0.,-.03,.04);
@@ -210,20 +210,20 @@ void main(){
       col=mix(col, COCO, smoothstep(.018,.010,dSc)*.25);
     }
   } else if(uSkin>1.5){
-    // mảng màu phẳng mịn kiểu vector hoạt hình 2D (chỉ thoáng sáng đỉnh đầu 5% cho mượt, KHÔNG cắt bóng cục khối), ranh giới màu 1px sắc nét
+    // crisp 2D cartoon color blocks with subtle top shading
     vec2 ne=vec2(.003,0.);
     vec3 nrm=normalize(vec3(map(p+ne.xyy)-map(p-ne.xyy), map(p+ne.yxy)-map(p-ne.yxy), map(p+ne.yyx)-map(p-ne.yyx)));
     float shade=mix(.94, 1.02, smoothstep(-.7, .8, dot(nrm, normalize(vec3(.2, .9, .4)))));
     vec3 inkLine=vec3(.12,.14,.18);
 
     col=TOM*shade; eyeC=vec3(.96,.92,.58); pupC=vec3(.07,.07,.09); mouthC=inkLine;
-    // bụng xám nhạt sắc nét gọn ở giữa thân (không lem ra chân xanh)
+    // centered light gray belly
     float bellyD=max(length(vec2(p.x/.165, (p.y-(uC.y-.20))/.31))-1., max(.05-hd, -.04-p.z));
     float belly=smoothstep(.008, -.008, bellyD);
     col=mix(col, TCRM*shade, belly);
     col=mix(col, inkLine, smoothstep(.013, .004, abs(bellyD)) * step(.05, hd) * step(-.02, p.z) * .45);
 
-    // chỉ bàn tay bàn chân trắng sắc nét (phủ trọn đầu ngón, không lòi chấm xanh ở mũi chân)
+    // crisp white paws
     vec3 fOff=vec3(0.,-.01,.035);
     float dPaw=min(min(length((p-uLeg[1]-fOff)*vec3(1.,1.25,.80)), length((p-uLeg[3]-fOff)*vec3(1.,1.25,.80))),
                    min(length((p-uLeg[5]-fOff)*vec3(1.,1.25,.80)), length((p-uLeg[7]-fOff)*vec3(1.,1.25,.80))));
@@ -232,30 +232,30 @@ void main(){
     col=mix(col, TWHT*shade, paws);
     col=mix(col, inkLine, smoothstep(.010, .003, abs(pawD)) * .40);
 
-    // chóp lông đuôi trắng sắc nét có răng cưa lông xù
+    // crisp white tail tip
     float dTip=length(p-uTail[18]);
     float fur=0.022*sin(atan(p.y-uTail[18].y, p.x-uTail[18].x)*5.0);
     float tipD=dTip - (.20 + fur);
     float tailTip=smoothstep(.006, -.006, tipD);
     col=mix(col, TWHT*shade, tailTip);
 
-    // vệt trắng giữa trán sắc nét
+    // white forehead blaze
     float blazeD=max(abs(h.x)-.034, max(-.02-h.y, max(h.y-.24, .18-h.z)));
     float blaze=smoothstep(.005, -.005, blazeD);
     col=mix(col, TWHT*shade, blaze);
 
-    // vùng mõm trắng liền khối hình hạt đậu gọn sắc nét (không phù mỏ, không răng thỏ)
+    // compact white muzzle
     vec3 hm=vec3(abs(h.x),h.yz);
     float muzD=min(ell(hm-vec3(.078,-.115,.22), vec3(.125,.088,.135)), ell(h-vec3(0.,-.140,.22), vec3(.105,.075,.130)));
     float muz=smoothstep(.005, -.005, muzD);
     col=mix(col, TWHT*shade, muz);
     col=mix(col, inkLine, smoothstep(.010, .003, abs(muzD)) * step(.16, h.z) * .50);
 
-    // mũi tam giác nhỏ sắc nét kiểu mèo Tom nằm cao giữa vùng mõm trắng
+    // small triangular nose
     float nose=smoothstep(.005, -.004, tri(vec2(h.x,h.y+.046), vec2(-.028,.017), vec2(.028,.017), vec2(0.,-.018)))*step(.22,h.z);
     col=mix(col, vec3(.08,.08,.10), nose);
 
-    // mũ đĩa than + nhãn đỏ sắc nét + chỏm lông xù + rãnh đĩa
+    // vinyl record hat with red label and grooves
     float dHat=hatD(h), dWh=whiskD(h);
     if(dHat<.016){
       vec3 q=h-vec3(0.,.38,-.01); float r=length(q.xz);
@@ -270,7 +270,7 @@ void main(){
     if(dWh<.015){ col=vec3(.07,.07,.09); }
   } else if(uSkin>.5){
     col=ORG; eyeC=OEYE; pupC=vec3(.12,.09,.07); mouthC=vec3(.45,.20,.10);
-    // vằn mướp trên lưng, đuôi, đỉnh đầu + bụng/mõm kem gọn giữa thân (giữ trọn 4 chân màu cam)
+    // tabby stripes on back, tail & forehead + cream belly/muzzle
     float backStripe=smoothstep(.48,.62,sin(p.z*19.)*step(.36,p.y)*step(.08,hd));
     float headStripe=smoothstep(.58,.72,cos(abs(h.x)*26.)*step(.18,h.y)*step(-.15,h.z));
     float earIn=smoothstep(.008,-.008,length(vec2(abs(h.x)-.24,h.y-.27)*vec2(1.4,1.))-.09)*step(.02,h.z);
@@ -283,11 +283,11 @@ void main(){
   }
 
   if(h.z>.05 && hd<.02 && (uSkin<1.5 || uSkin>2.5 || (hatD(h)>.02 && whiskD(h)>.016)) && (uSkin<2.5 || scarfD(p)>.018)){
-    // mắt: hình tròn bị mí trên cắt chéo xuống phía mũi
+    // eyes: circular iris clipped by upper lid
     vec2 f=vec2(abs(h.x),h.y), e=vec2(f.x-.185, h.y+.005);
     float g=uGrump, w=.006;
     if(uEye<.5 && uSkin>2.5){
-      // mắt chồn sương tròn long lanh nâu đậm + chấm sáng trắng lấp lánh
+      // round dark-brown ferret eyes with white highlights
       vec2 se=vec2(f.x-.138, h.y+.005);
       float lid=mix(.095, -.090, uBlink);
       float eye=max(length(se*vec2(1.05,.94))-.082, se.y-lid);
@@ -296,7 +296,7 @@ void main(){
       vec3 ec=mix(COCO, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
       col=mix(col, ec, smoothstep(w,-w,eye));
     } else if(uEye<.5 && uSkin>1.5){
-      // mắt híp xếch lên kiểu meme Chinese Tom (1 nét cong vút lên phía đuôi mắt, không mí rũ buồn)
+      // upturned squint eyes for Chinese Tom
       vec2 te=vec2(f.x-.152, h.y-.042);
       float curve=0.52*te.x - 3.6*te.x*te.x + 0.014;
       float thick=mix(.017, .009, clamp(abs(te.x)/.088, 0., 1.));
@@ -310,15 +310,15 @@ void main(){
       col=mix(col,iris,smoothstep(w,-w,eye));
     } else {
       float s;
-      if(uEye<1.5) s=max(abs(e.y+.02-2.6*e.x*e.x)-.014, abs(e.x)-.088);          // ngủ: mắt nhắm cong xuống
-      else if(uEye<2.5) s=max(abs(e.y+.0+3.4*e.x*e.x)-.016, abs(e.x)-.088);      // sướng: mắt cong lên
-      else s=min(seg(e,vec2(-.065,-.065),vec2(.065,.065)),seg(e,vec2(-.065,.065),vec2(.065,-.065)))-.017; // choáng: X X
+      if(uEye<1.5) s=max(abs(e.y+.02-2.6*e.x*e.x)-.014, abs(e.x)-.088);          // sleep: closed downward arc
+      else if(uEye<2.5) s=max(abs(e.y+.0+3.4*e.x*e.x)-.016, abs(e.x)-.088);      // happy: upward arc
+      else s=min(seg(e,vec2(-.065,-.065),vec2(.065,.065)),seg(e,vec2(-.065,.065),vec2(.065,-.065)))-.017; // dizzy: X X
       col=mix(col,uSkin>.5?pupC:eyeC,smoothstep(w,-w,s));
     }
-    // má hồng (chồn tuyết luôn có má hồng đào nhẹ, tăng đậm khi vui)
+    // cheek blush
     float blushAmt = uSkin > 2.5 ? max(.58, uBlush*.9) : uBlush*.8;
     col=mix(col,vec3(.96,.58,.60),blushAmt*smoothstep(.014,-.014,length((f-vec2(.25,-.095))/vec2(1.5,1.))-.042));
-    // miệng: một nét trề, hoặc há ra
+    // mouth: closed line or open maw
     float my=-.150-mix(-.02,.045,g)*smoothstep(0.,.09,f.x);
     float line=max(abs(h.y-my)-.0085, f.x-.085);
     vec2 m=vec2(h.x,h.y+.185)/vec2(.085,.012+.085*uOpen);
@@ -327,12 +327,12 @@ void main(){
     col=mix(col,mouthC,smoothstep(.005,-.004,line)*step(uOpen,.05));
     col=mix(col,maw,smoothstep(w,-w,open)*step(.05,uOpen));
   }
-  gl_FragColor=vec4(col, clamp(.1+.9*(t-2.4)/3.2,.1,1.));            // alpha tạm giữ độ sâu
+  gl_FragColor=vec4(col, clamp(.1+.9*(t-2.4)/3.2,.1,1.));            // alpha stores depth
 }
 </script>
 
 <script id="lines" type="x-shader/x-fragment">
-// Lượt 2: chỗ nào độ sâu nhảy bậc (chân trước đùi, cằm trước ngực) thì kẻ một nét mảnh
+// Pass 2: draw thin ink creases at depth discontinuities
 precision highp float;
 uniform sampler2D uImg; uniform float uS, uR, uSkin;
 void main(){
@@ -351,11 +351,11 @@ void main(){
 </script>
 <script src="poses.js"></script>
 <script>
-  // Dựng từng khung hình của Gau. bake.py gọi sheet(clip); mở bằng trình duyệt thì thấy bảng xem thử.
+  // Render individual frames of Gau. bake.py calls sheet(clip); opening in browser shows a preview sheet.
   const F = 320, AX = 160, AY = 262, HALF = 1.48, PX = F / (2 * HALF), TILT = .30, SS = 4, S = F * SS;
   const Q = new URLSearchParams(location.search);
   const SKIN = Q.get('skin') === 'mochi' ? 3 : Q.get('skin') === 'tom' ? 2 : Q.get('skin') === 'cam' ? 1 : 0;
-  const GRUMP = SKIN === 3 ? .05 : SKIN === 2 ? .20 : SKIN === 1 ? .12 : .35;  // độ cọc chung: 0 hiền, 1 cọc hết cỡ
+  const GRUMP = SKIN === 3 ? .05 : SKIN === 2 ? .20 : SKIN === 1 ? .12 : .35;  // base grumpiness: 0 gentle, 1 max grumpy
   const CT = cos(TILT), ST = sin(TILT);
   const cv = (w, h = w) => Object.assign(document.createElement('canvas'), { width: w, height: h });
   const glc = cv(S), gl = glc.getContext('webgl', { antialias: false, preserveDrawingBuffer: true });
@@ -384,7 +384,7 @@ void main(){
   const mul = (a, b) => a.map(r => [0, 1, 2].map(j => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j]));
   const app = (m, v) => m.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]), T = m => [0, 1, 2].map(i => m.map(r => r[i]));
 
-  // toạ độ trong người mèo -> điểm ảnh trên khung hình
+  // local model coordinates -> canvas pixel coordinates
   function place(p, yaw) {
     const root = mul(ry(yaw + p.ry), mul(rx(p.rx), rz(p.rz)));
     return {
@@ -392,7 +392,7 @@ void main(){
       px: v => { const w = app(root, [v[0], v[1] - p.piv, v[2]]), y = w[1] + p.piv + p.lift; return [AX + w[0] * PX, AY - (y * CT - w[2] * ST) * PX]; }
     };
   }
-  function tailPts(pts) {                                    // Catmull-Rom 7 -> 19 điểm
+  function tailPts(pts) {                                    // Catmull-Rom 7 -> 19 points
     const out = [];
     pts.forEach((p, i) => {
       out.push(...p); if (i === 6) return;
@@ -418,7 +418,7 @@ void main(){
     gl.uniform1i(lines.u('uImg'), 0); gl.uniform1f(lines.u('uS'), S); gl.uniform1f(lines.u('uR'), S * .0046); gl.uniform1f(lines.u('uSkin'), SKIN);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  // dán một lớp kèm viền trắng kiểu sticker
+  // composite layer with white sticker outline
   const rim = cv(F).getContext('2d');
   function stick(ctx, src, w = 6) {
     rim.globalCompositeOperation = 'copy'; rim.imageSmoothingQuality = 'high'; rim.drawImage(src, 0, 0, F, F);
@@ -428,7 +428,7 @@ void main(){
     ctx.drawImage(ink, 0, 0);
   }
 
-  // ---- hiệu ứng vẽ tay ----
+  // ---- hand-drawn 2D FX ----
   const RED = '#e5484d', INK = '#0c0c0e', GREEN = '#bfe59e';
   function bubble(c, [x, y], text, k, tilt = -.05) {
     if (k <= .02) return;
@@ -439,7 +439,7 @@ void main(){
     c.beginPath(); c.moveTo(-7, -8); c.lineTo(-2, 6); c.lineTo(9, -8); c.fill(); c.stroke();
     c.fillRect(-7, -13, 17, 6); c.fillStyle = INK; c.textAlign = 'center'; c.fillText(text, 0, -16); c.restore();
   }
-  function anger(c, [x, y], k) {                             // dấu 💢
+  function anger(c, [x, y], k) {                             // anger vein mark
     if (k <= .02) return;
     c.save(); c.translate(x, y); c.scale(k, k); c.strokeStyle = RED; c.lineWidth = 5; c.lineCap = 'round';
     for (let i = 0; i < 4; i++) { c.rotate(PI / 2); c.beginPath(); c.moveTo(4, 14); c.quadraticCurveTo(4, 4, 14, 4); c.stroke(); }
@@ -460,24 +460,24 @@ void main(){
     meow(c, t, at) { bubble(c, at([0, 1.62, .20]), 'MEOW!', sm(.06, .20, t) * (1 - sm(.86, .98, t))); },
     purr(c, t, at) { c.strokeStyle = INK; c.lineWidth = 3; c.lineCap = 'round'; for (const s of [-1, 1]) { const [x, y] = at([s * .66, 1.12, .3]), d = 3 * sin(t * TAU * 4) * s; c.beginPath(); c.moveTo(x + d, y - 13); c.quadraticCurveTo(x + d + 6 * s, y, x + d, y + 13); c.stroke(); } for (const [off, hx, col] of [[0, .30, '#ef7f86'], [.5, -.28, '#f3c64b']]) { const k = (t + off) % 1, [x, y] = at([hx, 1.62, .3]), s = 8 * sm(0, .2, k) * (1 - sm(.8, 1, k)); if (s > .5) { c.fillStyle = col; c.save(); c.translate(x, y - k * 24); c.scale(s / 8, s / 8); c.beginPath(); c.moveTo(0, 8); c.bezierCurveTo(-16, -3, -7, -13, 0, -5); c.bezierCurveTo(7, -13, 16, -3, 0, 8); c.fill(); c.restore(); } } },
     dizzy(c, t, at, p) { if (t > .95) return; let [x, y] = at([p.H[0], p.H[1] + .52, p.H[2]]); x = min(264, max(56, x)); y = min(290, max(32, y));[0, 1, 2].forEach(i => { const a = t * TAU * 3 + i * TAU / 3; star(c, [x + cos(a) * 34, y + sin(a) * 11], 9, a); }); },
-    rage(c, t, at) { const k = sm(.10, .22, t) * (1 - sm(.84, .95, t)); bubble(c, at([0, 1.42, .30]), 'KHÈÈÈ!', k * (1 + .04 * sin(t * 90)), .06); anger(c, at([.52, 1.12, .3]), k); },
-    no(c, t, at) { bubble(c, at([0, 1.70, .20]), 'HỨ!', .92 + .06 * sin(t * TAU * 2)); },
+    rage(c, t, at) { const k = sm(.10, .22, t) * (1 - sm(.84, .95, t)); bubble(c, at([0, 1.42, .30]), 'HISSS!', k * (1 + .04 * sin(t * 90)), .06); anger(c, at([.52, 1.12, .3]), k); },
+    no(c, t, at) { bubble(c, at([0, 1.70, .20]), 'HMPH!', .92 + .06 * sin(t * TAU * 2)); },
     dust(c, t, at) { if (t > .8) return;[[-.20, .58], [.04, .66], [.24, .56]].forEach(([x, z], i) => { const [X, Y] = at([x, .06, z]); c.fillStyle = '#aab3b9'; c.beginPath(); c.arc(X, Y - t * 12, (9 - i * 1.5) * (1 - t), 0, TAU); c.fill(); }); },
     bump(c, t, at) { const k = sm(.22, .30, t) * (1 - sm(.66, .82, t)); if (k > .05) star(c, at([.06, .88, .58]), 17 * k, t * 3); },
   };
 
   function frame(ctx, name, t, d) {
     const clip = CLIPS[name], p = clip.f(t), yaw = d * PI / 4, pl = place(p, yaw);
-    if (cos(yaw) > -.1 && !p.ry) p.hy -= .42 * sin(yaw);        // nhìn nghiêng thì ngoái mặt về phía người xem
+    if (cos(yaw) > -.1 && !p.ry) p.hy -= .42 * sin(yaw);        // turn head slightly toward viewer in profile
     renderCat(p, pl);
-    ctx.fillStyle = 'rgba(12,14,18,.14)'; ctx.beginPath();   // bóng đổ phẳng
+    ctx.fillStyle = 'rgba(12,14,18,.14)'; ctx.beginPath();   // flat ground shadow
     const [bx, by] = place({ ...p, rx: 0, rz: 0, lift: 0 }, yaw).px([0, 0, (p.P[2] + p.C[2]) / 2 + .06]);
     ctx.ellipse(bx, by, 50 * p.shadow, 20 * p.shadow, 0, 0, TAU); ctx.fill();
     const cat = () => stick(ctx, glc);
     if (!clip.fx) return cat();
     const c = cv(F).getContext('2d'); FX[clip.fx](c, t, pl.px, p);
     const held = ['file', 'yarn', 'dust', 'impact', 'tap', 'bump'].includes(clip.fx), fx = () => stick(ctx, c.canvas, 4);
-    if (held && cos(yaw) < -.1) { fx(); cat(); } else { cat(); fx(); }   // đồ ở phía xa thì nằm sau lưng mèo
+    if (held && cos(yaw) < -.1) { fx(); cat(); } else { cat(); fx(); }   // draw behind pet when facing away
   }
   const at = (clip, i) => clip.loop ? i / clip.n : i / (clip.n - 1);
   function sheet(name) {
@@ -485,7 +485,7 @@ void main(){
     for (let d = 0; d < 8; d++) for (let i = 0; i < clip.n; i++) { x.clearRect(0, 0, F, F); frame(x, name, at(clip, i), d); o.drawImage(cell, i * F, d * F); }
     return out.toDataURL('image/png');
   }
-  // bảng xem thử: 6 khung của mỗi clip
+  // contact sheet preview: 6 frames per clip
   function contact(names, d, k = .5) {
     const ui = document.getElementById('ui'), big = cv(F * k * 6 + 70, F * k * names.length), o = big.getContext('2d'); o.font = '14px system-ui';
     names.forEach((n, r) => { o.fillText(n, 4, F * k * (r + .5)); for (let i = 0; i < 6; i++) { const c = cv(F); frame(c.getContext('2d'), n, CLIPS[n].loop ? i / 6 : i / 5, d); o.drawImage(c, 70 + i * F * k, r * F * k, F * k, F * k); } });

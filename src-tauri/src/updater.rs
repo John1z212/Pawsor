@@ -1,5 +1,5 @@
-//! Tự động kiểm tra bản mới trên GitHub Releases, tải về, kiểm tra định dạng PE hợp lệ,
-//! ghi đè nguyên tử lên đúng file Pawsor.exe hiện tại và tự khởi động lại sạch sẽ.
+//! Checks GitHub Releases for updates, downloads and verifies a valid PE executable,
+//! atomically swaps the current Pawsor.exe in place, and relaunches cleanly.
 
 use std::{
     fs,
@@ -71,7 +71,7 @@ pub fn parse_release_output(out: &str) -> Option<ReleaseInfo> {
     Some(ReleaseInfo { tag, url })
 }
 
-/// Kiểm tra tiêu đề PE hợp lệ (`MZ` + `PE\0\0`) để tuyệt đối không bao giờ ghi đè bằng file HTML lỗi hay file hỏng.
+/// Verifies a valid PE header (`MZ` + `PE\0\0`) so we never overwrite the binary with an HTML error page or corrupt file.
 pub fn is_valid_pe_header(data: &[u8]) -> bool {
     if data.len() < 0x40 || &data[0..2] != b"MZ" {
         return false;
@@ -105,30 +105,19 @@ pub fn fetch_latest_release() -> Option<ReleaseInfo> {
     parse_release_output(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Tải bản mới về `%TEMP%`, kiểm tra PE hợp lệ, kiểm tra quyền ghi thư mục cài đặt và chuẩn bị helper `--apply-update`.
-/// Nếu có bất kỳ lỗi nào ở bước này, Pawsor đang chạy vẫn nguyên vẹn 100%.
-pub fn download_and_prepare(url: &str, vi: bool) -> Result<PreparedUpdate, String> {
+/// Downloads the release to `%TEMP%`, verifies the PE binary, checks write access to the install folder,
+/// and stages the `--apply-update` helper. If anything fails here, the running Pawsor stays 100% intact.
+pub fn download_and_prepare(url: &str) -> Result<PreparedUpdate, String> {
     if !is_allowed_release_url(url) {
-        return Err(if vi { "Đường dẫn tải không hợp lệ." } else { "Invalid download URL." }.into());
+        return Err("Invalid download URL.".into());
     }
-    let target_exe = std::env::current_exe().map_err(|_| {
-        if vi { "Không xác định được vị trí Pawsor.exe." } else { "Could not locate Pawsor.exe." }
-    })?;
-    let target_dir = target_exe.parent().ok_or(if vi {
-        "Không xác định được thư mục Pawsor."
-    } else {
-        "Could not locate Pawsor folder."
-    })?;
+    let target_exe = std::env::current_exe().map_err(|_| "Could not locate Pawsor.exe.")?;
+    let target_dir = target_exe.parent().ok_or("Could not locate Pawsor folder.")?;
 
-    // Kiểm tra quyền ghi thư mục trước khi tải để tránh tắt app vô ích nếu đang ở Program Files không có Admin
+    // Check write permission before downloading so we never exit needlessly from a read-only folder (e.g. Program Files)
     let probe = target_dir.join(format!(".pawsor_upd_probe_{}", std::process::id()));
     if fs::write(&probe, b"ok").is_err() {
-        return Err(if vi {
-            "Thư mục chứa Pawsor.exe không có quyền ghi — hãy chạy bằng quyền Admin hoặc tải thủ công."
-        } else {
-            "Pawsor folder is read-only — run as Administrator or download manually."
-        }
-        .into());
+        return Err("Pawsor folder is read-only — run as Administrator or download manually.".into());
     }
     let _ = fs::remove_file(&probe);
 
@@ -144,43 +133,43 @@ pub fn download_and_prepare(url: &str, vi: bool) -> Result<PreparedUpdate, Strin
         .env("PAWSOR_DST", &staged_exe)
         .creation_flags(CREATE_NO_WINDOW.0)
         .status()
-        .map_err(|_| if vi { "Không thể khởi chạy trình tải." } else { "Failed to start downloader." })?;
+        .map_err(|_| "Failed to start downloader.")?;
 
     if !status.success() {
         let _ = fs::remove_file(&staged_exe);
-        return Err(if vi { "Tải bản cập nhật thất bại. Kiểm tra mạng rồi thử lại." } else { "Download failed. Check your connection and retry." }.into());
+        return Err("Download failed. Check your connection and retry.".into());
     }
 
     let bytes = fs::read(&staged_exe).map_err(|_| {
         let _ = fs::remove_file(&staged_exe);
-        if vi { "Không đọc được file vừa tải." } else { "Could not read downloaded file." }
+        "Could not read downloaded file."
     })?;
     if !is_valid_pe_exe(&bytes) {
         let _ = fs::remove_file(&staged_exe);
-        return Err(if vi { "File tải về không hợp lệ hoặc bị hỏng." } else { "Downloaded file is invalid or corrupted." }.into());
+        return Err("Downloaded file is invalid or corrupted.".into());
     }
 
-    // Sao chép bản Pawsor hiện tại ra %TEMP% làm updater tạm để không giữ khóa lên target_exe
+    // Copy the current Pawsor binary to %TEMP% as a helper so it does not hold a file lock on target_exe
     let helper_exe = std::env::temp_dir().join(format!("pawsor-updater-{}.exe", std::process::id()));
     let _ = fs::remove_file(&helper_exe);
     fs::copy(&target_exe, &helper_exe).map_err(|_| {
         let _ = fs::remove_file(&staged_exe);
-        if vi { "Không chuẩn bị được bộ cài tự động." } else { "Could not prepare updater helper." }
+        "Could not prepare updater helper."
     })?;
 
     Ok(PreparedUpdate { target_exe, staged_exe, helper_exe })
 }
 
-/// Khởi chạy helper `%TEMP%\pawsor-updater-*.exe --apply-update`, gửi lệnh thoát sạch cho daemon,
-/// và kết thúc cửa sổ Cài đặt để toàn bộ khóa file trên `Pawsor.exe` được giải phóng ngay.
-pub fn launch_apply_and_exit(prep: &PreparedUpdate, vi: bool) -> Result<(), String> {
+/// Launches `%TEMP%\pawsor-updater-*.exe --apply-update`, signals the daemon to exit cleanly,
+/// and exits the Settings window so all file locks on `Pawsor.exe` are released immediately.
+pub fn launch_apply_and_exit(prep: &PreparedUpdate) -> Result<(), String> {
     Command::new(&prep.helper_exe)
         .arg("--apply-update")
         .arg(&prep.target_exe)
         .arg(&prep.staged_exe)
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
-        .map_err(|_| if vi { "Không chạy được bộ cập nhật." } else { "Could not launch updater." })?;
+        .map_err(|_| "Could not launch updater.")?;
 
     unsafe {
         if let Ok(hwnd) = FindWindowW(w!("PawsorDaemon"), None) {
@@ -192,8 +181,8 @@ pub fn launch_apply_and_exit(prep: &PreparedUpdate, vi: bool) -> Result<(), Stri
     std::process::exit(0);
 }
 
-/// Đổi tên nguyên tử trên cùng ổ đĩa (`target -> target.old`, `staged_same_dir -> target`),
-/// có tự động hoàn tác nếu bước thứ hai thất bại để người dùng không bao giờ bị mất file `.exe`.
+/// Atomically renames on the same volume (`target -> target.old`, `staged_same_dir -> target`),
+/// rolling back automatically if the second rename fails so the user never loses their `.exe`.
 pub fn swap_exe_atomic(target: &Path, staged_same_dir: &Path) -> std::io::Result<()> {
     let backup = backup_path(target);
     let _ = fs::remove_file(&backup);
@@ -222,8 +211,8 @@ fn temp_sibling_path(target: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// Chạy từ `%TEMP%\pawsor-updater-*.exe --apply-update <target_exe> <staged_exe>`:
-/// sao chép file mới sang cùng ổ đĩa, chờ daemon/UI/watchdog đóng hẳn, ghi đè nguyên tử và mở lại Pawsor mới.
+/// Runs from `%TEMP%\pawsor-updater-*.exe --apply-update <target_exe> <staged_exe>`:
+/// copies the new binary to the same volume, waits for daemon/UI/watchdog to exit, swaps atomically, and relaunches Pawsor.
 pub fn apply_update(target: &Path, staged: &Path) {
     crate::cursor::restore();
     let local_new = temp_sibling_path(target);
@@ -249,7 +238,7 @@ pub fn apply_update(target: &Path, staged: &Path) {
         let _ = fs::remove_file(&local_new);
     }
 
-    // Chờ nhẹ để mutex tiến trình cũ giải phóng hoàn toàn rồi khởi chạy lại đúng đường dẫn cũ
+    // Wait briefly so the old process mutex is fully released before relaunching at the original path
     thread::sleep(Duration::from_millis(260));
     crate::cursor::restore();
     let _ = Command::new(target).spawn();
@@ -263,7 +252,7 @@ pub fn now_unix_secs() -> u64 {
 
 const NOTIFY_COOLDOWN_SECS: u64 = 24 * 3600;
 
-/// Chỉ hiện thông báo Windows tối đa 1 lần mỗi 24 giờ cho cùng 1 phiên bản mới (chống làm phiền nếu người dùng tắt bật app nhiều lần trong ngày).
+/// Shows the Windows update notification at most once per 24 hours for the same tag to avoid nagging on restarts.
 pub fn should_notify_update(dir: &Path, tag: &str, now_secs: u64) -> bool {
     let Ok(raw) = fs::read_to_string(dir.join("last_update_notify.txt")) else {
         return true;
@@ -279,7 +268,7 @@ pub fn mark_update_notified(dir: &Path, tag: &str, now_secs: u64) {
     let _ = fs::write(dir.join("last_update_notify.txt"), format!("{}\n{now_secs}", tag.trim()));
 }
 
-/// Dọn file `.old`, `.new` và file helper tạm trong `%TEMP%` còn sót sau lần tự cập nhật trước.
+/// Cleans up leftover `.old`, `.new`, and temporary helper files in `%TEMP%` from a previous self-update.
 pub fn cleanup_leftovers() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = fs::remove_file(backup_path(&exe));
@@ -316,11 +305,11 @@ mod tests {
         assert_eq!(parsed.tag, "v1.8.0");
         assert_eq!(parsed.url, "https://github.com/John1z212/Pawsor/releases/download/v1.8.0/Pawsor.exe");
 
-        // Nếu dòng 2 trống vẫn tạo link tải chính chủ hợp lệ
+        // Even if line 2 is empty, synthesize the official release download URL
         let fallback = parse_release_output("v1.8.1\n").unwrap();
         assert_eq!(fallback.url, "https://github.com/John1z212/Pawsor/releases/download/v1.8.1/Pawsor.exe");
 
-        // Chặn mọi URL ngoài repo hoặc chứa ký tự lạ
+        // Reject any URL outside this repository or containing unsafe characters
         assert!(!is_allowed_release_url("http://github.com/John1z212/Pawsor/releases/download/v1.8.0/Pawsor.exe"));
         assert!(!is_allowed_release_url("https://evil.example/Pawsor.exe"));
         assert!(!is_allowed_release_url("https://github.com/John1z212/Pawsor/releases/download/v1.8.0/readme.txt"));
@@ -336,7 +325,7 @@ mod tests {
         fake_pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
         fake_pe[0x80..0x84].copy_from_slice(b"PE\0\0");
         assert!(is_valid_pe_header(&fake_pe));
-        assert!(!is_valid_pe_exe(&fake_pe)); // quá nhỏ (< 512 KB)
+        assert!(!is_valid_pe_exe(&fake_pe)); // too small (< 512 KB)
 
         fake_pe.resize(MIN_EXE_BYTES, 0);
         assert!(is_valid_pe_exe(&fake_pe));
@@ -366,11 +355,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         assert!(should_notify_update(&dir, "v1.8.2", 1_000_000));
         mark_update_notified(&dir, "v1.8.2", 1_000_000);
-        // Cùng bản mới trong vòng 24 giờ -> không spam lại
+        // Same release within 24 hours -> do not notify again
         assert!(!should_notify_update(&dir, "v1.8.2", 1_000_000 + 3600));
-        // Sang bản mới hơn -> thông báo ngay
+        // Newer release -> notify immediately
         assert!(should_notify_update(&dir, "v1.9.0", 1_000_000 + 3600));
-        // Sau 24 giờ vẫn chưa cập nhật -> nhắc nhẹ 1 lần nữa
+        // After 24 hours without updating -> remind once more
         assert!(should_notify_update(&dir, "v1.8.2", 1_000_000 + NOTIFY_COOLDOWN_SECS));
         let _ = fs::remove_dir_all(&dir);
     }

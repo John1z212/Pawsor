@@ -1,4 +1,4 @@
-//! Cửa sổ cài đặt Pawsor viết bằng Rust thuần (eframe/egui) — không dùng WebView2.
+//! Pawsor settings window built in pure Rust (eframe/egui) without WebView2.
 use crate::{pack::{self, Pack}, pointer::{self, PointerCache}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::{self, Settings}, sound, WM_RELOAD};
 use eframe::egui::{self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 use image::{ImageReader, RgbaImage};
@@ -22,10 +22,9 @@ fn f_bold(sz: f32) -> FontId { FontId::new(sz, FontFamily::Name("bold".into())) 
 fn f_semi(sz: f32) -> FontId { FontId::new(sz, FontFamily::Name("semi".into())) }
 fn f_reg(sz: f32) -> FontId { FontId::proportional(sz) }
 
-const DIRS_EN: [&str; 8] = ["Front", "Front-right", "Right", "Back-right", "Back", "Back-left", "Left", "Front-left"];
-const DIRS_VI: [&str; 8] = ["Nhìn thẳng", "Phải dưới", "Phải", "Phải trên", "Quay lưng", "Trái trên", "Trái", "Trái dưới"];
+const DIRS: [&str; 8] = ["Front", "Front-right", "Right", "Back-right", "Back", "Back-left", "Left", "Front-left"];
 
-const MOVES_EN: [(&str, &str, &str); 27] = [
+const MOVES: [(&str, &str, &str); 27] = [
     ("idle", "Idle", "breathe & idle"), ("walk", "Move cursor", "walk / glide"), ("run", "Swipe fast", "sprint"), ("skid", "Stop suddenly", "brake skid"),
     ("left", "Left click", "left tap"), ("right", "Right click", "right tap"), ("both", "Middle click", "double slam"), ("double", "Double click", "pounce"),
     ("hold", "Hold still", "crouch & wiggle"), ("rage", "Rapid clicks", "angry / threat pose"), ("drag", "Drag", "tug toy"), ("file", "Drag file", "carry paper"),
@@ -35,27 +34,10 @@ const MOVES_EN: [(&str, &str, &str); 27] = [
     ("lie", "Idle 25s", "lie down"), ("sleep", "Idle longer", "fall asleep"), ("wake", "Move while asleep", "stretch & wake"),
 ];
 
-const MOVES_VI: [(&str, &str, &str); 27] = [
-    ("idle", "Đứng yên", "thở, vẫy đuôi"), ("walk", "Di chuột chậm", "đi bộ / lướt"), ("run", "Lia chuột nhanh", "chạy nhanh"), ("skid", "Đang chạy dừng gấp", "phanh trượt"),
-    ("left", "Click trái", "đập chân trái"), ("right", "Click phải", "đập chân phải"), ("both", "Click giữa", "đập hai chân"), ("double", "Click đúp", "nhảy vồ"),
-    ("hold", "Giữ chuột trái im", "rình, lắc mông"), ("rage", "Click liên tục", "xù lông / dọa"), ("drag", "Kéo chuột", "kéo đồ chơi"), ("file", "Kéo file", "tha tờ giấy"),
-    ("roll", "Lăn con lăn", "tuyệt chiêu cuộn riêng"), ("hop", "Nút lùi / tới", "nhảy vui vẻ"), ("purr", "Lắc chuột nhẹ", "khoái, thả tim"), ("dizzy", "Lắc chuột mạnh", "chóng mặt té"),
-    ("chase", "Xoay vòng tròn", "xoay vòng"), ("bump", "Đẩy vào mép màn hình", "cụng đầu"), ("hand", "Rê lên link", "đưa tay chỉ"), ("no", "Chỗ không bấm được", "lắc đầu"),
-    ("loading", "Máy đang tải", "ngồi chờ"), ("meow", "Chỉnh âm lượng", "kêu / biểu cảm"), ("sit", "Để yên 6 giây", "ngồi thư giãn"), ("play", "Để yên 13 giây", "tự chơi đồ chơi"),
-    ("lie", "Để yên 25 giây", "nằm xuống"), ("sleep", "Để yên lâu hơn", "ngủ khò"), ("wake", "Đụng lại lúc ngủ", "vươn vai dậy"),
-];
-
-fn model_label<'a>(id: &str, name: &'a str, vi: bool) -> &'a str {
-    if !vi {
-        return match id { "cam" => "Orange Cat", "bunny" => "Lop Bunny", _ => name };
-    }
-    name
-}
-
 static ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
 
 pub fn run(dir: PathBuf, hotkey_ok: bool, check_now: bool) {
-    // tránh mở 2 cửa sổ cài đặt song song (dùng mutex riêng, không nhầm tab trình duyệt cùng tên)
+    // Prevent opening two settings windows at once (uses a dedicated mutex so browser tabs with the same title do not collide)
     let _mutex = unsafe {
         let m = CreateMutexW(None, false, w!("Local\\vn.pawsor.app.settings")).ok();
         if GetLastError() == ERROR_ALREADY_EXISTS { return; }
@@ -79,7 +61,7 @@ pub fn run(dir: PathBuf, hotkey_ok: bool, check_now: bool) {
         let gpu = cc.gl.clone().and_then(GpuRig::from_glow);
         Ok(Box::new(AppUi::new(dir, hotkey_ok, check_now, gpu)))
     })) {
-        let _ = fs::write(std::env::temp_dir().join("pawsor-loi.txt"), format!("egui error: {e}"));
+        let _ = fs::write(std::env::temp_dir().join("pawsor-error.txt"), format!("egui error: {e}"));
     }
 }
 
@@ -188,7 +170,7 @@ impl AppUi {
             settings.pointer = "cat".into();
         }
         ptr_cache.set(loaded_ptr);
-        // Giải mã trước toàn bộ ảnh icon model trên luồng nền để khung hình đầu tiên của Cài đặt vẽ tức thì (0 ms giải mã PNG)!
+        // Pre-decode all model icons on a background thread so the first Settings frame renders immediately
         let icon_ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
         let icon_dir = models_dir.clone();
         let (itx, irx) = std::sync::mpsc::channel();
@@ -208,7 +190,7 @@ impl AppUi {
             }
             let _ = itx.send(decoded);
         });
-        // Nếu mở từ thông báo cập nhật -> kiểm tra ngay lập tức; mở thường -> hoãn 2.5 giây để không tranh CPU lúc mở Cài đặt
+        // Check immediately if opened from an update toast; otherwise defer by 2.5s to keep window launch snappy
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             if !check_now { std::thread::sleep(Duration::from_millis(2500)); }
@@ -247,14 +229,13 @@ impl AppUi {
         if let Some(rx) = &self.dl_rx {
             if let Ok(res) = rx.try_recv() {
                 self.dl_rx = None;
-                let vi = self.settings.lang == "vi";
                 let rel = match &self.upd_state {
                     UpdateState::Downloading(r) | UpdateState::Available(r) | UpdateState::InstallErr(r, _) => Some(r.clone()),
                     _ => None,
                 };
                 match res {
                     Ok(prep) => {
-                        if let Err(err) = crate::updater::launch_apply_and_exit(&prep, vi) {
+                        if let Err(err) = crate::updater::launch_apply_and_exit(&prep) {
                             if let Some(r) = rel {
                                 self.upd_state = UpdateState::InstallErr(r, err);
                             } else {
@@ -277,11 +258,10 @@ impl AppUi {
     fn start_update_download(&mut self, rel: crate::updater::ReleaseInfo) {
         if matches!(self.upd_state, UpdateState::Downloading(_)) { return; }
         let url = rel.url.clone();
-        let vi = self.settings.lang == "vi";
         self.upd_state = UpdateState::Downloading(rel);
         let (tx, rx) = std::sync::mpsc::channel();
         self.dl_rx = Some(rx);
-        std::thread::spawn(move || { let _ = tx.send(crate::updater::download_and_prepare(&url, vi)); });
+        std::thread::spawn(move || { let _ = tx.send(crate::updater::download_and_prepare(&url)); });
     }
 
     fn models_dir(&self) -> PathBuf { self.dir.join("models") }
@@ -297,7 +277,7 @@ impl AppUi {
         }
         self.error = None;
         if let Err(e) = settings::save(&self.dir, &self.settings) {
-            self.error = Some(format!("Không lưu được cài đặt: {e}"));
+            self.error = Some(format!("Could not save settings: {e}"));
         }
         self.last_mtime = fs::metadata(self.dir.join("settings.json")).and_then(|m| m.modified()).ok();
         unsafe {
@@ -340,7 +320,7 @@ impl AppUi {
     fn import_path(&mut self, path: &std::path::Path) {
         self.error = None;
         let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
-        match fs::read(path).map_err(|e| format!("Không đọc được file: {e}")).and_then(|b| pack::import(&name, &b, &self.models_dir())) {
+        match fs::read(path).map_err(|e| format!("Could not read file: {e}")).and_then(|b| pack::import(&name, &b, &self.models_dir())) {
             Ok(id) => {
                 self.icons.remove(&id);
                 self.sheet_key = (String::new(), String::new());
@@ -407,7 +387,7 @@ impl AppUi {
         self.icons.remove(id);
         self.commit();
         if let Err(e) = fs::remove_dir_all(self.models_dir().join(id)) {
-            self.error = Some(format!("Không xoá được: {e}"));
+            self.error = Some(format!("Could not delete model: {e}"));
         }
         self.models = pack::list(&self.models_dir());
     }
@@ -426,7 +406,7 @@ impl AppUi {
 
     fn icon_tex(&mut self, ctx: &egui::Context, id: &str) -> Option<TextureHandle> {
         if let Some(t) = self.icons.get(id) { return t.clone(); }
-        // Nếu luồng nền đang giải mã icon lần đầu, chờ nó xong (chỉ vài ms) thay vì giải mã đồng bộ trên khung hình đầu
+        // While the background thread is decoding icons initially, wait a few ms instead of blocking the first frame
         if self.icon_rx.is_some() { return None; }
         let bytes = pack::builtin_icon(id).map(|b| b.to_vec()).or_else(|| fs::read(self.models_dir().join(id).join("icon.png")).ok());
         let tex = bytes
@@ -452,12 +432,12 @@ impl AppUi {
             self.clip = "idle".into();
             self.clip_from = Instant::now();
         }
-        // nhánh dựng GPU thời gian thực cho model 3D (tích hợp + gói nhập ngoài có `gpu_skin`)
+        // Real-time GPU rendering path for 3D models (built-in + imported packs with `gpu_skin`)
         if let Some(skin) = m.gpu_skin_id() {
             if let Some(gpu) = &mut self.gpu {
                 let target_iv = Duration::from_millis(33);
                 if self.preview_tex.is_some() && self.last_preview.elapsed() < target_iv {
-                    // Tận dụng khoảng nghỉ giữa các khung hình xem trước để nạp sẵn 1 file shader cache nhị phân (~1ms) -> đổi model tức thì 0ms!
+                    // Use idle gaps between preview frames to warm up one cached shader binary (~1ms) for instant model switching
                     let _ = gpu.warmup_next_cached();
                     return target_iv.saturating_sub(self.last_preview.elapsed()).max(Duration::from_millis(8));
                 }
@@ -561,7 +541,7 @@ impl eframe::App for AppUi {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_external();
         self.poll_icons(ctx);
-        // Ngừng dựng preview GPU khi cửa sổ đang thu nhỏ hoặc bị cửa sổ khác che kín hoàn toàn (~0% CPU/GPU)
+        // Pause GPU preview rendering when the window is minimized or completely occluded (~0% CPU/GPU)
         if !settings_window_visible(ctx, &mut self.self_hwnd) {
             ctx.request_repaint_after(Duration::from_millis(500));
             return;
@@ -569,7 +549,7 @@ impl eframe::App for AppUi {
         let wait = self.update_preview(ctx);
         ctx.request_repaint_after(wait);
 
-        // kéo thả file vào cửa sổ: .cur / .ani nhập thành con trỏ, các định dạng khác vẫn nhập thành model
+        // Drag-and-drop into the window: .cur / .ani imports as a custom pointer; other formats import as a model
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if let Some(p) = dropped.first() {
             if pointer::is_cursor_ext(p) { self.import_pointer_path(p); } else { self.import_path(p); }
@@ -582,12 +562,9 @@ impl eframe::App for AppUi {
         self.poll_update();
 
         let m = self.current_model().clone();
-        let vi = self.settings.lang == "vi";
-        let mname = model_label(&m.id, &m.name, vi).to_string();
-        let dirs = if vi { &DIRS_VI } else { &DIRS_EN };
-        let moves = if vi { &MOVES_VI } else { &MOVES_EN };
+        let mname = m.name.clone();
 
-        // ---- Cột trái: sân khấu xem thử ----
+        // ---- Left column: preview stage ----
         egui::SidePanel::left("stage")
             .resizable(false)
             .exact_width(326.0)
@@ -603,37 +580,11 @@ impl eframe::App for AppUi {
                         .show(ui, |ui| {
                             ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(f_semi(10.5)).color(SOFT));
                         });
-                    ui.label(RichText::new(match (vi, on) {
-                        (true, true) => "· Bật",
-                        (true, false) => "· Tắt",
-                        (false, true) => "· On",
-                        (false, false) => "· Off",
-                    }).font(f_reg(12.0)).color(SOFT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(11))
-                            .inner_margin(egui::Margin::symmetric(3, 2))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                    for (code, lbl) in [("en", "EN"), ("vi", "VI")] {
-                                        let sel = self.settings.lang == code;
-                                        let b = egui::Button::new(RichText::new(lbl).font(f_semi(11.5)).color(if sel { EYE } else { SOFT }))
-                                            .fill(if sel { INK } else { Color32::TRANSPARENT })
-                                            .frame(false)
-                                            .corner_radius(CornerRadius::same(8))
-                                            .min_size(Vec2::new(28.0, 20.0));
-                                        if ui.add(b).clicked() && !sel {
-                                            self.settings.lang = code.into();
-                                            self.commit();
-                                        }
-                                    }
-                                });
-                            });
-                    });
+                    ui.label(RichText::new(if on { "· On" } else { "· Off" }).font(f_reg(12.0)).color(SOFT));
                 });
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
-                    // Bục xem trước bo tròn màu trắng sạch kiểu studio
+                    // Clean white studio-style rounded preview pedestal
                     egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(22))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
@@ -656,7 +607,7 @@ impl eframe::App for AppUi {
                                         if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("‹").font(f_bold(15.0)).color(INK)).frame(false)).clicked() {
                                             self.dir_idx = (self.dir_idx + 7) % 8;
                                         }
-                                        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(dirs[self.dir_idx]).font(f_semi(12.5)).color(INK)));
+                                        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(DIRS[self.dir_idx]).font(f_semi(12.5)).color(INK)));
                                         if ui.add_sized([22.0, 22.0], egui::Button::new(RichText::new("›").font(f_bold(15.0)).color(INK)).frame(false)).clicked() {
                                             self.dir_idx = (self.dir_idx + 1) % 8;
                                         }
@@ -672,11 +623,10 @@ impl eframe::App for AppUi {
 
                     let on = self.settings.enabled;
                     let (short_m, _) = fit_text(ui, &mname, f_semi(14.5), 116.0);
-                    let label = match (vi, on) {
-                        (true, true) => "Trả lại mũi tên gốc".into(),
-                        (true, false) => format!("Bật con trỏ {short_m}"),
-                        (false, true) => "Restore default arrow".into(),
-                        (false, false) => format!("Use {short_m} as cursor"),
+                    let label = if on {
+                        "Restore default arrow".into()
+                    } else {
+                        format!("Use {short_m} as cursor")
                     };
                     let btn = egui::Button::new(RichText::new(label).font(f_semi(14.2)).color(if on { INK } else { EYE }))
                         .fill(if on { CARD } else { INK })
@@ -689,21 +639,20 @@ impl eframe::App for AppUi {
                     }
 
                     ui.add_space(10.0);
-                    let hk = match (vi, self.hotkey_ok) {
-                        (true, true) => "Bấm Ctrl + Alt + M ở bất cứ đâu để bật/tắt nhanh",
-                        (true, false) => "Phím Ctrl + Alt + M đang bị app khác dùng — bật/tắt bằng nút này hoặc biểu tượng ở khay hệ thống",
-                        (false, true) => "Press Ctrl + Alt + M anywhere to toggle",
-                        (false, false) => "Ctrl + Alt + M is used by another app — toggle here or from the system tray",
+                    let hk = if self.hotkey_ok {
+                        "Press Ctrl + Alt + M anywhere to toggle"
+                    } else {
+                        "Ctrl + Alt + M is used by another app — toggle here or from the system tray"
                     };
                     ui.label(RichText::new(hk).font(f_reg(12.0)).color(SOFT));
                 });
             });
 
-        // ---- Cột phải: thanh trạng thái cập nhật cố định trên đầu + model, cài đặt, động tác ----
+        // ---- Right column: pinned update bar + models, settings, actions ----
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(SHEET).inner_margin(egui::Margin::symmetric(28, 20)))
             .show(ctx, |ui| {
-                // Thanh Phiên bản & Cập nhật luôn nằm rõ ràng ngay trên đầu, phía trên mục chọn Model!
+                // Version & Update status bar pinned at the top above the Models section
                 let mut start_dl: Option<crate::updater::ReleaseInfo> = None;
                 let mut want_check = false;
                 let (bar_fill, bar_stroke) = match &self.upd_state {
@@ -721,19 +670,11 @@ impl eframe::App for AppUi {
                         ui.horizontal(|ui| {
                             match &self.upd_state {
                                 UpdateState::Available(rel) => {
-                                    let msg = if vi {
-                                        format!("★ Có bản mới {}! (đang dùng v{})", rel.tag, env!("CARGO_PKG_VERSION"))
-                                    } else {
-                                        format!("★ New version {} available! (current v{})", rel.tag, env!("CARGO_PKG_VERSION"))
-                                    };
+                                    let msg = format!("★ New version {} available! (current v{})", rel.tag, env!("CARGO_PKG_VERSION"));
                                     ui.label(RichText::new(msg).font(f_semi(12.8)).color(INK));
                                 }
                                 UpdateState::Downloading(rel) => {
-                                    let msg = if vi {
-                                        format!("Đang tải {} và tự động cài đè... Pawsor sẽ tự mở lại.", rel.tag)
-                                    } else {
-                                        format!("Downloading {} & installing... Pawsor will restart.", rel.tag)
-                                    };
+                                    let msg = format!("Downloading {} & installing... Pawsor will restart.", rel.tag);
                                     ui.label(RichText::new(msg).font(f_semi(12.5)).color(INK));
                                 }
                                 UpdateState::InstallErr(_, err) => {
@@ -742,9 +683,9 @@ impl eframe::App for AppUi {
                                 _ => {
                                     ui.label(RichText::new(format!("Pawsor v{}", env!("CARGO_PKG_VERSION"))).font(f_semi(12.5)).color(INK));
                                     match &self.upd_state {
-                                        UpdateState::Checking => { ui.label(RichText::new(if vi { "· Đang kiểm tra cập nhật..." } else { "· Checking for updates..." }).font(f_reg(12.0)).color(SOFT)); }
-                                        UpdateState::UpToDate => { ui.label(RichText::new(if vi { "· Đã là bản mới nhất" } else { "· Up to date" }).font(f_semi(12.0)).color(LIVE)); }
-                                        UpdateState::Err => { ui.label(RichText::new(if vi { "· Không kiểm tra được" } else { "· Check failed" }).font(f_reg(12.0)).color(SOFT)); }
+                                        UpdateState::Checking => { ui.label(RichText::new("· Checking for updates...").font(f_reg(12.0)).color(SOFT)); }
+                                        UpdateState::UpToDate => { ui.label(RichText::new("· Up to date").font(f_semi(12.0)).color(LIVE)); }
+                                        UpdateState::Err => { ui.label(RichText::new("· Check failed").font(f_reg(12.0)).color(SOFT)); }
                                         _ => {}
                                     }
                                 }
@@ -754,29 +695,29 @@ impl eframe::App for AppUi {
                                 match &self.upd_state {
                                     UpdateState::Available(rel) => {
                                         let rel = rel.clone();
-                                        let dl = egui::Button::new(RichText::new(if vi { "Cập nhật ngay" } else { "Update now" }).font(f_semi(12.0)).color(EYE))
+                                        let dl = egui::Button::new(RichText::new("Update now").font(f_semi(12.0)).color(EYE))
                                             .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
                                         if ui.add(dl).clicked() { start_dl = Some(rel); }
                                     }
                                     UpdateState::Downloading(_) => {
-                                        let busy = egui::Button::new(RichText::new(if vi { "Đang cập nhật..." } else { "Updating..." }).font(f_semi(11.8)).color(SOFT))
+                                        let busy = egui::Button::new(RichText::new("Updating...").font(f_semi(11.8)).color(SOFT))
                                             .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
                                         ui.add_enabled(false, busy);
                                     }
                                     UpdateState::InstallErr(rel, _) => {
                                         let rel = rel.clone();
-                                        let gh = egui::Button::new(RichText::new(if vi { "Mở GitHub" } else { "GitHub" }).font(f_semi(11.8)).color(INK))
+                                        let gh = egui::Button::new(RichText::new("GitHub").font(f_semi(11.8)).color(INK))
                                             .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
                                         if ui.add(gh).clicked() { open_url("https://github.com/John1z212/Pawsor/releases/latest"); }
-                                        let retry = egui::Button::new(RichText::new(if vi { "Thử lại" } else { "Retry" }).font(f_semi(11.8)).color(EYE))
+                                        let retry = egui::Button::new(RichText::new("Retry").font(f_semi(11.8)).color(EYE))
                                             .fill(INK).stroke(Stroke::new(1.0_f32, INK)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
                                         if ui.add(retry).clicked() { start_dl = Some(rel); }
                                     }
                                     _ => {
-                                        let bug_btn = egui::Button::new(RichText::new(if vi { "Báo lỗi" } else { "Report issue" }).font(f_semi(11.8)).color(SOFT))
+                                        let bug_btn = egui::Button::new(RichText::new("Report issue").font(f_semi(11.8)).color(SOFT))
                                             .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
                                         if ui.add(bug_btn).clicked() { open_url("https://github.com/John1z212/Pawsor/issues/new"); }
-                                        let chk_btn = egui::Button::new(RichText::new(if vi { "Kiểm tra cập nhật" } else { "Check updates" }).font(f_semi(11.8)).color(INK))
+                                        let chk_btn = egui::Button::new(RichText::new("Check updates").font(f_semi(11.8)).color(INK))
                                             .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 24.0));
                                         if ui.add(chk_btn).clicked() && !matches!(self.upd_state, UpdateState::Checking) { want_check = true; }
                                     }
@@ -803,14 +744,14 @@ impl eframe::App for AppUi {
                         ui.add_space(18.0);
                     }
 
-                    // --- Model (cuộn ngang mượt khi có nhiều model, không làm tràn/đẩy phần Cài đặt) ---
+                    // --- Models (horizontal scroll so many models never push down the Settings section) ---
                     let mut pick_model = None;
                     let mut del_model = None;
                     let mut want_add = false;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(if vi { "Model" } else { "Models" }).font(f_bold(16.5)).color(INK));
+                        ui.label(RichText::new("Models").font(f_bold(16.5)).color(INK));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let add_btn = egui::Button::new(RichText::new(if vi { "+ Thêm model" } else { "+ Add model" }).font(f_semi(12.0)).color(INK))
+                            let add_btn = egui::Button::new(RichText::new("+ Add model").font(f_semi(12.0)).color(INK))
                                 .fill(if hovering_file { EYE } else { CARD })
                                 .stroke(Stroke::new(1.0_f32, CARD_LINE))
                                 .corner_radius(CornerRadius::same(11))
@@ -819,7 +760,7 @@ impl eframe::App for AppUi {
                         });
                     });
                     ui.add_space(8.0);
-                    let ids: Vec<(String, String)> = self.models.iter().map(|p| (p.id.clone(), model_label(&p.id, &p.name, vi).to_string())).collect();
+                    let ids: Vec<(String, String)> = self.models.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
                     egui::ScrollArea::horizontal()
                         .id_salt("models_hscroll")
                         .auto_shrink([false, true])
@@ -868,9 +809,9 @@ impl eframe::App for AppUi {
                                         if !pack::is_builtin(id) {
                                             let sure = self.confirm_del.as_ref().is_some_and(|(d, _)| d == id);
                                             let txt = if sure {
-                                                RichText::new(if vi { "Xoá hẳn?" } else { "Confirm?" }).size(12.5).strong().color(YARN)
+                                                RichText::new("Confirm?").size(12.5).strong().color(YARN)
                                             } else {
-                                                RichText::new(if vi { "Xoá" } else { "Delete" }).size(12.5).color(SOFT).underline()
+                                                RichText::new("Delete").size(12.5).color(SOFT).underline()
                                             };
                                             ui.allocate_ui_with_layout(Vec2::new(106.0, 20.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                                                 if ui.add(egui::Button::new(txt).frame(false)).clicked() {
@@ -893,21 +834,17 @@ impl eframe::App for AppUi {
                     if want_add { if let Some(p) = pick_file() { self.import_path(&p); } }
 
                     ui.add_space(6.0);
-                    ui.label(RichText::new(if vi {
-                        "Hỗ trợ gói .zip hoặc một ảnh .png, .webp, .gif. Bạn cũng có thể kéo thả file thẳng vào đây."
-                    } else {
-                        "Supports .zip packs, or a single .png, .webp, .gif image. You can also drag and drop a file here."
-                    }).font(f_reg(12.2)).color(SOFT));
+                    ui.label(RichText::new("Supports .zip packs, or a single .png, .webp, .gif image. You can also drag and drop a file here.").font(f_reg(12.2)).color(SOFT));
                     ui.add_space(20.0);
 
-                    // --- Cài đặt (nhóm theo 3 thẻ Fluent gọn mắt) ---
-                    ui.label(RichText::new(if vi { "Cài đặt" } else { "Settings" }).font(f_bold(16.5)).color(INK));
+                    // --- Settings (grouped into clean Fluent cards) ---
+                    ui.label(RichText::new("Settings").font(f_bold(16.5)).color(INK));
                     ui.add_space(8.0);
                     let mut changed = false;
 
-                    // Card 1: Kích thước & Âm thanh
+                    // Card 1: Size & Sound
                     section_card(ui, |ui| {
-                        setting_row(ui, if vi { "Kích thước pet" } else { "Pet size" }, false, |ui| {
+                        setting_row(ui, "Pet size", false, |ui| {
                             ui.spacing_mut().slider_width = 160.0;
                             let r = ui.add(egui::Slider::new(&mut self.settings.size, 80..=288).step_by(8.0).show_value(false));
                             ui.add_sized([48.0, 20.0], egui::Label::new(RichText::new(format!("{} px", self.settings.size)).font(f_semi(12.5)).color(SOFT)));
@@ -927,8 +864,8 @@ impl eframe::App for AppUi {
                         });
                         ui.add_space(8.0);
                         card_divider(ui);
-                        setting_row(ui, if vi { "Âm thanh phản ứng" } else { "Sound effects" }, true, |ui| { if pill_toggle(ui, &mut self.settings.sound) { changed = true; } });
-                        setting_row(ui, if vi { "Âm lượng" } else { "Sound volume" }, false, |ui| {
+                        setting_row(ui, "Sound effects", true, |ui| { if pill_toggle(ui, &mut self.settings.sound) { changed = true; } });
+                        setting_row(ui, "Sound volume", false, |ui| {
                             ui.spacing_mut().slider_width = 160.0;
                             let r = ui.add(egui::Slider::new(&mut self.settings.volume, 0..=100).step_by(5.0).show_value(false));
                             ui.add_sized([48.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.volume)).font(f_semi(12.5)).color(SOFT)));
@@ -938,29 +875,29 @@ impl eframe::App for AppUi {
 
                     ui.add_space(10.0);
 
-                    // Card 2: Điểm ngắm click
+                    // Card 2: Click pointer
                     let mut pick_custom_ptr = false;
                     let mut remove_custom_ptr = false;
                     let mut new_hotspot: Option<(u32, u32, bool)> = None;
                     section_card(ui, |ui| {
-                        ui.label(RichText::new(if vi { "Kiểu điểm ngắm click" } else { "Click pointer style" }).font(f_semi(13.5)).color(INK));
+                        ui.label(RichText::new("Click pointer style").font(f_semi(13.5)).color(INK));
                         ui.add_space(7.0);
-                        let ptrs: [(&str, &str, &str); 9] = [
-                            ("cat", "Cat arrow", "Tai mèo"),
-                            ("laser", "Laser dot", "Chấm Laser"),
-                            ("star", "Sparkle", "Sao"),
-                            ("paw", "Pink paw", "Chân hồng"),
-                            ("cross", "Crosshair", "Chữ thập"),
-                            ("ring", "Ring pin", "Vòng tâm"),
-                            ("dot", "Dot", "Chấm tròn"),
-                            ("custom", "Add more pointer", "Thêm con trỏ"),
-                            ("off", "Off", "Tắt"),
+                        let ptrs: [(&str, &str); 9] = [
+                            ("cat", "Cat arrow"),
+                            ("laser", "Laser dot"),
+                            ("star", "Sparkle"),
+                            ("paw", "Pink paw"),
+                            ("cross", "Crosshair"),
+                            ("ring", "Ring pin"),
+                            ("dot", "Dot"),
+                            ("custom", "Add more pointer"),
+                            ("off", "Off"),
                         ];
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                            for (id, en, vn) in ptrs {
+                            for (id, label) in ptrs {
                                 let sel = self.settings.pointer == id;
-                                let btn = egui::Button::new(RichText::new(if vi { vn } else { en }).font(f_semi(12.0)).color(if sel { EYE } else { INK }))
+                                let btn = egui::Button::new(RichText::new(label).font(f_semi(12.0)).color(if sel { EYE } else { INK }))
                                     .fill(if sel { INK } else { PILL_BG })
                                     .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
                                     .corner_radius(CornerRadius::same(12))
@@ -991,7 +928,7 @@ impl eframe::App for AppUi {
                                 ui.add_space(8.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 12.0;
-                                    // Ô xem trước phóng to + chỉnh điểm bấm trực tiếp
+                                    // Magnified preview box with interactive hotspot picker
                                     let box_sz = 96.0_f32;
                                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_sz), Sense::click_and_drag());
                                     ui.painter().rect(rect, CornerRadius::same(10), PILL_BG, Stroke::new(1.0_f32, CARD_LINE), StrokeKind::Inside);
@@ -1004,7 +941,7 @@ impl eframe::App for AppUi {
                                     if let Some(tex) = &self.ptr_tex {
                                         ui.painter().image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
                                     }
-                                    // Dấu chữ thập nhỏ tại điểm bấm hiện tại
+                                    // Small crosshair showing the current hotspot
                                     let hx_px = img_rect.left() + (cp.hot_x as f32 + 0.5) * scale;
                                     let hy_px = img_rect.top() + (cp.hot_y as f32 + 0.5) * scale;
                                     let hc = Pos2::new(hx_px, hy_px);
@@ -1025,19 +962,15 @@ impl eframe::App for AppUi {
 
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 6.0;
-                                        ui.label(RichText::new(if vi { "Bấm lên ảnh để dời điểm bấm" } else { "Click image to move hotspot" }).font(f_semi(12.2)).color(INK));
-                                        ui.label(RichText::new(if vi {
-                                            "File động (.ani, .gif, .webp) chỉ lấy hình đầu tiên."
-                                        } else {
-                                            "Animated files (.ani, .gif, .webp) use the first frame only."
-                                        }).font(f_reg(11.3)).color(SOFT));
+                                        ui.label(RichText::new("Click image to move hotspot").font(f_semi(12.2)).color(INK));
+                                        ui.label(RichText::new("Animated files (.ani, .gif, .webp) use the first frame only.").font(f_reg(11.3)).color(SOFT));
                                         ui.add_space(2.0);
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
-                                            let chg = egui::Button::new(RichText::new(if vi { "Đổi ảnh" } else { "Change image" }).font(f_semi(12.0)).color(INK))
+                                            let chg = egui::Button::new(RichText::new("Change image").font(f_semi(12.0)).color(INK))
                                                 .fill(PILL_BG).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 26.0));
                                             if ui.add(chg).clicked() { pick_custom_ptr = true; }
-                                            let del = egui::Button::new(RichText::new(if vi { "Xoá" } else { "Remove" }).font(f_semi(12.0)).color(YARN))
+                                            let del = egui::Button::new(RichText::new("Remove").font(f_semi(12.0)).color(YARN))
                                                 .fill(CARD).stroke(Stroke::new(1.0_f32, CARD_LINE)).corner_radius(CornerRadius::same(10)).min_size(Vec2::new(0.0, 26.0));
                                             if ui.add(del).clicked() { remove_custom_ptr = true; }
                                         });
@@ -1048,7 +981,7 @@ impl eframe::App for AppUi {
                         if self.settings.pointer != "off" {
                             ui.add_space(8.0);
                             card_divider(ui);
-                            setting_row(ui, if vi { "Cỡ điểm ngắm" } else { "Pointer size" }, false, |ui| {
+                            setting_row(ui, "Pointer size", false, |ui| {
                                 ui.spacing_mut().slider_width = 160.0;
                                 let r = ui.add(egui::Slider::new(&mut self.settings.pointer_size, 50..=150).step_by(5.0).show_value(false));
                                 ui.add_sized([48.0, 20.0], egui::Label::new(RichText::new(format!("{}%", self.settings.pointer_size)).font(f_semi(12.5)).color(SOFT)));
@@ -1064,13 +997,13 @@ impl eframe::App for AppUi {
 
                     ui.add_space(10.0);
 
-                    // Card 3: Cá nhân hóa (Tên pet, màu mắt 2 bên, màu viền sticker)
+                    // Card 3: Personalization (Pet name, left/right eye colors, sticker outline)
                     section_card(ui, |ui| {
-                        setting_row(ui, if vi { "Tên pet (hiện khi đứng yên)" } else { "Pet name tag (shown when resting)" }, true, |ui| {
+                        setting_row(ui, "Pet name tag (shown when resting)", true, |ui| {
                             let resp = ui.add(egui::TextEdit::singleline(&mut self.settings.pet_name)
                                 .desired_width(148.0)
                                 .char_limit(14)
-                                .hint_text(if vi { "Vd: Mochi, Draco..." } else { "e.g. Mochi, Draco..." }));
+                                .hint_text("e.g. Mochi, Draco..."));
                             if resp.lost_focus() || (resp.changed() && self.settings.pet_name.is_empty()) {
                                 changed = true;
                             }
@@ -1085,7 +1018,7 @@ impl eframe::App for AppUi {
                                 ("pink", Color32::from_rgb(0xfa, 0x8f, 0xbd)),
                                 ("ruby", Color32::from_rgb(0xf2, 0x4d, 0x57)),
                             ];
-                            for (is_left, label) in [(true, if vi { "Màu mắt trái" } else { "Left eye color" }), (false, if vi { "Màu mắt phải" } else { "Right eye color" })] {
+                            for (is_left, label) in [(true, "Left eye color"), (false, "Right eye color")] {
                                 setting_row(ui, label, true, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 5.0;
@@ -1108,20 +1041,20 @@ impl eframe::App for AppUi {
                                     });
                                 });
                             }
-                            let rim_opts: [(&str, &str, &str); 6] = [
-                                ("white", "White", "Trắng"),
-                                ("cream", "Cream", "Kem"),
-                                ("pink", "Pink", "Hồng"),
-                                ("mint", "Mint", "Xanh"),
-                                ("dark", "Dark", "Đen"),
-                                ("off", "None", "Tắt"),
+                            let rim_opts: [(&str, &str); 6] = [
+                                ("white", "White"),
+                                ("cream", "Cream"),
+                                ("pink", "Pink"),
+                                ("mint", "Mint"),
+                                ("dark", "Dark"),
+                                ("off", "None"),
                             ];
-                            setting_row(ui, if vi { "Màu viền sticker" } else { "Sticker outline" }, false, |ui| {
+                            setting_row(ui, "Sticker outline", false, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 5.0;
-                                    for (id, en, vn) in rim_opts {
+                                    for (id, label) in rim_opts {
                                         let sel = self.settings.rim_color == id;
-                                        let b = egui::Button::new(RichText::new(if vi { vn } else { en }).font(f_semi(11.5)).color(if sel { EYE } else { INK }))
+                                        let b = egui::Button::new(RichText::new(label).font(f_semi(11.5)).color(if sel { EYE } else { INK }))
                                             .fill(if sel { INK } else { PILL_BG })
                                             .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
                                             .corner_radius(CornerRadius::same(10))
@@ -1135,16 +1068,16 @@ impl eframe::App for AppUi {
 
                     ui.add_space(10.0);
 
-                    // Card 4: Hành vi & Hệ thống
+                    // Card 4: Behavior & System
                     section_card(ui, |ui| {
-                        setting_row(ui, if vi { "Chế độ chạy đuổi theo chuột (không che chỗ bấm)" } else { "Free chase mode (pet runs after cursor)" }, true, |ui| { if pill_toggle(ui, &mut self.settings.chase) { changed = true; } });
+                        setting_row(ui, "Free chase mode (pet runs after cursor)", true, |ui| { if pill_toggle(ui, &mut self.settings.chase) { changed = true; } });
                         if self.settings.chase {
-                            setting_row(ui, if vi { "Tốc độ chạy đuổi" } else { "Chase speed" }, true, |ui| {
+                            setting_row(ui, "Chase speed", true, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
-                                    for (val, en, vn) in [(1u32, "Slow", "Chậm"), (2, "Normal", "Vừa"), (3, "Fast", "Nhanh")] {
+                                    for (val, label) in [(1u32, "Slow"), (2, "Normal"), (3, "Fast")] {
                                         let sel = self.settings.chase_speed == val;
-                                        let b = egui::Button::new(RichText::new(if vi { vn } else { en }).font(f_semi(11.5)).color(if sel { EYE } else { INK }))
+                                        let b = egui::Button::new(RichText::new(label).font(f_semi(11.5)).color(if sel { EYE } else { INK }))
                                             .fill(if sel { INK } else { PILL_BG })
                                             .stroke(Stroke::new(1.0_f32, if sel { INK } else { CARD_LINE }))
                                             .corner_radius(CornerRadius::same(10))
@@ -1154,19 +1087,19 @@ impl eframe::App for AppUi {
                                 });
                             });
                         }
-                        setting_row(ui, if vi { "Hiện con trỏ gốc khi gõ chữ & kéo viền" } else { "Show system cursor for text & resize" }, true, |ui| { if pill_toggle(ui, &mut self.settings.keep_shapes) { changed = true; } });
-                        setting_row(ui, if vi { "Tự ẩn pet khi mở game / video toàn màn hình" } else { "Auto-hide pet in fullscreen apps" }, true, |ui| { if pill_toggle(ui, &mut self.settings.pause_fullscreen) { changed = true; } });
-                        setting_row(ui, if vi { "Tự khởi động cùng Windows" } else { "Launch on Windows startup" }, false, |ui| { if pill_toggle(ui, &mut self.settings.autostart) { changed = true; } });
+                        setting_row(ui, "Show system cursor for text & resize", true, |ui| { if pill_toggle(ui, &mut self.settings.keep_shapes) { changed = true; } });
+                        setting_row(ui, "Auto-hide pet in fullscreen apps", true, |ui| { if pill_toggle(ui, &mut self.settings.pause_fullscreen) { changed = true; } });
+                        setting_row(ui, "Launch on Windows startup", false, |ui| { if pill_toggle(ui, &mut self.settings.autostart) { changed = true; } });
                     });
                     if changed { self.commit(); }
 
                     ui.add_space(20.0);
 
-                    // --- Động tác ---
-                    ui.label(RichText::new(if vi { "Động tác" } else { "Actions" }).font(f_bold(16.5)).color(INK));
-                    ui.label(RichText::new(if vi { "Bấm vào từng mục để xem thử." } else { "Click any action to preview." }).font(f_reg(12.2)).color(SOFT));
+                    // --- Actions ---
+                    ui.label(RichText::new("Actions").font(f_bold(16.5)).color(INK));
+                    ui.label(RichText::new("Click any action to preview.").font(f_reg(12.2)).color(SOFT));
                     ui.add_space(8.0);
-                    let avail: Vec<_> = moves.iter().filter(|(k, _, _)| m.clips.contains_key(*k)).collect();
+                    let avail: Vec<_> = MOVES.iter().filter(|(k, _, _)| m.clips.contains_key(*k)).collect();
                     let mut clicked_move = None;
                     let cols = ((ui.available_width() / 190.0) as usize).clamp(2, 3);
                     let col_w = (ui.available_width() - 8.0 * (cols - 1) as f32) / cols as f32;
@@ -1192,7 +1125,7 @@ impl eframe::App for AppUi {
             let sr = ctx.screen_rect();
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop_overlay")));
             p.rect_filled(sr, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0xbf, 0xe5, 0x9e, 180));
-            p.text(sr.center(), egui::Align2::CENTER_CENTER, if vi { "Thả file .zip / .png / .webp / .gif để thêm model" } else { "Drop .zip / .png / .webp / .gif to add model" }, FontId::proportional(20.0), INK);
+            p.text(sr.center(), egui::Align2::CENTER_CENTER, "Drop .zip / .png / .webp / .gif to add model", FontId::proportional(20.0), INK);
         }
     }
 }
@@ -1268,7 +1201,7 @@ fn settings_window_visible(ctx: &egui::Context, cached: &mut HWND) -> bool {
 }
 
 fn pick_file() -> Option<PathBuf> {
-    pick_with_filter("Model (*.zip;*.png;*.webp;*.gif)\0*.zip;*.png;*.webp;*.gif\0Tất cả (*.*)\0*.*\0\0")
+    pick_with_filter("Model (*.zip;*.png;*.webp;*.gif)\0*.zip;*.png;*.webp;*.gif\0All (*.*)\0*.*\0\0")
 }
 
 fn pick_pointer_file() -> Option<PathBuf> {

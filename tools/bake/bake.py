@@ -1,4 +1,4 @@
-"""Xuất Gau thành gói sprite: python tools/bake/bake.py  (cần: playwright, pillow, numpy, Edge)"""
+"""Export Gau sprite packs: python tools/bake/bake.py (requires: playwright, pillow, numpy, Edge)"""
 import base64, io, json, pathlib, wave, zipfile
 import numpy as np
 from PIL import Image
@@ -10,7 +10,7 @@ RATE = 44100
 
 
 def tone(f0, amp, formants, noise=0.0):
-    """Tiếng kêu tổng hợp: chồng hoạ âm của f0 rồi nhấn theo các formant (Hz) đổi theo thời gian."""
+    """Synthesized vocalization: stack harmonics of f0 shaped by time-varying formant peaks (Hz)."""
     n, ph = len(f0), np.cumsum(f0) / RATE * 2 * np.pi
     x = np.zeros(n)
     for h in range(1, 26):
@@ -55,9 +55,9 @@ def bake_skin(b, skin_id, label, lossless):
         for d in range(8):
             for i in range(c["frames"]):
                 cell = a[d * F:(d + 1) * F, i * F:(i + 1) * F]
-                assert (cell > 200).sum() > 4000, f"{skin_id}/{name} hướng {d} khung {i}: gần như rỗng"
+                assert (cell > 200).sum() > 4000, f"{skin_id}/{name} dir {d} frame {i}: nearly empty"
                 edge = max(cell[0].max(), cell[-1].max(), cell[:, 0].max(), cell[:, -1].max())
-                assert edge < 40, f"{skin_id}/{name} hướng {d} khung {i}: chạm mép"
+                assert edge < 40, f"{skin_id}/{name} dir {d} frame {i}: clipped at border"
         if lossless:
             im.save(out / f"{name}.webp", lossless=True, method=4)
         else:
@@ -65,7 +65,7 @@ def bake_skin(b, skin_id, label, lossless):
         if name == "sit":
             im.crop((0, 0, F, F)).crop((48, 60, 280, 292)).resize((256, 256), Image.LANCZOS).save(out / "icon.png")
         clips[name] = {"sheet": f"{name}.webp", **c}
-        print(f"{name:8} {c['frames']:3} khung  {(out / f'{name}.webp').stat().st_size // 1024} KB", flush=True)
+        print(f"{name:8} {c['frames']:3} frames  {(out / f'{name}.webp').stat().st_size // 1024} KB", flush=True)
     pg.close()
     sounds(out)
     (out / "pack.json").write_text(json.dumps({"format": 1, "id": skin_id, "name": label, "author": "", "frame": F, "anchor": [160, 262],
@@ -78,8 +78,8 @@ def bake_skin(b, skin_id, label, lossless):
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(channel="msedge", args=["--use-angle=d3d11", "--ignore-gpu-blocklist"])
-        bake_skin(b, "gau", "Gấu", True)
-        bake_skin(b, "cam", "Mèo Cam", False)
+        bake_skin(b, "gau", "Gau", True)
+        bake_skin(b, "cam", "Orange Cat", False)
         b.close()
     ico = Image.open(OUT / "icon.png")
     ico.save(ROOT / "src-tauri/icons/icon.png"); ico.save(ROOT / "src-tauri/icons/icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 256)])

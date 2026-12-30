@@ -1,4 +1,4 @@
-//! Trình dựng 3D SDF thời gian thực trên GPU (OpenGL 3.3 via glow) + hiệu ứng 2D comic AA.
+//! Real-time GPU 3D SDF renderer (OpenGL 3.3 via glow) + 2D comic AA effects.
 use crate::rig::{self, Placement, Pose3D, AY, F, PX, TILT};
 use glow::HasContext;
 use std::{f32::consts::TAU, ffi::CString, sync::Arc};
@@ -83,7 +83,7 @@ float whiskD(vec3 h){
 #endif
 #if SKIN_ID == 3
 float roundEar(vec3 m){
-  // Tai tròn lớn kiểu chồn sương / chuột chinchilla (hoàn toàn không nhọn như mèo)
+  // Large rounded ferret / chinchilla ears (never pointed like a cat)
   vec3 q=m-vec3(.235,.245+uEar*.03,-.03);
   float ca=.86, sa=.51;
   vec3 r=vec3(q.x*ca+q.y*sa, -q.x*sa+q.y*ca, q.z);
@@ -100,7 +100,7 @@ float fWhiskD(vec3 h){
 #endif
 #if SKIN_ID == 3
 float scarfD(vec3 p){
-  // Khăn len Slytherin sọc xanh lá-cốm dày rõ nét quấn quanh cổ dài + dải khăn bay 3 tua rua theo vật lý lò xo uScarf
+  // Chunky green-and-lime striped Slytherin knit scarf wrapped around the long neck + 3-tassel trailing tail driven by uScarf spring physics
   vec3 nc=mix(uC, uH, .50) + vec3(0.,-.02,.03);
   vec3 q=p-nc;
   vec2 tr=vec2(length(q.xz)-.195, q.y);
@@ -109,7 +109,7 @@ float scarfD(vec3 p){
   vec3 t1=nc+vec3(-.46+uScarf.x*.65, -.08+uScarf.y*.65, -.38+uScarf.z*.65);
   vec3 t2=nc+vec3(-.72+uScarf.x*1.35, .02+uScarf.y*1.35, -.58+uScarf.z*1.25);
   float tail=min(cone(p, t0, t1, .082, .072), cone(p, t1, t2, .072, .056));
-  // 3 tua rua len ở đuôi khăn bay theo uScarf
+  // 3 knit tassels at the scarf tip fluttering with uScarf
   vec3 td=normalize(t2-t1);
   float f1=cone(p, t2+vec3(0.,.035,0.), t2+td*.13+vec3(0.,.055,0.), .022, .012);
   float f2=cone(p, t2, t2+td*.15, .022, .012);
@@ -119,11 +119,11 @@ float scarfD(vec3 p){
 #endif
 #if SKIN_ID == 4
 float kitsuneHairD(vec3 h){
-  // Tóc dài trắng-hồng uốn lượn mềm mại 2 đốt (không cứng thẳng như ống)
+  // Softly flowing 2-segment white-and-pink long hair (not rigid tubes)
   vec3 m=vec3(abs(h.x), h.yz);
   float cap=ell(h-vec3(0.,.06,-.04), vec3(.38,.33,.36));
   float bangs=smin(ell(m-vec3(.13,.19,.24), vec3(.14,.09,.10)), ell(h-vec3(0.,.20,.26), vec3(.13,.08,.09)), .04);
-  // Lọn tóc mái dài hai bên uốn cong mềm ôm lấy má rồi xòe nhẹ ra vai
+  // Long side bangs curving softly around the cheeks and flaring lightly toward the shoulders
   float s1=cone(m, vec3(.26,.09,.02), vec3(.35,-.18,.04), .125, .110);
   float s2=cone(m, vec3(.35,-.18,.04), vec3(.48,-.44,-.04), .110, .055);
   float sideL=smin(s1, s2, .05);
@@ -133,7 +133,7 @@ float kitsuneHairD(vec3 h){
 #endif
 #if SKIN_ID == 4 || SKIN_ID == 8 || SKIN_ID == 10 || SKIN_ID == 12
 vec2 sdBezier(vec3 pos, vec3 A, vec3 B, vec3 C){
-  // Khoảng cách chính xác tới đường cong Bezier bậc 2 trong 3D (mượt C-vô-cực, tuyệt đối không bao giờ bị gập khúc!)
+  // Exact distance to a 3D quadratic Bezier curve (C-infinity smooth, never kinks!)
   vec3 a = B - A;
   vec3 b = A - 2.0 * B + C;
   vec3 c = a * 2.0;
@@ -176,14 +176,14 @@ vec2 sdBezier(vec3 pos, vec3 A, vec3 B, vec3 C){
 #endif
 #if SKIN_ID == 4
 float onePlume(vec3 p, vec3 A, vec3 B, vec3 C, float rSc){
-  // 1 đuôi cáo cong suôn mượt 100% theo đường Bezier + độ phồng giọt nước liên tục từ gốc -> bụng -> chóp thon mềm
+  // 1 silky-smooth Bezier fox tail with continuous teardrop fullness from root -> belly -> tapered tip
   vec2 res = sdBezier(p, A, B, C);
   float u = res.y;
   float r = rSc * (0.044 + 0.138 * pow(sin(u * 3.14159265), 0.78) * (1.0 - 0.18 * u));
   return (res.x - r) * 0.85;
 }
 float kitsuneTailsD(vec3 p){
-  // 9 ĐUÔI HỒ LY CONG BEZIER SUÔN MƯỢT 100% + 9 LÒ XO VẬT LÝ ĐỘC LẬP (uKOff[0..8])
+  // 9 SILKY-SMOOTH BEZIER KITSUNE TAILS + 9 INDEPENDENT PHYSICS SPRINGS (uKOff[0..8])
   float sp = mix(.28, 1.0, uFan);
   vec3 root = uTail[0];
   float tl = 9.;
@@ -197,7 +197,7 @@ float kitsuneTailsD(vec3 p){
     float stream = clamp(-dyn.z * 1.4, 0.0, 0.55);
     float effSp = sp * (1.0 - stream * 0.48);
 
-    // Nhịp sóng uốn mềm lệch pha riêng từng đuôi (điểm điều khiển giữa B và điểm chóp C lệch pha 1.35 rad)
+    // Per-tail phase-offset soft undulation (mid control point B and tip C offset by 1.35 rad)
     float ph = uTime * 2.6 + float(k) * 0.88;
     float wB = sin(ph) * 0.13 * sp;
     float wC = sin(ph - 1.35) * 0.22 * sp;
@@ -207,13 +207,13 @@ float kitsuneTailsD(vec3 p){
     float baseY = mix(0.76, 0.22, ak * ak);
     float zOff = (mod(float(idx), 2.0) < 0.5 ? -0.22 : -0.05) - ak * 0.10;
 
-    // Điểm điều khiển B đẩy rộng sang ngang để cả thân đuôi cong vòng cung suôn mượt, không bao giờ gập góc!
+    // Control point B pushes outward laterally so the entire tail curves in a smooth arc without ever kinking!
     vec3 ctrlB = root + vec3(
       (kf * 1.08 + sgn * 0.16 * ak) * effSp + wB + dyn.x * 0.72,
       (baseY * 0.52 - ak * 0.14) * sp + wyB + dyn.y * 0.65,
       zOff * 0.75 - 0.24 + dyn.z * 0.65
     );
-    // Điểm chóp C uốn ngược mềm vào trong/vểnh nhẹ thành đuôi cáo thanh thoát
+    // Tip C curls gently inward/upward into a graceful fox tail tip
     float tipIn = (ak > 0.1) ? (kf * 0.88) * effSp : sin(ph - 1.2) * 0.20 * sp;
     vec3 tipC = root + vec3(
       tipIn + wC + dyn.x * 1.35,
@@ -228,7 +228,7 @@ float kitsuneTailsD(vec3 p){
 #endif
 #if SKIN_ID == 5
 float mantaKittyD(vec3 p){
-  // Bé mèo nâu 3D tròn trịa RƠI TỪ TRÊN XUỐNG / BẬT NHẢY LÊN theo uFan (0 = nằm trên lưng Manta, >0 = đang rơi/nhảy trên không!)
+  // Round 3D brown kitty DROPPING FROM ABOVE / LEAPING UP via uFan (0 = resting on Manta's back, >0 = falling/leaping midair!)
   if(uMorph<.05) return 9.0;
   float sc=uMorph * 1.18;
   vec3 kc=uC + vec3(0., .26 + uFan * .95, .03);
@@ -241,10 +241,10 @@ float mantaKittyD(vec3 p){
   return smin(smin(body, head, .045), min(ears, tail), .028) * sc;
 }
 #endif
-// ---- 5 MODEL MỚI SIÊU CUTE (6=Capybara, 7=Corgi, 8=Lop Bunny, 9=Red Panda, 10=Axolotl) ----
+// ---- 5 ULTRA-CUTE NEW MODELS (6=Capybara, 7=Corgi, 8=Lop Bunny, 9=Red Panda, 10=Axolotl) ----
 #if SKIN_ID == 6
 vec3 capyTangLocal(vec3 h){
-  // Quả quýt trên đầu Capybara vừa trượt quán tính (uKOff[0]) vừa NGHIÊNG LĂN giữ thăng bằng 3D (uKOff[1])!
+  // Tangerine on Capybara's head both slides from inertia (uKOff[0]) and TILTS/ROLLS balancing in 3D (uKOff[1])!
   vec3 pos = vec3(uKOff[0].x * .38, .355 + uFan * .46 + uKOff[0].y * .42, .04 + uKOff[0].z * .34);
   vec3 q = h - pos;
   float rz = uKOff[1].x, rx = uKOff[1].y;
@@ -270,7 +270,7 @@ float capyTangLeafD(vec3 h){
 #endif
 #if SKIN_ID == 7
 float corgiEarD(vec3 m){
-  // Tai tam giác to bo tròn đặc trưng của chó Corgi
+  // Large rounded triangular signature Corgi ears
   vec2 tip = vec2(.36 + uEar*.07, .55 - uEar*.06);
   float th = .072 * clamp(1. - (m.y - .16) / .42, 0., 1.);
   vec2 w = vec2(tri(m.xy, vec2(.04, .22), vec2(.39, .06), tip), abs(m.z + .02) - th);
@@ -283,7 +283,7 @@ float corgiTongueD(vec3 h){
   return cone(h, vec3(0., -.145, .30), vec3(wag, -.155 - len + uKOff[2].y * .06, .34), .044, .036);
 }
 float corgiBandanaD(vec3 p){
-  // Khăn rằn đỏ quấn cổ Corgi + tam giác trước ngực + nút thắt bay nhẹ theo lò xo uScarf
+  // Red polka-dot bandana around Corgi's neck + chest triangle + fluttering back knot driven by uScarf spring
   vec3 nc = mix(uC, uH, .48) + vec3(0., -.03, .03);
   vec3 q = p - nc;
   vec2 tr = vec2(length(q.xz) - .23, q.y);
@@ -295,7 +295,7 @@ float corgiBandanaD(vec3 p){
 #endif
 #if SKIN_ID == 8
 float oneLopEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
-  // 1 bên tai cụp Bezier C-vô-cực với 2 đốt lò xo ĐỘC LẬP (midOff giữa tai, tipOff chóp tai) -> cua gấp tai ngoài văng rộng, tai trong ôm má!
+  // 1 C-infinity Bezier lop ear with 2 INDEPENDENT spring joints (midOff mid-ear, tipOff ear tip) -> sharp turns swing outer ear wide while inner ear hugs cheek!
   float fly = clamp(uFan * .95 + max(0., midOff.y) * .85, 0., 1.32);
   float flyTip = clamp(uFan * 1.05 + max(0., tipOff.y) * 1.05, 0., 1.45);
   float sway = sin(uTime * 3.2 + side * .9) * .032;
@@ -313,7 +313,7 @@ float lopEarsD(vec3 h){
 #endif
 #if SKIN_ID == 9
 float rpEarD(vec3 m){
-  // Tai gấu trúc đỏ tròn bầu mập mạp, viền lông trắng
+  // Round plump red panda ears with white fur trim
   vec3 q = m - vec3(.27, .265 + uEar*.03, -.02);
   float ca = .84, sa = .54;
   vec3 r = vec3(q.x*ca + q.y*sa, -q.x*sa + q.y*ca, q.z);
@@ -322,7 +322,7 @@ float rpEarD(vec3 m){
 #endif
 #if SKIN_ID == 10
 float axolotlGillsD(vec3 h){
-  // 6 NHÁNH MANG TUA RUA HOÀN TOÀN ĐỘC LẬP (3 trái uKOff[0..2], 3 phải uKOff[3..5]) vẫy mềm & lệch pha theo lực cua!
+  // 6 COMPLETELY INDEPENDENT FRILLY GILL BRANCHES (3 left uKOff[0..2], 3 right uKOff[3..5]) fluttering softly with turn phase lag!
   float flare = 1.0 + uFan * .28;
   float d = 9.0;
   for(int s=0; s<2; s++){
@@ -346,7 +346,7 @@ float axolotlGillsD(vec3 h){
   return d;
 }
 #endif
-// ---- MODEL 11: GOJO CAT (Mèo trắng bông xù kính râm tròn đen + lè lưỡi + dao bếp + tách đôi Go/Jo xoay ngược chiều!) ----
+// ---- MODEL 11: GOJO CAT (Fluffy white cat in round black sunglasses + blep tongue + kitchen knife + counter-rotating Go/Jo waist split!) ----
 #if SKIN_ID == 11
 float gojoEarD(vec3 m){
   vec2 tip = vec2(.31 + uEar*.04, .47 - uEar*.04);
@@ -362,7 +362,7 @@ float gojoGlassesD(vec3 h){
   float drop = gojoGlassesDrop();
   vec3 q = h - vec3(gb.x * .025, -drop + gb.y * .025, 0.);
   vec3 m = vec3(abs(q.x), q.yz);
-  // 2 mắt kính tròn đen to chuẩn Gojo Satoru + gọng nối mảnh ở giữa
+  // 2 large signature Gojo Satoru round black lenses + thin nose bridge
   vec3 ql = m - vec3(.168, .025, .308);
   vec2 w = vec2(length(ql.xy) - .118, abs(ql.z) - .020);
   float lens = length(max(w, 0.)) + min(max(w.x, w.y), 0.) - .010;
@@ -378,7 +378,7 @@ float gojoTongueD(vec3 h){
 void gojoKnifeAxes(out vec3 g, out vec3 rtD, out vec3 upD, out vec3 fwD){
   g = uLeg[1] + vec3(-.04, -.02, .03);
   vec3 ti = uKOff[0];
-  // uEar điều khiển góc vung chặt dọc / xoay tròn 360° lưỡi dao quanh cổ tay!
+  // uEar drives vertical chop angle / 360° wrist spin of the knife blade!
   float ca = cos(uEar), sa = sin(uEar);
   vec3 baseUp = normalize(vec3(-.06 + ti.x * .26, 1.0, .04 + ti.z * .22));
   vec3 baseRt = normalize(cross(vec3(0., 0., 1.), baseUp));
@@ -399,7 +399,7 @@ float gojoKnifeBladeD(vec3 p){
   gojoKnifeAxes(g, rtD, upD, fwD);
   vec3 d0 = p - (g + upD * .08);
   vec3 q = vec3(dot(d0, rtD), dot(d0, upD), dot(d0, fwD));
-  // Lưỡi dao bếp thép xám sáng có mũi cong nhọn nhẹ xoay mượt theo góc chém 3D!
+  // Bright steel kitchen-knife blade with a subtly curved pointed tip rotating smoothly in 3D!
   float curve = -0.055 * smoothstep(.32, .58, q.y);
   float width = mix(.068, .022, smoothstep(.36, .58, q.y));
   vec3 qb = q - vec3(curve, .29, 0.);
@@ -408,7 +408,7 @@ float gojoKnifeBladeD(vec3 p){
   return (length(max(qq, 0.)) + min(max(qq.x, max(qq.y, qq.z)), 0.) - .010) * .85;
 }
 float gojoTailD(vec3 p){
-  // Đuôi mây quạt 3 múi bản bự chuẩn ảnh pin gốc: neo CHẶT sâu trong hông uP + cầu nối SDF liên tục -> vẫy cực mềm mà KHÔNG BAO GIỜ đứt rời!
+  // Wide 3-lobe fluffy cloud-fan tail matching reference: anchored DEEP in pelvis uP + continuous SDF bridges -> ultra-soft sway that NEVER detaches!
   vec3 root = uP + vec3(.14, -.02, -.03);
   vec3 rawMid = (uTail[9] - uTail[0]) - vec3(.28, .20, -.14);
   vec3 rawTip = (uTail[18] - uTail[0]) - vec3(.41, .42, -.20);
@@ -417,12 +417,12 @@ float gojoTailD(vec3 p){
   float rip = .012 * sin(uTime * 3.8);
   vec3 c0 = root + vec3(.24, .14, -.07) + swM * .75;
   vec3 m2 = c0   + vec3(.08, .08, -.02) + (swT - swM) * .50;
-  // Gốc nối dày liền mạch từ trong hông uP ra tâm quạt mây c0
+  // Thick seamless root stalk from inside pelvis uP out to cloud-fan center c0
   float stalk = cone(p, root, c0, .155, .180);
   vec3 qc = p - c0;
   qc.z *= 1.32;
   float core = smin(stalk, ell(qc, vec3(.25, .20, .16)) * .76, .085);
-  // 3 múi mây rộng bo tròn nối thẳng vào c0 bằng cầu SDF dày -> tuyệt đối không thể tách rời ở bất kỳ tốc độ rê chuột nào!
+  // 3 broad rounded cloud lobes bridged directly into c0 via thick SDF stalks -> impossible to detach at any cursor speed!
   vec3 p1 = m2 + vec3(.02, .20 + rip, .00) + swT * .22;
   vec3 p2 = m2 + vec3(.19, .05 - rip, -.01) + swT * .16;
   vec3 p3 = c0 + vec3(.15, -.09, -.01) + swM * .16;
@@ -440,10 +440,10 @@ vec3 gojoRotY(vec3 p, float wy, float ang){
   return vec3(q.x * c + q.z * s, q.y, -q.x * s + q.z * c) + vec3(0., wy, 0.);
 }
 #endif
-// ---- MODEL 12: CINNAMOROLL (Cún mây trắng tai cánh dài biết bay + đuôi xoắn bánh quế + bé Milk cưỡi đầu + sao vàng!) ----
+// ---- MODEL 12: CINNAMOROLL (Fluffy white cloud pup with flying wing-ears + cinnamon-roll tail + Baby Milk on head + gold star!) ----
 #if SKIN_ID == 12
 float cinnaOneEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
-  // Đôi tai dài Cinnamoroll có TRỌNG LỰC THẬT + ĐẬP TAI ĐỘC LẬP TRÁI (uGrump) / PHẢI (uEar)!
+  // Long Cinnamoroll ears with REAL GRAVITY + INDEPENDENT LEFT (uGrump) / RIGHT (uEar) EAR SLAPS!
   float solo = side < 0. ? uGrump : uEar;
   float flap = clamp(uFan + solo, -1.05, 1.15);
   float slap = smoothstep(-.18, -.92, solo);
@@ -452,9 +452,9 @@ float cinnaOneEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
   vec3 to = clamp(tipOff, vec3(-.20, -.18, -.36), vec3(.20, .20, .14));
   float sway = sin(uTime * 2.8 + side * .6) * .020;
   vec3 A = vec3(side * .24, .13, -.02);
-  // Đứng yên (flap=0, slap=0): rủ mềm tự nhiên xuống 2 bên má-vai (B.y=-0.09, C.y=-0.40, C.x=0.55)
-  // Bay / lấy đà (flap=+1): dang rộng vươn cao lên trời (B.y=+0.22, C.y=+0.40, C.x=0.82)
-  // Đập tai "BỘP!" (slap=1): quất mạnh về trước (+Z=+0.46) đập thẳng xuống điểm click!
+  // Idle (flap=0, slap=0): droop softly along both cheeks/shoulders (B.y=-0.09, C.y=-0.40, C.x=0.55)
+  // Flying / windup (flap=+1): spread wide soaring high overhead (B.y=+0.22, C.y=+0.40, C.x=0.82)
+  // Ear slap 'BOP!' (slap=1): whip sharply forward (+Z=+0.46) slapping straight down onto the click point!
   vec3 B = vec3(
     side * mix(.45, .58, lift) * (1. - .18 * slap) + mo.x * .28,
     mix(-.09, .22, lift) - .08 * slap + mo.y * .24 + sway * .4,
@@ -469,7 +469,7 @@ float cinnaOneEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
   float u = res.y;
   float r = mix(.064, .128, smoothstep(.0, .82, u));
   float ear = (res.x - r) * .86;
-  // Chóp tai bản rộng bo tròn như cánh mây chuẩn Cinnamoroll!
+  // Broad rounded cloud-wing ear tips matching Cinnamoroll!
   float pad = ell((h - C) * vec3(1.0, 1.0, 1.32), vec3(.140, .130, .104)) * .78;
   return smin(ear, pad, .055);
 }
@@ -477,24 +477,24 @@ float cinnaEarsD(vec3 h){
   return min(cinnaOneEarD(h, -1.0, uKOff[0], uKOff[1]), cinnaOneEarD(h, 1.0, uKOff[2], uKOff[3]));
 }
 float cinnaMilkD(vec3 h){
-  // Bé Milk mini cưỡi ngay trên đỉnh đầu Cinnamoroll (ảnh 2!): đầu tròn trắng + 2 tai nhỏ + chỏm tóc xoăn + núm ti giả + 2 tay nhỏ xíu ôm trán!
+  // Mini Baby Milk riding right on top of Cinnamoroll's head: round white head + 2 tiny ears + curly tuft + pacifier + 2 tiny paws gripping forehead!
   if(uMorph < .05) return 9.0;
   float drop = (1.0 - smoothstep(.05, .95, uMorph)) * .55;
   vec3 mh = h - vec3(0., .385 + drop + uKOff[4].y * .04, .01);
   vec3 mm = vec3(abs(mh.x), mh.yz);
   float d = ell(mh, vec3(.215, .152, .172));
-  // 2 tai cụp mini siêu đáng yêu của bé Milk
+  // Baby Milk's 2 adorable mini lop ears
   d = smin(d, cone(mm, vec3(.16, .06, -.01), vec3(.36, -.01, -.02), .040, .060), .028);
-  // 2 tay tròn nhỏ bám lên đỉnh đầu Cinnamoroll
+  // 2 tiny round paws resting on top of Cinnamoroll's head
   d = smin(d, ell(mm - vec3(.135, -.125, .115), vec3(.052, .048, .052)), .025);
-  // Chỏm tóc xoăn nhỏ trên đỉnh đầu bé Milk!
+  // Tiny curly hair tuft atop Baby Milk's head!
   d = smin(d, cone(mh, vec3(-.01, .14, .01), vec3(.03, .22, .02), .022, .018), .015);
-  // Núm ti giả tròn nhỏ ngay miệng bé Milk
+  // Tiny round pacifier right at Baby Milk's mouth
   d = min(d, ell(mh - vec3(0., -.038, .172), vec3(.048, .044, .026)));
   return d;
 }
 float cinnaTailD(vec3 p){
-  // Đuôi xoắn bánh quế (cinnamon roll) tròn mập neo sâu bên hông trái (-X) -> nảy mềm theo uKOff[4] mà KHÔNG BAO GIỜ đứt rời!
+  // Plump cinnamon-roll swirl tail anchored deep on the left hip (-X) -> bounces softly via uKOff[4] and NEVER detaches!
   vec3 bj = clamp(uKOff[4], vec3(-.07, -.07, -.06), vec3(.07, .07, .06));
   vec3 root = uP + vec3(-.08, -.01, -.05);
   vec3 tc = uP + vec3(-.25, -.01, -.11) + bj;
@@ -507,14 +507,14 @@ float cinnaTailD(vec3 p){
 float headD(vec3 h){
   vec3 m=vec3(abs(h.x),h.yz);
 #if SKIN_ID == 12
-  // Đầu Cinnamoroll mây kẹo bông trắng tròn rộng mềm mại + đôi tai cánh dài + bé Milk cưỡi đầu (uMorph)!
+  // Wide soft cotton-candy white Cinnamoroll head + long wing-ears + Baby Milk riding on head (uMorph)!
   vec3 jg = uKOff[5];
   float d = ell(h, vec3(.405 + jg.x*.05, .285 - jg.y*.05, .315));
   d = smin(d, cinnaEarsD(h), .045);
   if(uMorph > .05) d = smin(d, cinnaMilkD(h), .028);
   return d;
 #elif SKIN_ID == 11
-  // Đầu Gojo Cat trắng bông xù + 2 tai nhọn + chỏm lông má nhọn 2 bên + kính râm tròn đen + lưỡi hồng!
+  // Fluffy white Gojo Cat head + 2 pointed ears + spiky side cheek tufts + round black shades + pink tongue!
   vec3 jg = uKOff[2];
   float d = ell(h, vec3(.395 + jg.x*.06, .335 - jg.y*.06, .335));
   d = smin(d, cone(m, vec3(.30, -.05, .02), vec3(.48 + jg.x*.04, -.02, -.01), .105, .024), .045);
@@ -524,27 +524,27 @@ float headD(vec3 h){
   d = min(d, gojoTongueD(h));
   return d;
 #elif SKIN_ID == 10
-  // Đầu Axolotl rộng tròn hơi dẹt + độ đàn hồi má nhẹ (uKOff[6]) + 6 nhánh mang tua rua độc lập
+  // Wide gently flattened Axolotl head + subtle cheek squish (uKOff[6]) + 6 independent frilly gill branches
   vec3 jg = uKOff[6];
   float d = ell(h, vec3(.40 + jg.x*.08, .265 - jg.y*.08, .33));
   d = smin(d, ell(m - vec3(.21, -.06 + jg.y*.04, .08), vec3(.19, .135, .17)), .09);
   return smin(d, axolotlGillsD(h), .032);
 #elif SKIN_ID == 9
-  // Đầu Red Panda: tròn bầu + 2 chỏm lông má phúng phính núng nính (uKOff[0]) + mõm ngắn + tai tròn
+  // Red Panda head: round & plump + 2 squishy fluffy cheek tufts (uKOff[0]) + short muzzle + round ears
   vec3 jg = uKOff[0];
   float d = ell(h, vec3(.385 + jg.x*.07, .32 - jg.y*.07, .34));
   d = smin(d, ell(m - vec3(.21 + jg.x*.05, -.105 + jg.y*.06, .07), vec3(.205, .150, .165)), .09);
   d = smin(d, ell(h - vec3(0., -.095, .245), vec3(.148, .102, .135)), .06);
   return smin(d, rpEarD(m), .042);
 #elif SKIN_ID == 8
-  // Đầu Thỏ Tai Cụp: cục mochi tròn căng núng nính (uKOff[4]) + đôi tai cụp 2 đốt bất đối xứng!
+  // Lop Bunny head: taut squishy mochi ball (uKOff[4]) + asymmetric 2-joint lop ears!
   vec3 jg = uKOff[4];
   float d = ell(h, vec3(.365 + jg.x*.10, .325 - jg.y*.10, .345));
   d = smin(d, ell(m - vec3(.185 + jg.x*.06, -.105 + jg.y*.07, .09), vec3(.20, .158, .17)), .10);
   d = smin(d, ell(h - vec3(0., -.085, .25), vec3(.105, .075, .095)), .055);
   return smin(d, lopEarsD(h), .032);
 #elif SKIN_ID == 7
-  // Đầu Corgi: tròn bầu + má bông trắng + mõm chó + tai Corgi to + lưỡi hồng rung lắc
+  // Corgi head: round & plump + fluffy white cheeks + canine muzzle + big Corgi ears + wiggling pink tongue
   float d = ell(h, vec3(.365, .315, .335));
   d = smin(d, ell(m - vec3(.18, -.095 + uKOff[2].y*.05, .08), vec3(.195, .148, .17)), .09);
   d = smin(d, ell(h - vec3(0., -.085, .255), vec3(.148, .108, .160)), .06);
@@ -552,7 +552,7 @@ float headD(vec3 h){
   if(uFan > .12) d = min(d, corgiTongueD(h));
   return d;
 #elif SKIN_ID == 6
-  // Đầu Capybara: mõm hộp bo tròn + má mochi núng nính (uKOff[2]) + tai nhỏ + quả quýt nghiêng giữ thăng bằng!
+  // Capybara head: rounded boxy snout + squishy mochi cheeks (uKOff[2]) + tiny ears + balancing tilted tangerine!
   vec3 jg = uKOff[2];
   float d = ell(h, vec3(.345 + jg.x*.09, .285 - jg.y*.09, .355));
   d = smin(d, ell(h - vec3(0., -.032 + jg.y*.05, .265), vec3(.248 + jg.x*.05, .198 - jg.y*.04, .215)), .085);
@@ -562,7 +562,7 @@ float headD(vec3 h){
 #elif SKIN_ID == 5
   return 9.0;
 #elif SKIN_ID == 4
-  // Đầu Hồ Ly thanh thoát: biến hóa mượt sang mặt tiểu hồ ly tinh tóc dài khi uMorph -> 1.0
+  // Graceful Kitsune head: morphs smoothly into a long-haired fox-spirit human face as uMorph -> 1.0
   float d=ell(h, mix(vec3(.36,.31,.33), vec3(.33,.32,.31), uMorph));
   d=smin(d, ell(m-vec3(.16,-.10,.07), vec3(.18,.14,.17)*(1.-.35*uMorph)), .09);
   if(uMorph<.95){
@@ -579,7 +579,7 @@ float headD(vec3 h){
   }
   return uMorph<.4 ? min(d, fWhiskD(h)) : d;
 #elif SKIN_ID == 3
-  // Đầu chồn sương tròn bầu phúng phính, mõm ngắn bo tròn dễ thương (không nhọn như chuột)
+  // Plump rounded ferret head with a cute short rounded muzzle (not pointy like a rat)
   float d=ell(h,vec3(.285,.245,.275));
   d=smin(d, ell(m-vec3(.125,-.072,.075), vec3(.138,.112,.125)), .075);
   d=smin(d, ell(h-vec3(0.,-.048,.215), vec3(.118,.085,.098)), .065);
@@ -626,13 +626,13 @@ float leg(vec3 p, vec3 hip, vec3 foot, float r, float isFront){
 float wingSeg(vec3 p, vec3 a, vec3 b, float r1, float r2){
   vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);
   vec3 q=pa-ba*h;
-  q.y *= 1.85; // ép dẹt cánh cá đuối mượt mà
+  q.y *= 1.85; // flatten manta ray wings smoothly
   return (length(q)-mix(r1,r2,h))*.58;
 }
 #endif
 #if SKIN_ID == 11
 float gojoWholeD(vec3 p, float part){
-  // part: 2.0=nguyên vẹn, 1.0=nửa trên (Go: đầu+kính+lưỡi+ngực+2 tay+dao), 0.0=nửa dưới (Jo: hông+2 chân sau+đuôi mây xù)
+  // part: 2.0=intact, 1.0=upper half (Go: head+shades+tongue+chest+2 arms+knife), 0.0=lower half (Jo: pelvis+2 hind legs+fluffy cloud tail)
   float rm = mix(uR.x, uR.y, .50) * 1.04;
   float d = smin(cone(p, uP, uMid, uR.x, rm), cone(p, uMid, uC, rm, uR.y), .09);
   vec3 pm = vec3(abs(p.x), p.yz);
@@ -651,7 +651,7 @@ float gojoWholeD(vec3 p, float part){
   return d;
 }
 float gojoLowerSplitD(vec3 pl, float wy){
-  // Cắt ngang eo gọn gàng trên phần hông-chân, giữ nguyên vẹn 100% chiếc đuôi mây xù 3 chỏm xoay tít ở nửa dưới!
+  // Clean horizontal waist slice across hip/legs while keeping the 3-lobe fluffy cloud tail 100% intact spinning on the lower half!
   float dTorso = max(gojoWholeD(pl, 0.0), pl.y - wy);
   return smin(dTorso, gojoTailD(pl), .065);
 }
@@ -659,7 +659,7 @@ float gojoLowerSplitD(vec3 pl, float wy){
 float map(vec3 p){
 #if SKIN_ID == 11
   if(uMorph > .05){
-    // TÁCH ĐÔI CƠ THỂ GO/JO NGANG EO: nửa trên (Go) bay lên & xoay theo p.ry, nửa dưới (Jo) xoay NGƯỢC CHIỀU 360°!
+    // GO/JO HORIZONTAL WAIST SPLIT: upper half (Go) floats up spinning via p.ry, lower half (Jo) counter-spins 360°!
     float wy = .43;
     vec3 pu = p - vec3(0., .21 * uMorph, 0.);
     float dUp = max(gojoWholeD(pu, 1.0), wy - pu.y);
@@ -670,7 +670,7 @@ float map(vec3 p){
   }
   return gojoWholeD(p, 2.0);
 #elif SKIN_ID == 5
-  // Cá Đuối Manta 3D: thân bầu bĩnh tròn mềm + 2 cánh bo tròn vỗ sóng 3D + vây sau + đuôi roi dài + bé mèo nâu 3D trên lưng!
+  // 3D Manta Ray: plump rounded body + 2 rounded 3D-flapping wings + pelvic fins + long whip tail + 3D brown kitty on back!
   float d = ell(p - uC, vec3(.52, .24, .45));
   d = smin(d, ell(p - uMid, vec3(.42, .20, .38)), .15);
   d = smin(d, wingSeg(p, uC + vec3(-.14,0.,0.), uLeg[0], .26, .20), .15);
@@ -696,10 +696,10 @@ float map(vec3 p){
 #endif
   float d = smin(cone(p, uP, uMid, rPelv, rm), cone(p, uMid, uC, rm, uR.y), .085);
 #if SKIN_ID == 3
-  // Cổ chồn sương dài uốn cong mềm nối ngực tới đầu
+  // Long gracefully curved ferret neck connecting chest to head
   d=smin(d, cone(p, uC, uH-vec3(0.,.04,.03), .150, .122), .07);
 #elif SKIN_ID == 7
-  // Corgi: cặp mông bánh mì hình trái tim NÚNG NÍNH ĐỘC LẬP (uKOff[0]) + ngực lông bông xù!
+  // Corgi: INDEPENDENTLY JIGGLY HEART-SHAPED LOAF BUTT (uKOff[0]) + fluffy chest ruff!
   vec3 bj = uKOff[0];
   float sq = 1.0 + clamp(bj.z, -.14, .14);
   float cheekL = ell(p - (uP + vec3(-.115 + bj.x*.14, .02 + bj.y*.12, -.12)), vec3(.175*sq, .185/sq, .175));
@@ -818,7 +818,7 @@ vec3 calcNormal(vec3 p){
 void main(){
   vec2 uv=(gl_FragCoord.xy/uRes*2.-1.)*HALF;
   vec3 ro=uRo+uRx*uv.x+uUp*uv.y;
-  // cắt sớm theo hình cầu bao quanh mèo: bỏ qua ~65% điểm nền trống không cần lặp raymarch
+  // early bounding-sphere rejection around the pet: skips ~65% of empty background pixels without raymarching
   vec3 oc=ro-vec3(0.,0.55,0.);
   float b=dot(oc,uRd), c=dot(oc,oc)-1.72*1.72, disc=b*b-c;
   if(disc<0.){ fragColor=vec4(0.,1.,0.,0.); return; }
@@ -833,12 +833,12 @@ void main(){
   float hd=headD(h);
   vec3 col=CAT, eyeC=EYE, pupC=CAT, mouthC=vec3(.55,.55,.60);
 #if SKIN_ID == 12
-    // Shading Cinnamoroll: lông trắng mây tuyết mịn ánh kem ấm nhẹ + vân xoắn ốc bánh quế nâu mềm trên đuôi + mặt bé Milk trên đầu!
+    // Cinnamoroll shading: silky snow-cloud white fur with warm cream tint + soft brown cinnamon-roll swirl on tail + Baby Milk face on head!
     vec3 nrm = calcNormal(p);
     float lit = smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     col = mix(vec3(.93,.95,.99), vec3(1.0,.998,1.0), lit);
     eyeC = vec3(.34,.60,.94); pupC = vec3(.24,.50,.88); mouthC = vec3(.44,.31,.23);
-    // Vẽ đường xoắn ốc bánh quế (@) rõ nét trên mặt trước & sau của đuôi tròn!
+    // Draw crisp cinnamon-roll spiral (@) on both front and back faces of the round tail!
     if(cinnaTailD(p) < .020 && hd > .04){
       vec3 bj = clamp(uKOff[4], vec3(-.07, -.07, -.06), vec3(.07, .07, .06));
       vec3 tc = uP + vec3(-.25, -.01, -.11) + bj;
@@ -849,29 +849,29 @@ void main(){
       float swirlMask = smoothstep(.20, .06, swirl) * smoothstep(.020, .040, r) * smoothstep(.160, .128, r) * step(.03, abs(tq.z));
       col = mix(col, vec3(.44,.30,.22), swirlMask * .88);
     }
-    // Shading riêng cho bé Milk cưỡi trên đầu (mắt nâu tròn nhỏ + má hồng + núm ti giả viền nâu + tóc xoăn!)
+    // Dedicated shading for Baby Milk riding on head (tiny round brown eyes + rosy cheeks + brown-rimmed pacifier + curly tuft!)
     if(uMorph > .05 && cinnaMilkD(h) < .022){
       float drop = (1.0 - smoothstep(.05, .95, uMorph)) * .55;
       vec3 mh = h - vec3(0., .385 + drop + uKOff[4].y * .04, .01);
       vec2 mf = vec2(abs(mh.x), mh.y);
       if(mh.z > .06){
-        // 2 mắt tròn nhỏ nâu đậm của bé Milk
+        // Baby Milk's 2 tiny dark-brown round eyes
         float me = length(vec2((mf.x - .085) * 1.15, (mh.y - .015) * .88)) - .026;
         col = mix(col, vec3(.22,.16,.14), smoothstep(.005, -.004, me));
-        // Má hồng mini
+        // Mini rosy cheeks
         float mb = length((mf - vec2(.122, -.032)) / vec2(1.4, 1.)) - .024;
         col = mix(col, vec3(.99,.72,.80), smoothstep(.010, -.008, mb) * .88);
-        // Viền tròn núm ti giả ngay giữa miệng bé Milk
+        // Round pacifier outline right at Baby Milk's mouth
         float pac = abs(length(mh.xy - vec2(0., -.038)) - .028) - .009;
         col = mix(col, vec3(.32,.24,.20), smoothstep(.005, -.004, pac));
       }
-      // Chỏm tóc xoăn đậm nét trên đỉnh đầu bé Milk
+      // Crisp dark curly tuft atop Baby Milk's head
       if(mh.y > .135 && abs(mh.x) < .06){
         col = mix(col, vec3(.32,.24,.20), .75);
       }
     }
 #elif SKIN_ID == 11
-    // Shading Gojo Cat: lông trắng tuyết mịn + kính râm tròn đen sọc phản chiếu trắng // + lưỡi hồng + dao bếp thép sáng + lát cắt Go/Jo phát sáng tím!
+    // Gojo Cat shading: silky snow-white fur + round black shades with white // glints + pink tongue + bright steel knife + purple glowing Go/Jo slice!
     vec3 nrm = calcNormal(p);
     float lit = smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 sp = p;
@@ -899,7 +899,7 @@ void main(){
     col = mix(vec3(.86,.89,.95), vec3(.99,.995,1.0), lit);
     eyeC = vec3(.22,.84,1.0); pupC = vec3(.06,.07,.10); mouthC = vec3(.14,.14,.18);
     if(onCut){
-      // Mặt cắt ngang eo Go/Jo phong cách anime dễ thương: viền chú lực tím phát sáng + lõi trắng tím sạch sẽ!
+      // Cute anime-style Go/Jo waist cross-section: glowing purple cursed-energy rim + clean white-violet core!
       float rad = length(sp.xz - vec2(0., uMid.z));
       float rimC = smoothstep(.17, .24, rad);
       col = mix(vec3(.92,.88,.99), vec3(.66,.32,.98), rimC);
@@ -911,19 +911,19 @@ void main(){
       if(dHdl < .015){
         col = mix(vec3(.07,.07,.09), vec3(.20,.21,.25), lit);
       } else if(dBld < .015){
-        // Lưỡi dao bếp thép xám sáng nổi bật trên nền lông trắng: sống dao xám đậm + mặt thép bóng + cạnh sắc sáng!
+        // Bright steel kitchen-knife blade popping against white fur: dark spine + polished steel flat + bright sharp edge!
         float spine = smoothstep(-.01, .055, sp.x - (uLeg[1].x - .04));
         float shine = smoothstep(.18, .82, lit);
         vec3 steel = mix(vec3(.50,.55,.62), vec3(.80,.84,.90), shine);
         col = mix(steel, vec3(.32,.36,.42), spine * .45);
       } else if(dGl < .016){
-        // Kính râm tròn đen chuẩn Gojo + 2 vệt sáng chéo màu trắng // trên cả hai tròng!
+        // Signature Gojo round black shades + 2 white diagonal reflection slashes (//) on both lenses!
         col = vec3(.045,.045,.060);
         float drop = gojoGlassesDrop();
         vec3 gb = uKOff[1];
         vec2 glc = vec2(abs(h.x) - .168 - gb.x * .025, h.y - (.025 - drop + gb.y * .025));
         if(length(glc) < .105 && h.z > .26){
-          // 2 vệt chéo // song song gọn sắc nét đúng ảnh mẫu!
+          // 2 crisp parallel diagonal glint lines matching reference!
           float diag = (glc.x - glc.y) * .7071;
           float along = (glc.x + glc.y) * .7071;
           float s1 = max(abs(diag + .030) - .013, abs(along - .012) - .052);
@@ -931,47 +931,47 @@ void main(){
           col = mix(col, vec3(.98,.99,1.0), smoothstep(.008, -.005, min(s1, s2)));
         }
       } else if(dTg < .016){
-        // Lưỡi hồng cà khịa (:P) có đường rãnh mảnh ở giữa
+        // Cheeky pink blep tongue (:P) with a subtle center groove
         col = mix(vec3(.93,.48,.53), vec3(.99,.64,.68), lit);
         float groove = smoothstep(.010, .002, abs(h.x)) * smoothstep(-.16, -.08, h.y);
         col = mix(col, vec3(.65,.24,.30), groove * .45);
       }
     }
 #elif SKIN_ID == 10
-    // Shading Axolotl hồng pastel trong trẻo + 6 nhánh mang đỏ hồng rực rỡ + vây đuôi bán trong suốt!
+    // Translucent pastel-pink Axolotl shading + 6 vivid rosy-red gill branches + semi-translucent tail fin!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     col = mix(vec3(.96,.72,.82), vec3(1.0,.88,.93), lit);
     eyeC = vec3(.10,.12,.22); pupC = vec3(.08,.10,.18); mouthC = vec3(.68,.26,.42);
-    // Bụng kem sáng mềm
+    // Soft bright cream belly
     float belly = smoothstep(.05, -.08, p.y - (uC.y - .10)) * step(.04, hd);
     col = mix(col, vec3(1.0,.95,.97), belly * .75);
-    // Vây đuôi hồng dâu nhẹ nhàng phía trên trục đuôi
+    // Soft strawberry-pink dorsal tail fin above the tail spine
     float tailZone = smoothstep(-.26, -.44, p.z - uC.z);
     float finEdge = smoothstep(.02, .12, p.y - uTail[6].y) * tailZone;
     col = mix(col, vec3(.99,.56,.72) * mix(.90, 1.04, lit), finEdge * .80);
-    // 6 nhánh mang tua rua hồng dâu đậm cực nổi bật!
+    // 6 vivid deep-rose frilly gill branches!
     if(axolotlGillsD(h) < .018){
       float outG = smoothstep(.34, .64, abs(h.x));
       col = mix(vec3(.92,.28,.50), vec3(.99,.46,.66), outG) * mix(.88, 1.08, lit);
     }
 #elif SKIN_ID == 9
-    // Shading Red Panda: lông đỏ cam rực rỡ + đốm lông mày/má/viền tai trắng muốt + bụng & 4 chân đen tuyền + đuôi 5 khoang sọc!
+    // Red Panda shading: vibrant rust-orange fur + crisp white brow/cheek/ear-rim markings + jet-black belly & legs + 5-ringed tail!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 rust = mix(vec3(.74,.24,.09), vec3(.94,.40,.15), lit);
     vec3 dark = mix(vec3(.14,.09,.08), vec3(.24,.15,.13), lit);
     vec3 wht  = mix(vec3(.93,.90,.87), vec3(1.0,.98,.96), lit);
     col = rust; eyeC = vec3(.22,.12,.08); pupC = vec3(.12,.07,.05); mouthC = dark;
-    // Bụng & cả 4 chân đều màu nâu đen đặc trưng của Red Panda!
+    // Signature dark brownish-black belly & all 4 legs of a Red Panda!
     float dLegs = min(min(leg(p,uLeg[0],uLeg[1],uRL.x,1.), leg(p,uLeg[2],uLeg[3],uRL.y,1.)),
                       min(leg(p,uLeg[4],uLeg[5],uRL.z,0.), leg(p,uLeg[6],uLeg[7],uRL.w,0.)));
     float belly = smoothstep(.04, -.06, p.y - (uC.y - .11)) * step(.06, hd);
     col = mix(col, dark, max(smoothstep(.022, -.005, dLegs), belly * .92));
-    // Đuôi sọc 5 khoang cam-đỏ & nâu-đen rõ nét theo chiều dài đuôi!
+    // Crisp 5-ringed orange-red & dark-brown tail bands along the tail length!
     float dTailRoot = length(p - uTail[0]);
     if(dTailRoot > .14 && hd > .06 && dLegs > .03){
-      // Tính khoảng cách dọc đuôi để khoang sọc uốn theo đuôi cả khi cuộn làm chăn!
+      // Compute distance along tail so stripes follow the curve even when curled up as a blanket!
       float bestS = 0., bestD = 9.;
       for(int i=0; i<19; i++){
         float dd = length(p - uTail[i]);
@@ -983,53 +983,53 @@ void main(){
         col = mix(rust, dark, max(band * .88, tipDark));
       }
     }
-    // Mặt nạ trắng thương hiệu của Red Panda: viền tai trắng, đốm lông mày trắng, má & mõm trắng, vệt lệ nâu đậm + mũi đen!
+    // Iconic Red Panda white facial mask: white ear rims, white brow spots, white cheeks & muzzle, dark reddish-brown tear stripes + black nose!
     vec3 hm = vec3(abs(h.x), h.yz);
     float skullD = ell(h, vec3(.385, .32, .34));
     float earRim = smoothstep(.01, .04, skullD) * smoothstep(.018, -.008, rpEarD(hm));
     float earIn = smoothstep(.012, -.008, length(vec2(hm.x - .255, hm.y - .25) * vec2(1.2, 1.0)) - .082) * step(.0, h.z);
     col = mix(col, wht, earRim * .92);
     col = mix(col, rust * .85, earIn * .88);
-    // Đốm lông mày trắng tròn trên mắt
+    // Round white eyebrow spots above eyes
     float brow = smoothstep(.008, -.006, length(vec2((hm.x - .145) * 1.15, (h.y - .118) * 1.65)) - .052) * step(.16, h.z);
-    // Má trắng phúng phính & mõm trắng
+    // Plump white cheeks & muzzle
     float cheekW = smoothstep(.012, -.010, length(vec2((hm.x - .225) * .92, (h.y + .115) * 1.15)) - .145) * step(.06, h.z);
     float muzW = smoothstep(.010, -.008, length(vec2(h.x * .95, h.y + .115)) - .135) * step(.18, h.z);
     col = mix(col, wht, max(brow, max(cheekW, muzW)));
-    // Vệt lệ màu nâu đỏ đậm chảy từ góc dưới mắt xuống má
+    // Dark reddish-brown tear stripes running down from the lower eye corners onto the cheeks
     float tear = smoothstep(.008, -.006, seg(hm.xy, vec2(.145, -.055), vec2(.125, -.165)) - .026) * step(.20, h.z);
     col = mix(col, vec3(.48,.13,.07), tear * .88);
-    // Mũi đen bóng
+    // Glossy black nose
     float nose = smoothstep(.006, -.004, length(vec2(h.x * 1.15, h.y + .068)) - .038) * step(.28, h.z);
     col = mix(col, vec3(.10,.08,.08), nose);
 #elif SKIN_ID == 8
-    // Shading Thỏ Tai Cụp: lông kem sữa mochi + đầu tai & mũi pha trà sữa caramel ấm + má dâu hồng!
+    // Lop Bunny shading: creamy milk-mochi fur + warm caramel milk-tea ear tips & nose + strawberry-pink cheeks!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 cream = mix(vec3(.94,.89,.83), vec3(1.0,.98,.95), lit);
     vec3 latte = mix(vec3(.80,.62,.50), vec3(.90,.74,.62), lit);
     col = cream; eyeC = vec3(.24,.13,.12); pupC = vec3(.15,.08,.08); mouthC = vec3(.62,.34,.36);
-    // Tai cụp pha màu trà sữa caramel mềm từ giữa tai xuống chóp
+    // Lop ears blending softly into caramel milk-tea from mid-ear to tip
     if(lopEarsD(h) < .018){
       float tip = smoothstep(.12, -.24, h.y);
       col = mix(cream, latte, tip * .88);
     }
-    // Chóp chân & sống mũi pha nhẹ màu trà sữa
+    // Paw tips & nose bridge lightly shaded in milk-tea caramel
     float dPaw = min(min(length(p-uLeg[1]), length(p-uLeg[3])), min(length(p-uLeg[5]), length(p-uLeg[7])));
     col = mix(col, latte, smoothstep(.11, .055, dPaw) * .65);
     float muzTint = smoothstep(.12, .04, length(vec2(h.x, h.y + .085))) * step(.24, h.z);
     col = mix(col, latte, muzTint * .28);
-    // Mũi hồng chữ Y siêu nhỏ xinh
+    // Tiny cute pink Y-shaped bunny nose
     float nose = smoothstep(.006, -.004, tri(vec2(h.x, h.y + .072), vec2(-.030, .016), vec2(.030, .016), vec2(0., -.018))) * step(.27, h.z);
     col = mix(col, vec3(.95,.54,.62), nose);
 #elif SKIN_ID == 7
-    // Shading Corgi: vàng mật ong rực rỡ + vệt trắng giữa trán + ngực/mông/tất trắng muốt + khăn rằn đỏ chấm bi + lưỡi hồng!
+    // Corgi shading: vibrant honey gold + white forehead blaze + snowy white chest/butt/socks + red polka-dot bandana + pink tongue!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 fawn = mix(vec3(.86,.54,.20), vec3(.98,.73,.36), lit);
     vec3 wht  = mix(vec3(.94,.92,.90), vec3(1.0,.99,.98), lit);
     col = fawn; eyeC = vec3(.18,.11,.08); pupC = vec3(.10,.06,.05); mouthC = vec3(.34,.18,.14);
-    // Vệt trắng giữa trán (blaze) + mõm & má trắng + ngực lông xù trắng + bụng trắng + mông bánh mì trắng + tất trắng 4 chân!
+    // White forehead blaze + white muzzle & cheeks + fluffy white chest ruff + white belly + white loaf butt + 4 white paw socks!
     vec3 hm = vec3(abs(h.x), h.yz);
     float blaze = smoothstep(.008, -.006, max(abs(h.x) - .052, max(-.05 - h.y, h.y - .26))) * step(.16, h.z);
     float muzW = smoothstep(.010, -.008, length(vec2(h.x * .82, h.y + .115)) - .185) * step(.14, h.z);
@@ -1039,18 +1039,18 @@ void main(){
     float dPaw = min(min(length(p-uLeg[1]), length(p-uLeg[3])), min(length(p-uLeg[5]), length(p-uLeg[7])));
     float socks = smoothstep(.135, .085, dPaw);
     col = mix(col, wht, max(max(blaze, muzW), max(max(ruffW, bellyW), max(buttW * .88, socks))));
-    // Lòng tai hồng mềm
+    // Soft pink inner ears
     float skullD = ell(h, vec3(.365, .315, .335));
     float earIn = smoothstep(.008, -.008, length(vec2(hm.x - .24, hm.y - .30) * vec2(1.4, 1.0)) - .085) * step(.01, h.z) * smoothstep(-.01, .02, skullD);
     col = mix(col, vec3(.98,.72,.74), earIn * .85);
-    // Mũi chó đen bóng
+    // Glossy black dog nose
     float nose = smoothstep(.006, -.004, length(vec2(h.x * 1.1, h.y + .065)) - .044) * step(.32, h.z);
     col = mix(col, vec3(.10,.09,.10), nose);
-    // Lưỡi hồng hớn hở
+    // Happy pink tongue
     if(corgiTongueD(h) < .014){
       col = mix(vec3(.96,.46,.56), vec3(1.0,.64,.72), lit);
     }
-    // Khăn rằn đỏ chấm bi trắng!
+    // Red bandana with white polka dots!
     if(corgiBandanaD(p) < .018){
       vec3 nc = mix(uC, uH, .48);
       vec3 q = (p - nc) * 24.0;
@@ -1059,24 +1059,24 @@ void main(){
       col = mix(col, vec3(1.0,.97,.95), dots * .85);
     }
 #elif SKIN_ID == 6
-    // Shading Capybara: nâu caramel ấm như bánh mì nướng + mõm & tai & chân màu ca cao đậm + QUẢ QUÝT CAM MỌNG LÁ XANH!
+    // Capybara shading: warm toasted-bread caramel brown + dark cocoa snout/ears/paws + JUICY ORANGE TANGERINE WITH GREEN LEAF!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     vec3 fur = mix(vec3(.58,.39,.24), vec3(.78,.58,.40), lit);
     vec3 cocoa = mix(vec3(.30,.19,.13), vec3(.42,.27,.19), lit);
     col = fur; eyeC = vec3(.18,.11,.08); pupC = vec3(.14,.08,.06); mouthC = cocoa;
-    // Mõm hộp màu ca cao đậm dần ra trước mũi + 2 lỗ mũi xinh
+    // Boxy snout darkening smoothly to cocoa toward the tip + 2 cute nostrils
     float snoutDark = smoothstep(.18, .38, h.z) * smoothstep(.20, -.06, h.y) * step(hd, .04);
     col = mix(col, cocoa, snoutDark * .72);
-    // Tai nhỏ & 4 bàn chân màu nâu đậm
+    // Small ears & 4 paws in dark cocoa brown
     vec3 hm = vec3(abs(h.x), h.yz);
     float earDark = smoothstep(.09, .04, length(hm - vec3(.235, .235 + uEar*.03, -.095)));
     float dPaw = min(min(length(p-uLeg[1]), length(p-uLeg[3])), min(length(p-uLeg[5]), length(p-uLeg[7])));
     col = mix(col, cocoa, max(earDark * .75, smoothstep(.12, .07, dPaw) * .85));
-    // 2 lỗ mũi chữ V nhỏ trên chóp mõm Capybara
+    // 2 tiny V-shaped nostrils on Capybara's snout tip
     float nos = smoothstep(.006, -.004, length(vec2((hm.x - .055) * 1.4, h.y + .018)) - .018) * step(.40, h.z);
     col = mix(col, vec3(.14,.09,.07), nos);
-    // Quả quýt cam mọng nước bóng bẩy + lá xanh tươi trên đỉnh đầu!
+    // Glossy juicy orange tangerine + fresh green leaf perched atop the head!
     if(capyTangFruitD(h) < .018){
       vec3 q = capyTangLocal(h);
       float spec = smoothstep(.055, .020, length(q - vec3(-.048, .058, .095)));
@@ -1086,18 +1086,18 @@ void main(){
       col = mix(vec3(.22,.60,.22), vec3(.38,.80,.30), lit);
     }
 #elif SKIN_ID == 5
-    // Shading Cá Đuối Manta xanh pastel + bụng trắng + tim trắng giữa trán + chấm sao cánh + bé mèo nâu 3D trên lưng!
+    // Pastel-blue Manta Ray shading + white belly + white forehead heart + star spots on wings + 3D brown kitty on back!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
     if(uMorph>.05 && mantaKittyD(p)<.018){
-      // Shading bé mèo nâu-kem 3D rơi từ trên xuống / nằm trên lưng Manta!
+      // 3D brown-and-cream kitty shading falling from above / resting on Manta's back!
       float sc=uMorph * 1.18;
       vec3 kc=uC + vec3(0., .26 + uFan * .95, .03);
       vec3 q=(p - kc) / sc;
       col=mix(vec3(.64,.50,.38), vec3(.79,.65,.51), lit);
       float ktBelly=smoothstep(.02,-.03, q.y + .02);
       col=mix(col, vec3(.98,.95,.90), ktBelly*.85);
-      // mặt bé mèo nâu
+      // brown kitty face
       vec3 kh=q - vec3(0., .085, .115);
       if(kh.z > .02){
         vec2 kf=vec2(abs(kh.x), kh.y);
@@ -1115,7 +1115,7 @@ void main(){
     vec3 mBelly=vec3(.98,.99,1.0);
     float belly=smoothstep(.04, -.04, p.y - (uC.y - .04));
     col=mix(mTop, mBelly, belly);
-    // Dấu trái tim trắng giữa trán + dải đốm sao trắng dọc cánh & chóp cánh (đúng chuẩn bản gốc!)
+    // White forehead heart mark + white star-spot trail along wings & wingtips (faithful to reference!)
     vec2 bp=vec2(abs(p.x), p.z - uC.z);
     float heart=min(length(bp - vec2(.022, .11))-.028, length(bp*vec2(1.2,1.0) - vec2(0., .085))-.026);
     float s1=smoothstep(.008,-.006, heart);
@@ -1124,7 +1124,7 @@ void main(){
     float s4=smoothstep(.020,.009, length(bp - vec2(.09, -.11)));
     float wingTip=smoothstep(.09,.03, min(length(p-uLeg[1]), length(p-uLeg[3])));
     col=mix(col, vec3(1.), max(max(max(s1,s2),max(s3,s4)), wingTip*.9) * step(uC.y - .02, p.y));
-    // Mắt, má hồng và miệng ngay mặt trước của cá đuối
+    // Eyes, rosy cheeks, and mouth on the front face of the manta ray
     vec3 mf=p - (uC + vec3(0., -.02, .22));
     if(mf.z > .02){
       vec2 f=vec2(abs(mf.x), mf.y);
@@ -1155,7 +1155,7 @@ void main(){
     fragColor=vec4(col, clamp(.1+.9*(t-2.2)/3.4,.1,1.));
     return;
 #elif SKIN_ID == 4
-    // Shading Hồ Ly Cửu Vĩ + HÓA NGƯỜI tiểu hồ ly tinh áo đỏ hanfu tóc trắng-hồng + quạt 9 đuôi hồng phấn!
+    // Nine-Tailed Fox shading + HUMAN MORPH red-hanfu white/pink-haired fox spirit + pastel-pink 9-tail fan!
     vec3 nrm=calcNormal(p);
     float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
     vec3 foxCol=mix(vec3(.93,.85,.89), vec3(.99,.97,.98), softLit);
@@ -1163,14 +1163,14 @@ void main(){
     eyeC=vec3(.78,.14,.28); pupC=vec3(.24,.04,.10); mouthC=vec3(.66,.26,.34);
     float dTails=kitsuneTailsD(p);
     if(uMorph>.05 && dTails>.025){
-      // Khi hóa người: mặt da hồng đào mềm, tóc trắng-hồng dài mượt, váy hanfu đỏ thắm cổ trắng thắt lưng vàng!
+      // In human morph: soft peach skin, flowing white-pink hair, crimson hanfu dress with white collar and gold sash!
       vec3 skinC=mix(vec3(.95,.82,.76), vec3(1.0,.91,.86), softLit);
       if(hd<.025){
         float isHair=smoothstep(.025, -.005, kitsuneHairD(h)) * (1.0 - step(.22, h.z)*step(h.y, .14));
         vec3 hairGrad=mix(vec3(.99,.97,.98), vec3(.98,.66,.78), smoothstep(.10, -.42, h.y));
         col=mix(col, mix(skinC, hairGrad * mix(.92, 1.03, softLit), isHair), uMorph);
       } else {
-        // Thân áo hanfu/kimono đỏ-trắng + đai vàng + tay da hồng đào + tất trắng giày đỏ ở chân ngồi!
+        // Red-and-white hanfu/kimono torso + gold sash + peach hands + white socks & red shoes on seated legs!
         vec3 dressC=mix(vec3(.74,.14,.22), vec3(.90,.22,.32), softLit);
         float collar=smoothstep(.03, -.01, abs(abs(p.x) - max(0., (p.y - uC.y + .12)*.75)) - .035) * step(uC.y - .16, p.y) * step(0., p.z);
         float obi=smoothstep(.02, -.01, abs(p.y - (uP.y + .18)) - .038);
@@ -1186,24 +1186,24 @@ void main(){
         col=mix(col, dressC, uMorph);
       }
     }
-    // Chóp tai hồng đỏ + lòng tai hồng mềm (chỉ nằm đúng bên trong phần tai nhô lên, không lem xuống trán!)
+    // Rosy-red ear tips + soft pink inner ears (strictly bounded inside the raised ears, never bleeding onto forehead!)
     vec3 hm=vec3(abs(h.x), h.yz);
     float skullD=ell(h, vec3(.36,.31,.33));
     float earTip=smoothstep(.35, .47, hm.y) * step(.10, hm.x) * smoothstep(-.01, .02, skullD);
     col=mix(col, vec3(.90,.28,.44), earTip * .92);
     float earIn=smoothstep(.008,-.008, length(vec2(hm.x-.22, hm.y-.33)*vec2(1.6,1.))-.065)*step(.01,h.z)*smoothstep(.0, .03, skullD);
     col=mix(col, vec3(.98,.72,.80), earIn * .88);
-    // Ấn 3 cánh hồ ly đỏ thắm giữa trán
+    // Crimson 3-petal fox spirit mark centered on the forehead
     float markC=length(vec2(h.x*2.1, h.y-.165))-.032;
     float markS=length(vec2((abs(h.x)-.042)*2.2, h.y-.145))-.022;
     float mark=smoothstep(.006,-.005, min(markC, markS)) * step(.20, h.z);
     col=mix(col, vec3(.86,.18,.34), mark * .95);
-    // Tất chân màu hồng đỏ nổi bật (khi dạng cáo)
+    // Vivid rosy-red paw socks (in fox form)
     if(uMorph<.5){
       float dPaw=min(min(length(p-uLeg[1]),length(p-uLeg[3])),min(length(p-uLeg[5]),length(p-uLeg[7])));
       col=mix(col, vec3(.92,.32,.48), smoothstep(.115,.085, dPaw)*(1.-uMorph*2.));
     }
-    // Quạt 9 đuôi trắng kem chuyển hồng phấn mềm mại ra chóp đuôi (có chiều sâu đổ bóng bông xốp!)
+    // Creamy-white 9-tail fan blending softly into pastel pink toward the tips (with fluffy shaded depth!)
     if(dTails<.025){
       float distFromRoot=length(p - uTail[0]);
       float softShade=mix(.88, 1.04, smoothstep(-.5, .65, dot(nrm, normalize(vec3(.15, .85, .55)))));
@@ -1211,7 +1211,7 @@ void main(){
       tailGrad=mix(tailGrad, vec3(.95,.54,.68), smoothstep(.88, 1.32, distFromRoot)*.72);
       col=tailGrad * softShade;
     }
-    // Mũi nhỏ hồng + ria (dạng cáo)
+    // Tiny pink nose + whiskers (in fox form)
     if(uMorph<.45){
       float nose=smoothstep(.006,-.004, length(vec2(h.x*1.2, h.y+.075))-.022)*step(.24, h.z);
       col=mix(col, vec3(.88,.34,.46), nose*(1.-uMorph*2.));
@@ -1301,7 +1301,7 @@ void main(){
     float backStripe=smoothstep(.48,.62,sin(p.z*19.)*step(.36,p.y)*step(.08,hd));
     float headStripe=smoothstep(.58,.72,cos(abs(h.x)*26.)*step(.18,h.y)*step(-.15,h.z));
     float earIn=smoothstep(.008,-.008,length(vec2(abs(h.x)-.24,h.y-.27)*vec2(1.4,1.))-.09)*step(.02,h.z);
-    // bụng kem gọn ở giữa thân, giữ trọn 4 chân màu cam (không lem trắng ra 2 chân trước)
+    // tidy cream belly centered on torso, keeping all 4 legs solid orange (no white bleeding onto front paws)
     float bellyD=max(length(vec2(p.x/.145, (p.y-(uC.y-.16))/.26))-1., max(.06-hd, -.06-p.z));
     float belly=smoothstep(.010,-.010,bellyD);
     float muzzle=smoothstep(.008,-.008,length(vec2(h.x*.85,h.y+.15))-.18)*step(.12,h.z);
@@ -1335,7 +1335,7 @@ void main(){
     vec3 customEye = h.x < 0. ? uEyeL : uEyeR;
     if(customEye.x >= 0.){ eyeC = customEye; }
 #if SKIN_ID == 12
-      // Mặt Cinnamoroll chuẩn Sanrio: mắt bầu dục đứng xanh trời (#5B9BF0) + má hồng oval rộng + miệng :3 (w) nâu ấm!
+      // Sanrio-accurate Cinnamoroll face: tall sky-blue oval eyes (#5B9BF0) + wide oval rosy cheeks + warm brown :3 (w) mouth!
       vec2 ce = vec2(f.x - .175, h.y + .006);
       vec3 ecBase = customEye.x >= 0. ? customEye : eyeC;
       if(uEye < .5){
@@ -1350,16 +1350,16 @@ void main(){
                 : min(seg(ce,vec2(-.042,-.042),vec2(.042,.042)),seg(ce,vec2(-.042,.042),vec2(.042,-.042)))-.014);
         col = mix(col, ecBase, smoothstep(w, -w, s));
       }
-      // Má hồng pastel rộng ngay dưới ngoài đuôi mắt (chuẩn ảnh 1-3!)
+      // Wide pastel-pink oval blush right below the outer eye corners!
       col = mix(col, vec3(.99,.72,.82), max(.78, uBlush) * smoothstep(.014, -.014, length((f - vec2(.242, -.080)) / vec2(1.65, .85)) - .040));
-      // Miệng chữ w nhỏ xinh (:3) sắc nét nằm giữa hai mắt
+      // Crisp tiny cute w-shaped (:3) mouth centered between the eyes
       float wx = abs(f.x - .036);
       float wline = max(abs(h.y + .052 - 12.0 * wx * wx) - .0095, f.x - .074);
       float mopen = length(vec2(h.x, h.y + .062) / vec2(.048, .014 + .045 * uOpen)) - 1.;
       col = mix(col, mouthC, smoothstep(.006, -.005, wline) * step(uOpen, .15));
       col = mix(col, vec3(.96,.56,.66), smoothstep(.05, -.05, mopen) * step(.15, uOpen));
 #elif SKIN_ID == 11
-      // Khi kính râm tụt xuống (lúc Rage / Double / Dizzy / Hand): hé lộ ĐÔI LỤC NHÃN (Six Eyes) xanh dương phát sáng rực rỡ!
+      // When sunglasses drop (during Rage / Double / Dizzy / Hand): reveal glowing neon-blue SIX EYES!
       vec2 ge = vec2(f.x - .165, h.y - .055);
       vec3 ecBase = customEye.x >= 0. ? customEye : vec3(.20,.84,1.0);
       if(uMorph < .05 && uFan > .22){
@@ -1375,14 +1375,14 @@ void main(){
           col = mix(col, iris, smoothstep(w, -w, eye));
         }
       }
-      // Miệng nhỏ trên lưỡi / miệng mở khi kêu hoặc Rage
+      // Small mouth above tongue / open mouth when meowing or raging
       float smile = max(abs(h.y + .082) - .009, f.x - .058);
       float mopen = length(vec2(h.x, h.y + .115) / vec2(.066, .016 + .064 * uOpen)) - 1.;
       col = mix(col, mouthC, smoothstep(.006, -.005, smile) * step(uOpen, .25));
       col = mix(col, vec3(.92,.40,.48), smoothstep(.05, -.05, mopen) * step(.25, uOpen));
       col = mix(col, vec3(.98,.58,.66), uBlush * .72 * smoothstep(.014, -.014, length((f - vec2(.245, -.085)) / vec2(1.4, 1.)) - .040));
 #elif SKIN_ID == 10
-      // Mặt Axolotl: mắt cúc áo xanh đen đặt rộng long lanh + má hồng + nụ cười :3 cực rộng siêu đáng yêu!
+      // Axolotl face: wide-set sparkling dark-blue button eyes + rosy cheeks + extra-wide adorable :3 smile!
       vec2 ae = vec2(f.x - .195, h.y - .015);
       vec3 ecBase = customEye.x >= 0. ? customEye : eyeC;
       if(uEye < .5){
@@ -1403,7 +1403,7 @@ void main(){
       col = mix(col, mouthC, smoothstep(.006, -.005, smile) * step(uOpen, .12));
       col = mix(col, vec3(.94,.42,.56), smoothstep(.05, -.05, mopen) * step(.12, uOpen));
 #elif SKIN_ID == 6
-      // Mặt Capybara: đôi mắt híp ngang siêu chill vô tri (chỉ mở tròn xoe khi giật mình / cụng đầu!)
+      // Capybara face: ultra-chill deadpan horizontal half-lidded eyes (only opens wide when startled / bumped!)
       vec2 ce = vec2(f.x - .185, h.y - .062);
       vec3 ecBase = customEye.x >= 0. ? customEye : pupC;
       if(uEye < .5){
@@ -1412,7 +1412,7 @@ void main(){
           float hi = length(ce - vec2(-.014, .016)) - .015;
           col = mix(col, mix(ecBase, vec3(1.), smoothstep(.005, -.004, hi)), smoothstep(w, -w, eye));
         } else {
-          // Đường mắt ngang thư thái chuẩn meme Capybara!
+          // Iconic chill horizontal Capybara meme eye line!
           float zen = max(abs(ce.y + .005 * uBlink) - .016, abs(ce.x) - .064);
           float hi = length(ce - vec2(-.024, .003)) - .008;
           col = mix(col, mix(ecBase, vec3(.95,.92,.88), smoothstep(.004, -.003, hi) * .55), smoothstep(w, -w, zen));
@@ -1424,13 +1424,13 @@ void main(){
         col = mix(col, ecBase, smoothstep(w, -w, s));
       }
       col = mix(col, vec3(.96,.58,.52), max(.48, uBlush*.9) * smoothstep(.014, -.014, length((f - vec2(.245, -.035)) / vec2(1.4, 1.)) - .044));
-      // Miệng chữ Y chill của Capybara ở dưới mũi
+      // Chill Capybara Y-shaped mouth beneath the nose
       float my = max(abs(h.y + .108 + .022 * cos(f.x * 26.)) - .0085, f.x - .072);
       float mopen = length(vec2(h.x, h.y + .125) / vec2(.062, .014 + .062 * uOpen)) - 1.;
       col = mix(col, vec3(.20,.12,.09), smoothstep(.006, -.005, my) * step(uOpen, .12));
       col = mix(col, vec3(.86,.38,.40), smoothstep(.05, -.05, mopen) * step(.12, uOpen));
 #elif SKIN_ID == 7 || SKIN_ID == 8 || SKIN_ID == 9
-      // Mắt to tròn long lanh hai chấm sao cho Corgi (7), Thỏ Tai Cụp (8) & Red Panda (9)
+      // Big round sparkling double-catchlight eyes for Corgi (7), Lop Bunny (8) & Red Panda (9)
       vec2 pe = vec2(f.x - (SKIN_ID == 8 ? .155 : .148), h.y - .008);
       vec3 baseEc = customEye.x >= 0. ? mix(customEye * .92, pupC, smoothstep(.055, .026, length(pe))) : eyeC;
       if(uEye < .5){
@@ -1456,7 +1456,7 @@ void main(){
 #else
     if(uEye<.5){
 #if SKIN_ID == 4
-      // Mắt anime to tròn long lanh hồng-ruby cho Hồ Ly
+      // Large sparkling ruby-pink anime eyes for Kitsune
       vec2 ke=vec2(f.x-.145, h.y+.005);
       float lid=mix(.095, -.092, uBlink);
       float eye=max(length(ke*vec2(.95,.90))-.082, ke.y-lid);
@@ -1475,7 +1475,7 @@ void main(){
       vec3 ec=mix(baseEc, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
       col=mix(col, ec, smoothstep(w,-w,eye));
 #elif SKIN_ID == 2
-      // mắt híp xếch lên kiểu meme Chinese Tom (1 nét cong vút lên phía đuôi mắt, không mí rũ buồn)
+      // slanted meme squinting eyes for Chinese Tom (single upward-swept arc at outer corners, no sad drooping lids)
       vec2 te=vec2(f.x-.152, h.y-.042);
       float curve=0.52*te.x - 3.6*te.x*te.x + 0.014;
       float thick=mix(.017, .009, clamp(abs(te.x)/.088, 0., 1.));
@@ -1510,7 +1510,7 @@ void main(){
   fragColor=vec4(col, clamp(.1+.9*(t-2.2)/3.4,.1,1.));
 }"#;
 
-/// Lượt 2: kẻ nét độ sâu + viền trắng sticker 16 hướng + bóng đổ mặt đất + lật trục Y cho DIB/ColorImage.
+/// Pass 2: depth-edge ink lines + 16-direction sticker border + ground drop shadow + Y-flip for DIB/ColorImage.
 const FS_POST: &str = r#"#version 330 core
 uniform sampler2D uImg;
 uniform float uS, uR, uRim, uSkin, uRimOn;
@@ -1519,7 +1519,7 @@ uniform vec3 uRimCol;
 out vec4 fragColor;
 
 void main(){
-  // lật Y để hàng 0 của glReadPixels khớp đỉnh ảnh (top-down), đỡ phải lật bằng CPU
+  // flip Y so row 0 of glReadPixels matches image top (top-down), avoiding a CPU flip
   vec2 px = vec2(gl_FragCoord.x, uS - gl_FragCoord.y);
   vec2 uv = px / uS;
   vec4 c = texture(uImg, uv);
@@ -1560,7 +1560,7 @@ void main(){
       float a = texture(uImg, (px + o) / uS).a, b = texture(uImg, (px - o) / uS).a;
       if(a > .05 && b > .05) e = max(e, a + b - 2. * c.a);
     }
-    // Khử răng cưa mượt ngay sát mép trong thân model bằng cách kiểm tra 4 hướng lân cận
+    // Smooth anti-aliasing right along the inner silhouette edge by sampling 4 neighbors
     float outMin = 24.0;
     for(int i=0;i<4;i++){
       vec4 nb = texture(uImg, (px + DIRS4[i]) / uS);
@@ -1574,18 +1574,18 @@ void main(){
     fragColor = vec4(bodyCol, 1.0);
     return;
   }
-  // Khoảng cách liên tục theo pixel (analytic SDF distance) -> viền sticker & nét viền ngoài siêu mịn, 0% răng cưa!
+  // Continuous sub-pixel analytic SDF distance -> silky-smooth sticker border & outer outline with 0% jaggies!
   float distPx = c.g * 24.0;
   float rim = uRimOn * smoothstep(uRim + 0.85, uRim - 0.85, distPx);
-  // bóng đổ mặt đất dưới viền sticker
+  // ground drop shadow beneath the sticker border
   vec2 dsh = (vec2(gl_FragCoord.x, gl_FragCoord.y) - uShPos) / max(uShRad, vec2(1.0));
   float sha = 0.14 * smoothstep(1.06, 0.88, length(dsh));
   vec4 outC = vec4(vec3(0.047, 0.055, 0.071) * sha, sha);
-  // dán viền sticker mịn lên bóng (theo màu viền người dùng chọn)
+  // composite smooth sticker border over the shadow (using user-selected border color)
   if(rim > 0.001){
     outC = vec4(uRimCol * rim + outC.rgb * (1.0 - rim), rim + outC.a * (1.0 - rim));
   }
-  // dán nét viền mảnh AA của thân model lên viền trắng
+  // composite crisp anti-aliased model outline over the white sticker border
   float inkW = uSkin > 2.5 ? max(1.25, uRim * 0.24) : max(0.85, uRim * 0.16);
   float cov = smoothstep(inkW + 0.70, inkW - 0.60, distPx);
   if(cov > 0.001){
@@ -1714,8 +1714,8 @@ struct PostLocs {
     sh_pos: Option<glow::UniformLocation>, sh_rad: Option<glow::UniformLocation>,
 }
 
-/// Tạo mã nguồn GLSL chuyên biệt bằng tiền xử lý `#define SKIN_ID <sk>`:
-/// cắt bỏ hoàn toàn 12 loài còn lại trước khi trình biên dịch GPU phân tích cú pháp -> biên dịch nhanh gấp 10-30×!
+/// Generates specialized GLSL source via preprocessor `#define SKIN_ID <sk>`:
+/// strips out the other 12 species before the GPU compiler parses it -> 10-30x faster shader compilation!
 fn sdf_source_for_skin(sk: usize) -> String {
     FS_SDF.replacen("#version 330 core", &format!("#version 330 core\n#define SKIN_ID {sk}"), 1)
 }
@@ -1790,7 +1790,7 @@ unsafe fn save_cached_prog(gl: &glow::Context, p: glow::Program, tag: &str, path
     if std::fs::write(&tmp, &out).is_ok() {
         let _ = std::fs::rename(&tmp, path);
         let _ = std::fs::remove_file(&tmp);
-        // Dọn sạch các file cache cũ cùng tag (tránh phình hàng trăm file rác sau mỗi lần cập nhật!)
+        // Clean up stale cache files with the same tag (prevents accumulating hundreds of old files across updates!)
         let prefix = format!("{tag}_");
         let keep = path.file_name();
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -1804,8 +1804,8 @@ unsafe fn save_cached_prog(gl: &glow::Context, p: glow::Program, tag: &str, path
     }
 }
 
-/// Biên dịch ngầm trước các model mặc định chưa có file cache nhị phân trên đĩa (chạy chậm rãi trên luồng riêng),
-/// để lần đầu người dùng bấm đổi sang bất kỳ thú cưng nào trong Cài đặt cũng mượt tức thì (~5 ms), không bị khựng 1 nhịp!
+/// Pre-compiles built-in models missing an on-disk binary cache slowly on a background thread,
+/// so switching to any pet in Settings for the first time feels instant (~5 ms) with zero frame hitch!
 pub fn prewarm_shader_cache_bg(skip_skin: Option<i32>, delay_ms: u64) {
     std::thread::Builder::new().name("shader-prewarm".into()).spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
@@ -1821,7 +1821,7 @@ pub fn prewarm_shader_cache_bg(skip_skin: Option<i32>, delay_ms: u64) {
             if let Some(prog) = unsafe { compile_prog_cached(&gl, &tag, &src) } {
                 unsafe { gl.delete_program(prog); }
             }
-            // Nhường CPU/GPU nhẹ giữa các model để không bao giờ gây giật cho các ứng dụng người dùng đang chạy
+            // Yield CPU/GPU gently between models so active user apps never stutter
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
     }).ok();
@@ -1877,7 +1877,7 @@ impl GpuRig {
     pub fn from_glow(gl: Arc<glow::Context>) -> Option<Self> {
         unsafe {
             let vao = gl.create_vertex_array().ok()?;
-            // Chỉ nạp shader hậu kỳ nhẹ lúc mở app/Cài đặt; shader 3D SDF của từng loài được nạp lười + lưu cache nhị phân trên đĩa!
+            // Only load the lightweight post-process shader at startup/Settings; per-species 3D SDF shaders load lazily + cache binaries on disk!
             let prog_post = compile_prog_cached(&gl, "post", FS_POST)?;
             let (fbo1, tex1) = (gl.create_framebuffer().ok()?, gl.create_texture().ok()?);
             let (fbo2, tex2) = (gl.create_framebuffer().ok()?, gl.create_texture().ok()?);
@@ -1907,8 +1907,8 @@ impl GpuRig {
         }
     }
 
-    /// Nạp sẵn đúng 1 shader đã có file nhị phân trên đĩa vào bộ nhớ GPU (mất ~1–2 ms, KHÔNG biên dịch từ nguồn),
-    /// giúp bấm chuyển giữa toàn bộ 11 model trong Cài đặt đạt độ trễ gần như 0 ms!
+    /// Pre-loads 1 already-cached on-disk shader binary into GPU memory (~1-2 ms, NO source compilation),
+    /// making switching across all 11 models in Settings practically 0 ms latency!
     pub fn warmup_next_cached(&mut self) -> bool {
         unsafe {
             if !supports_program_binary(&self.gl) { return false; }
@@ -1956,7 +1956,7 @@ impl GpuRig {
         self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
     }
 
-    /// Kiểm tra ngữ cảnh OpenGL còn sống (không bị mất sau khi máy ngủ hoặc driver GPU khởi động lại).
+    /// Checks whether the OpenGL context is still alive (not lost after sleep or GPU driver reset).
     pub fn ensure_current(&self) -> bool {
         if let Some(w) = &self._wgl {
             if unsafe { wglMakeCurrent(w.dc, w.rc) }.is_err() { return false; }
@@ -1964,7 +1964,7 @@ impl GpuRig {
         unsafe { self.gl.get_error() != 0x0507 } // GL_CONTEXT_LOST
     }
 
-    /// Cập nhật màu mắt trái/phải ([-1;3] = màu gốc) và màu viền sticker cho shader GPU.
+    /// Updates left/right eye colors ([-1;3] = original color) and sticker border color for the GPU shader.
     pub fn set_appearance(&mut self, eye_l: [f32; 3], eye_r: [f32; 3], rim_col: [f32; 3], rim_on: bool) {
         self.eye_l = eye_l;
         self.eye_r = eye_r;
@@ -1972,13 +1972,13 @@ impl GpuRig {
         self.rim_on = rim_on;
     }
 
-    /// Cập nhật vận tốc di chuyển (0..1.5) & tốc độ xoay (rad/s) để kích hoạt vật lý lò xo liquid.
+    /// Updates movement speed (0..1.5) & yaw rate (rad/s) to drive liquid soft-body spring physics.
     pub fn set_motion(&mut self, speed_norm: f32, turn_rate: f32) {
         self.speed_norm = speed_norm.clamp(0.0, 1.5);
         self.turn_rate = turn_rate.clamp(-12.0, 12.0);
     }
 
-    /// Khóa cứng chuỗi góc thân về 1 hướng duy nhất (dùng khi dựng icon con trỏ phần cứng tĩnh).
+    /// Locks the entire spine yaw chain to a single heading (used when baking static hardware cursor icons).
     pub fn snap_yaw(&mut self, yaw: f32) {
         self.yaw_init = true;
         self.yaw_chest = yaw;
@@ -2004,7 +2004,7 @@ impl GpuRig {
         self.ktail_pos = [[0.0; 3]; 9]; self.ktail_vel = [[0.0; 3]; 9];
     }
 
-    /// Trả về true khi bất kỳ lò xo mềm (thân, mông, tai, mang, quýt, chuỗi đuôi) vẫn đang dao động núng nính.
+    /// Returns true while any soft-body spring (torso, butt, ears, gills, tangerine, tail chain) is still settling.
     pub fn is_settling(&self) -> bool {
         let wrap = |a: f32| (a + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
         wrap(self.last_yaw - self.yaw_chest).abs() > 0.008
@@ -2023,7 +2023,7 @@ impl GpuRig {
             || self.ktail_pos.iter().any(|v| v[0].abs() > 0.004 || v[1].abs() > 0.004 || v[2].abs() > 0.004)
     }
 
-    /// Dựng 1 khung hình vào bộ đệm `out` (BGRA premultiplied nếu `bgra == true`, ngược lại RGBA).
+    /// Renders 1 frame into `out` (premultiplied BGRA if `bgra == true`, otherwise RGBA).
     #[allow(clippy::too_many_arguments)]
     pub fn render(&mut self, pose: &Pose3D, yaw: f32, skin: f32, fx: &str, t: f32, out: &mut [u32], n: usize, bgra: bool) {
         let mut p = *pose;
@@ -2049,21 +2049,21 @@ impl GpuRig {
             self.yaw_init = true;
         }
 
-        // HỒ SƠ VẬT LÝ MỀM DẺO RIÊNG BIỆT CHO TỪNG LOÀI (KHÔNG DÙNG CHUNG THÔNG SỐ MÈO!):
+        // DEDICATED PER-SPECIES SOFT-BODY PHYSICS PROFILES (NEVER SHARE CAT PARAMETERS!):
         // (tau_chest, tau_pelvis, tau_tail, max_pelv_rad, bend_mul, bank_mul, sq_stiff, sq_damp, jg_stiff, jg_damp, jg_gain, ear_stiff, ear_damp)
         let (tau_c, tau_p, tau_t, max_pelv, bend_mul, bank_mul, sq_k, sq_d, jg_k, jg_d, jg_gain, ear_k, ear_d) = match sk_i {
-            0 => (0.024f32, 0.082f32, 0.145f32, 0.90f32, 1.05f32, 1.05f32, 148.0f32, 11.4f32, 122.0f32, 8.2f32, 0.06f32, 165.0f32, 10.2f32), // Gấu: mèo nhanh nhẹn
-            1 => (0.026,    0.092,    0.155,    0.88,    1.00,    1.00,    122.0,    7.8,     102.0,    5.8,    0.13,    150.0,    8.8),        // Mèo Cam: béo mềm núng nính hơn
-            2 => (0.020,    0.072,    0.132,    0.94,    1.15,    1.18,    165.0,    8.2,     138.0,    6.6,    0.11,    175.0,    8.6),        // Chinese Tom: độ bật hoạt hình cao su
-            3 => (0.026,    0.125,    0.200,    1.25,    1.55,    1.15,    138.0,    9.2,     115.0,    7.0,    0.09,    160.0,    9.0),        // Draco Ferret: thân sợi mì siêu uốn dẻo
-            6 => (0.032,    0.096,    0.125,    0.76,    0.78,    0.68,    96.0,     5.8,     88.0,     4.6,    0.22,    135.0,    8.2),        // Capybara: cục mochi béo nặng núng nính như thạch!
-            7 => (0.025,    0.106,    0.145,    0.98,    1.18,    1.08,    118.0,    7.2,     84.0,     4.3,    0.24,    142.0,    6.0),        // Corgi: thân bánh mì dài + mông & tai núng nính!
-            8 => (0.024,    0.088,    0.130,    0.86,    0.95,    1.05,    104.0,    5.4,     98.0,     4.5,    0.24,    120.0,    5.8),        // Thỏ Tai Cụp: mochi siêu đàn hồi + tai cụp 2 đốt bất đối xứng!
-            9 => (0.024,    0.108,    0.195,    1.04,    1.28,    1.16,    132.0,    8.4,     108.0,    6.2,    0.14,    152.0,    7.6),        // Red Panda: dẻo dai lanh lợi + đuôi xù 6 đốt quất lả lướt!
-            10 => (0.026,   0.138,    0.225,    1.28,    1.65,    1.22,    112.0,    6.8,     94.0,     5.0,    0.18,    130.0,    6.8),        // Axolotl: mềm dẻo thủy sinh như lươn + 6 mang độc lập!
-            11 => (0.022,   0.094,    0.165,    0.96,    1.18,    1.12,    142.0,    8.0,     116.0,    6.2,    0.12,    158.0,    8.2),        // Gojo Cat: đàn hồi anime sắc bén + lò xo dao bếp & kính râm!
-            12 => (0.024,   0.102,    0.178,    0.92,    1.15,    1.18,    112.0,    6.6,     96.0,     5.2,    0.20,    90.0,     5.4),        // Cinnamoroll: kẹo bông mềm bay bổng + 4 lò xo tai cánh dài bất đối xứng!
-            _ => (0.026,    0.088,    0.155,    0.92,    1.05,    1.00,    135.0,    9.5,     115.0,    7.5,    0.09,    155.0,    9.5),        // Kitsune / Manta
+            0 => (0.024f32, 0.082f32, 0.145f32, 0.90f32, 1.05f32, 1.05f32, 148.0f32, 11.4f32, 122.0f32, 8.2f32, 0.06f32, 165.0f32, 10.2f32), // Black Cat: agile nimble cat
+            1 => (0.026,    0.092,    0.155,    0.88,    1.00,    1.00,    122.0,    7.8,     102.0,    5.8,    0.13,    150.0,    8.8),        // Orange Cat: chubbier, softer, jiggler
+            2 => (0.020,    0.072,    0.132,    0.94,    1.15,    1.18,    165.0,    8.2,     138.0,    6.6,    0.11,    175.0,    8.6),        // Chinese Tom: rubbery cartoon bounce
+            3 => (0.026,    0.125,    0.200,    1.25,    1.55,    1.15,    138.0,    9.2,     115.0,    7.0,    0.09,    160.0,    9.0),        // Draco Ferret: ultra-supple noodle spine
+            6 => (0.032,    0.096,    0.125,    0.76,    0.78,    0.68,    96.0,     5.8,     88.0,     4.6,    0.22,    135.0,    8.2),        // Capybara: heavy plump jelly-mochi jiggle!
+            7 => (0.025,    0.106,    0.145,    0.98,    1.18,    1.08,    118.0,    7.2,     84.0,     4.3,    0.24,    142.0,    6.0),        // Corgi: long loaf torso + bouncy butt & ears!
+            8 => (0.024,    0.088,    0.130,    0.86,    0.95,    1.05,    104.0,    5.4,     98.0,     4.5,    0.24,    120.0,    5.8),        // Lop Bunny: ultra-elastic mochi + asymmetric 2-joint lop ears!
+            9 => (0.024,    0.108,    0.195,    1.04,    1.28,    1.16,    132.0,    8.4,     108.0,    6.2,    0.14,    152.0,    7.6),        // Red Panda: nimble & flexible + sweeping 6-joint fluffy tail!
+            10 => (0.026,   0.138,    0.225,    1.28,    1.65,    1.22,    112.0,    6.8,     94.0,     5.0,    0.18,    130.0,    6.8),        // Axolotl: eel-like aquatic suppleness + 6 independent gills!
+            11 => (0.022,   0.094,    0.165,    0.96,    1.18,    1.12,    142.0,    8.0,     116.0,    6.2,    0.12,    158.0,    8.2),        // Gojo Cat: crisp anime snap + kitchen-knife & sunglasses springs!
+            12 => (0.024,   0.102,    0.178,    0.92,    1.15,    1.18,    112.0,    6.6,     96.0,     5.2,    0.20,    90.0,     5.4),        // Cinnamoroll: airy cotton-candy bounce + 4 asymmetric wing-ear springs!
+            _ => (0.026,    0.088,    0.155,    0.92,    1.05,    1.00,    135.0,    9.5,     115.0,    7.5,    0.09,    155.0,    9.5),        // Kitsune / Manta Ray
         };
 
         self.yaw_chest += wrap(yaw - self.yaw_chest) * (1.0 - (-dt_s / tau_c).exp());
@@ -2083,14 +2083,14 @@ impl GpuRig {
             if (*pos - target).abs() < 0.0006 && vel.abs() < 0.0025 { *pos = target; *vel = 0.0; }
         };
 
-        // 1. Nghiêng thân vào cua (corner banking riêng từng loài)
+        // 1. Banking lean into turns (per-species corner banking)
         step_spring(&mut self.bank_pos, &mut self.bank_vel, (-omega * (0.030 + 0.032 * spd) * bank_mul).clamp(-0.34, 0.34), 112.0, 10.2, 0.38);
         if p.rz.abs() < 0.35 { p.rz += self.bank_pos; }
 
-        // 2. Co giãn thân giữ thể tích + ĐỘ NÚNG NÍNH THẠCH MOCHI (under-damped soft-body jiggle!)
+        // 2. Volume-preserving squash & stretch + MOCHI JELLY JIGGLE (under-damped soft-body jiggle!)
         let sq_t = (spd * 0.090 + dlift_rate * 0.028 + accel * 0.008).clamp(-0.12, 0.16);
         step_spring(&mut self.squash_pos, &mut self.squash_vel, sq_t, sq_k, sq_d, 0.18);
-        // Xung lực đáp đất / thắng gấp / cua gắt kích hoạt sóng núng nính mềm 3 trục!
+        // Landing / hard braking / sharp turns excite a soft 3-axis jiggle wave!
         let jg_tx = (-omega * 0.048 * (0.6 + spd)).clamp(-0.42, 0.42);
         let jg_ty = (-dlift_rate * 0.085 - accel.abs() * 0.015).clamp(-0.42, 0.42);
         let jg_tz = (-accel * 0.042 - spd * 0.06).clamp(-0.42, 0.42);
@@ -2101,12 +2101,12 @@ impl GpuRig {
         p.c[2] += self.squash_pos * 0.64 + self.jiggle_pos[2] * jg_gain * 0.30;
         p.p[2] -= self.squash_pos * 0.52;
         p.h[2] += self.squash_pos * 0.52;
-        // Bảo toàn thể tích khi núng nính: nén chiều dọc -> nở tròn chiều ngang!
+        // Volume preservation while jiggling: vertical squash -> horizontal bulge!
         let r_mul = (1.0 - self.squash_pos * 0.36 - self.jiggle_pos[1] * jg_gain * 0.45).clamp(0.86, 1.15);
         p.r[0] *= r_mul;
         p.r[1] *= (1.0 - self.squash_pos * 0.32 + self.jiggle_pos[1] * jg_gain * 0.28).clamp(0.88, 1.14);
 
-        // 3. Lò xo gật & lắc đầu theo phản lực (head follow-through bobble chuẩn Pixar!)
+        // 3. Reactive head bobble & sway spring (Pixar-style head follow-through!)
         let hb_pitch = (-dlift_rate * 0.045 - accel * 0.022).clamp(-0.24, 0.24);
         let hb_roll = (-omega * 0.028).clamp(-0.22, 0.22);
         step_spring(&mut self.head_bob_pos[0], &mut self.head_bob_vel[0], hb_pitch, jg_k * 1.15, jg_d * 1.25, 0.28);
@@ -2114,7 +2114,7 @@ impl GpuRig {
         p.hp = (p.hp + self.head_bob_pos[0]).clamp(-0.85, 1.05);
         p.hr = (p.hr + self.head_bob_pos[1]).clamp(-0.65, 0.65);
 
-        // 4. Uốn sống lưng theo chuỗi góc xoay trễ pha thực sự (riêng từng loài: Axolotl 1.28 rad, Ferret 1.25, Red Panda 1.04, Corgi 0.98...)
+        // 4. True phase-lagged spine bending chain (per-species: Axolotl 1.28 rad, Ferret 1.25, Red Panda 1.04, Corgi 0.98...)
         let d_head = wrap(yaw - self.yaw_chest).clamp(-0.68, 0.68);
         let d_pelv = wrap(self.yaw_pelvis - self.yaw_chest).clamp(-max_pelv, max_pelv);
         let d_tail = wrap(self.yaw_tail - self.yaw_pelvis).clamp(-1.35, 1.35);
@@ -2134,17 +2134,17 @@ impl GpuRig {
         mid[0] -= self.bend_pos * 0.42;
         mid[1] += (spd * 0.032 + p.lift * 0.095 + d_pelv.abs() * (0.025 * bend_mul)).clamp(0.0, 0.11);
 
-        // 5. Độ nảy tai lò xo (riêng từng loài: Gojo dùng p.ear làm góc vung chặt/xoay dao 3D nên giữ nguyên!)
+        // 5. Spring ear bounce (per-species: Gojo uses p.ear for 3D knife chop/spin angle so preserve it verbatim!)
         let ear_t = (spd * 0.22 - dlift_rate * 0.068 - accel * 0.025).clamp(-0.34, 0.42);
         step_spring(&mut self.ear_pos, &mut self.ear_vel, ear_t, ear_k, ear_d, 0.45);
         if sk_i != 11 && sk_i != 12 {
             p.ear = (p.ear + self.ear_pos).clamp(-0.65, 1.25);
         }
 
-        // 6. VẬT LÝ ĐUÔI MỀM CHUYỂN ĐỘNG DÒNG CHẢY (Fluid Multi-Joint FK Tail + Speed Streamlining + Length Preservation!)
-        // - Khi chạy nhanh (`spd` cao): lò xo `tail_sway_pos[0]` vuốt đuôi duỗi thẳng mượt về phía sau (-Z) ngang sống lưng để giữ thăng bằng như mèo/chồn thật!
-        // - Khi cua gấp / lia chuột: từng đốt đuôi (0..6) nối tiếp uốn sóng lan truyền từ gốc ra chóp (không còn xoay cứng như que gỗ trên 1 bản lề!).
-        // - Luôn bảo toàn chính xác chiều dài xương từng đốt -> không bao giờ giãn dài hay gập dị tật!
+        // 6. FLUID MULTI-JOINT FK TAIL PHYSICS (+ Speed Streamlining + Exact Segment Length Preservation!)
+        // - At high speed (`spd`): `tail_sway_pos[0]` smoothly streamlines the tail straight back (-Z) along the spine for balance like a real cat/ferret!
+        // - On sharp turns / cursor whips: each tail joint (0..6) cascades a wave from root to tip (no more rigid stick pivoting on 1 hinge!).
+        // - Always preserves exact bone lengths per segment -> never stretches or kinks unnaturally!
         for pt in &mut p.tail {
             *pt = rot_y_around(*pt, chest_piv, d_pelv);
         }
@@ -2165,7 +2165,7 @@ impl GpuRig {
         let tail_root = p.tail[0];
         let mut pose_pts = p.tail;
         if stream > 0.002 {
-            // Vuốt mượt từ dáng tĩnh sang dáng duỗi thẳng khí động học phía sau hông (theo hướng sau thực tế của pelvis!)
+            // Blend smoothly from static pose to aerodynamic streamlined trail behind pelvis (along actual pelvis rearward axis!)
             let (ds, dc) = d_pelv.sin_cos();
             let back_dir = [-ds, 0.0, -dc];
             for seg in 1..7 {
@@ -2182,24 +2182,24 @@ impl GpuRig {
             }
         }
         let (t_stiff0, t_damp0, t_whip, wave_freq) = match sk_i {
-            9 => (84.0f32, 5.4f32, 1.40f32, 3.6f32),  // Red Panda: đuôi xù quất vòng cung mềm lả lướt
-            10 => (68.0,   4.6,    1.55,    4.4),     // Axolotl: vây đuôi lượn sóng liên tục như dưới nước
-            11 => (108.0,  6.4,    0.95,    3.2),     // Gojo Cat: đuôi mây quạt chắc chắn
-            3 => (82.0,    5.4,    1.28,    4.2),     // Draco Ferret: đuôi chồn sương uốn sóng mượt
-            1 => (78.0,    5.2,    1.22,    3.0),     // Mèo Cam: đuôi vẫy mềm lả lướt
-            2 => (96.0,    6.0,    1.30,    3.8),     // Chinese Tom: đuôi đàn hồi hoạt hình linh hoạt
-            _ => (88.0,    5.6,    1.24,    3.4),     // Gấu: đuôi mèo mềm dẻo sống động
+            9 => (84.0f32, 5.4f32, 1.40f32, 3.6f32),  // Red Panda: lush fluffy tail sweeping in soft arcs
+            10 => (68.0,   4.6,    1.55,    4.4),     // Axolotl: tail fin undulating continuously as if underwater
+            11 => (108.0,  6.4,    0.95,    3.2),     // Gojo Cat: sturdy fluffy cloud-fan tail
+            3 => (82.0,    5.4,    1.28,    4.2),     // Draco Ferret: smooth undulating ferret tail
+            1 => (78.0,    5.2,    1.22,    3.0),     // Orange Cat: soft swaying tail
+            2 => (96.0,    6.0,    1.30,    3.8),     // Chinese Tom: lively cartoon-springy tail
+            _ => (88.0,    5.6,    1.24,    3.4),     // Black Cat: supple lively cat tail
         };
         let tx_drive = (-omega * (0.068 + 0.036 * spd) * t_whip).clamp(-0.52, 0.52);
         let ty_drive = (-dlift_rate * 0.048 - spd * 0.045 * (1.0 - stream) - accel * 0.018).clamp(-0.34, 0.34);
-        // Sóng uốn hữu cơ lan truyền liên tục từ gốc ra chóp (lúc chạy nhanh gợn nhẹ khí động học, lúc đi/đứng uốn mềm tự nhiên!)
+        // Continuous organic wave propagating from root to tip (light aerodynamic ripple when sprinting, natural sway when walking/idle!)
         let wave_amp = if matches!(sk_i, 0..=3) { 0.036 + 0.045 * spd.min(1.0) } else { 0.018 };
         for seg in 0..6 {
             let f = (seg as f32 + 1.0) / 6.0;
             let (tgt_x, tgt_y) = if seg == 0 {
                 (tx_drive * 0.22, ty_drive * 0.22)
             } else {
-                // Khớp sau nối tiếp khớp trước với độ trễ & khuếch đại mượt -> tạo đường cong chữ C/S dẻo, không gập cứng!
+                // Child joint follows parent with lag & smooth amplification -> supple C/S-curves, never stiff kinks!
                 (self.tail_chain_pos[seg - 1][0] * 1.18 + tx_drive * (0.14 + 0.42 * f),
                  self.tail_chain_pos[seg - 1][1] * 1.12 + ty_drive * (0.14 + 0.36 * f))
             };
@@ -2207,7 +2207,7 @@ impl GpuRig {
             let damp = (t_damp0 * (1.0 - f * 0.38)).max(3.0);
             step_spring(&mut self.tail_chain_pos[seg][0], &mut self.tail_chain_vel[seg][0], tgt_x, stiff, damp, 0.58);
             step_spring(&mut self.tail_chain_pos[seg][1], &mut self.tail_chain_vel[seg][1], tgt_y, stiff * 1.05, damp, 0.40);
-            // Tính hướng từng đốt xương nối tiếp từ đốt cha (FK chain) -> uốn cong trơn mượt toàn thân đuôi, không cứng khớp!
+            // Integrate each bone orientation sequentially from its parent (FK chain) -> silky-smooth tail curvature!
             let d_seg = [
                 pose_pts[seg + 1][0] - pose_pts[seg][0],
                 pose_pts[seg + 1][1] - pose_pts[seg][1],
@@ -2252,10 +2252,10 @@ impl GpuRig {
         let hr_m = rig::trans3(rig::mul3(rig::ry_m(p.hy), rig::mul3(rig::rx_m(p.hp), rig::rz_m(p.hr))));
         let hr: [f32; 9] = [hr_m[0][0], hr_m[0][1], hr_m[0][2], hr_m[1][0], hr_m[1][1], hr_m[1][2], hr_m[2][0], hr_m[2][1], hr_m[2][2]];
 
-        // 7. VẬT LÝ LÒ XO PHỤ KIỆN & MÔ MỀM BẤT ĐỐI XỨNG ĐỘC QUYỀN CHO TỪNG LOÀI (nạp vào uScarf & uKOff[0..8]!)
+        // 7. EXCLUSIVE PER-SPECIES ACCESSORY & ASYMMETRIC SOFT-TISSUE SPRINGS (uploaded via uScarf & uKOff[0..8]!)
         let breeze = t * TAU;
         match sk_i {
-            // Draco Ferret: khăn len Slytherin bay dẻo theo gió & vận tốc
+            // Draco Ferret: Slytherin knit scarf fluttering with wind & velocity
             3 => {
                 let target = [
                     (-omega * 0.078).clamp(-0.46, 0.46) + 0.075 * (breeze * 1.5).sin(),
@@ -2264,7 +2264,7 @@ impl GpuRig {
                 ];
                 for i in 0..3 { step_spring(&mut self.scarf_pos[i], &mut self.scarf_vel[i], target[i], 92.0, 7.6, 0.50); }
             }
-            // Hồ Ly: 9 lò xo độc lập cho 9 đuôi Bezier
+            // Kitsune: 9 independent springs for the 9 Bezier tails
             4 => {
                 for idx in 0..9 {
                     let ak = ((idx as f32 - 4.0) / 4.0).abs();
@@ -2279,7 +2279,7 @@ impl GpuRig {
                     for j in 0..3 { step_spring(&mut self.ktail_pos[idx][j], &mut self.ktail_vel[idx][j], target[j], stiff, damp, 0.58); }
                 }
             }
-            // Capybara: [0]=quýt trượt quán tính, [1]=quýt NGHIÊNG LĂN 3D suýt rớt rồi giữ thăng bằng!, [2]=má/bụng mochi núng nính!
+            // Capybara: [0]=tangerine inertia slide, [1]=tangerine 3D TILT/ROLL balancing!, [2]=mochi cheek/belly jiggle!
             6 => {
                 let slip_t = [
                     (-omega * 0.072).clamp(-0.46, 0.46),
@@ -2287,9 +2287,9 @@ impl GpuRig {
                     (-spd * 0.18 - accel * 0.035).clamp(-0.40, 0.26),
                 ];
                 let tilt_t = [
-                    (-omega * 0.095).clamp(-0.58, 0.58),          // nghiêng lăn trái-phải theo cua!
-                    (-accel * 0.048 - spd * 0.14).clamp(-0.45, 0.45), // chúi/ngửa khi thắng gấp!
-                    (-dlift_rate * 0.035).clamp(-0.16, 0.16),     // nén nhẹ khi rơi xuống đỉnh đầu!
+                    (-omega * 0.095).clamp(-0.58, 0.58),          // side-to-side roll tilt on turns!
+                    (-accel * 0.048 - spd * 0.14).clamp(-0.45, 0.45), // pitch forward/back on hard braking!
+                    (-dlift_rate * 0.035).clamp(-0.16, 0.16),     // subtle squash when landing back on head!
                 ];
                 for j in 0..3 {
                     step_spring(&mut self.ktail_pos[0][j], &mut self.ktail_vel[0][j], slip_t[j], 94.0, 5.6, 0.52);
@@ -2297,7 +2297,7 @@ impl GpuRig {
                     self.ktail_pos[2][j] = self.jiggle_pos[j];
                 }
             }
-            // Corgi: [0]=LÒ XO MÔNG BÁNH MÌ NÚNG NÍNH ĐỘC LẬP, uScarf=khăn rằn đỏ, [2]=má & lưỡi rung lắc!
+            // Corgi: [0]=INDEPENDENT LOAF-BUTT JIGGLE SPRING, uScarf=red bandana, [2]=wiggling cheeks & tongue!
             7 => {
                 let butt_t = [
                     (-omega * 0.088 + 0.18 * spd * (breeze * 2.0).sin()).clamp(-0.52, 0.52),
@@ -2315,11 +2315,11 @@ impl GpuRig {
                 ];
                 for j in 0..3 { step_spring(&mut self.scarf_pos[j], &mut self.scarf_vel[j], band_t[j], 96.0, 7.2, 0.48); }
             }
-            // Thỏ Tai Cụp: 4 LÒ XO BẤT ĐỐI XỨNG CHO 2 TAI CỤP (trái giữa[0], trái chóp[1], phải giữa[2], phải chóp[3]) + [4]=mochi đuôi bông núng nính!
+            // Lop Bunny: 4 ASYMMETRIC SPRINGS FOR BOTH LOP EARS (left mid[0], left tip[1], right mid[2], right tip[3]) + [4]=mochi cotton-tail bounce!
             8 => {
                 for (side_i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
                     let base = side_i * 2;
-                    // Khi cua (omega > 0 quay trái -> tai phải là tai ngoài văng rộng ra, tai trái ôm má!)
+                    // On a turn (omega > 0 turning left -> right ear is the outer ear swinging wide, left ear hugs cheek!)
                     let outer = (omega * side).max(0.0);
                     let inner = (-omega * side).max(0.0);
                     let mid_t = [
@@ -2329,18 +2329,18 @@ impl GpuRig {
                     ];
                     for j in 0..3 {
                         step_spring(&mut self.ktail_pos[base][j], &mut self.ktail_vel[base][j], mid_t[j], 76.0, 5.2, 0.58);
-                        // Chóp tai đuổi theo thân tai với độ mềm & trễ lớn hơn -> tạo sóng vẩy lụa cực mềm!
+                        // Ear tip trails mid-ear with softer stiffness & extra lag -> silky ribbon whip!
                         let tip_t = (self.ktail_pos[base][j] * 1.28 + mid_t[j] * 0.25).clamp(-0.62, 0.62);
                         step_spring(&mut self.ktail_pos[base + 1][j], &mut self.ktail_vel[base + 1][j], tip_t, 52.0, 4.0, 0.66);
                     }
                 }
                 self.ktail_pos[4] = self.jiggle_pos;
             }
-            // Red Panda: [0]=má bông núng nính (đuôi xù đã chạy chuỗi 6 đốt ở trên!)
+            // Red Panda: [0]=fluffy cheek jiggle (fluffy tail already runs the 6-joint chain above!)
             9 => {
                 self.ktail_pos[0] = self.jiggle_pos;
             }
-            // Axolotl: 6 LÒ XO HOÀN TOÀN ĐỘC LẬP CHO 6 NHÁNH MANG TUA RUA (3 trái [0..2], 3 phải [3..5]) + [6]=má mềm thủy sinh!
+            // Axolotl: 6 COMPLETELY INDEPENDENT SPRINGS FOR 6 FRILLY GILL BRANCHES (3 left [0..2], 3 right [3..5]) + [6]=soft aquatic cheeks!
             10 => {
                 for side_i in 0..2 {
                     let side = if side_i == 0 { -1.0f32 } else { 1.0 };
@@ -2363,7 +2363,7 @@ impl GpuRig {
                 }
                 self.ktail_pos[6] = self.jiggle_pos;
             }
-            // Gojo Cat: [0]=lò xo quán tính nghiêng dao bếp, [1]=lò xo nảy kính râm tròn, [2]=lông má bông xù núng nính!
+            // Gojo Cat: [0]=kitchen-knife inertia tilt spring, [1]=round sunglasses bounce spring, [2]=fluffy cheek jiggle!
             11 => {
                 let knife_t = [
                     (-omega * 0.085 + 0.05 * (breeze * 2.0).sin()).clamp(-0.55, 0.55),
@@ -2381,7 +2381,7 @@ impl GpuRig {
                     self.ktail_pos[2][j] = self.jiggle_pos[j];
                 }
             }
-            // Cinnamoroll: [0]=giữa tai trái, [1]=chóp tai trái, [2]=giữa tai phải, [3]=chóp tai phải, [4]=nảy đuôi xoắn & bé Milk, [5]=má kẹo bông!
+            // Cinnamoroll: [0]=left ear mid, [1]=left ear tip, [2]=right ear mid, [3]=right ear tip, [4]=swirl tail & Baby Milk bounce, [5]=cotton-candy cheeks!
             12 => {
                 for side_i in 0..2 {
                     let side = if side_i == 0 { -1.0f32 } else { 1.0 };
@@ -2428,7 +2428,7 @@ impl GpuRig {
             gl.bind_vertex_array(Some(self.vao));
             gl.viewport(0, 0, n as i32, n as i32);
 
-            // Pass 1: SDF raymarch (shader đã chuyên biệt hóa riêng cho 1 loài)
+            // Pass 1: SDF raymarch (shader specialized for a single species)
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo1));
             gl.use_program(Some(prog_sdf));
             gl.uniform_2_f32(u_sdf.res.as_ref(), n as f32, n as f32);
@@ -2466,7 +2466,7 @@ impl GpuRig {
             gl.uniform_matrix_3_f32_slice(u_sdf.hr.as_ref(), false, &hr);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
-            // Pass 2: nét độ sâu + viền sticker + bóng đổ
+            // Pass 2: depth ink outline + sticker border + drop shadow
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo2));
             gl.use_program(Some(self.prog_post));
             gl.active_texture(glow::TEXTURE0);
@@ -2520,7 +2520,7 @@ impl Drop for GpuRig {
     }
 }
 
-// ---- Vẽ hiệu ứng 2D comic AA trực tiếp lên buffer (không cần cấp phát bộ nhớ) ----
+// ---- Draw 2D anti-aliased comic FX directly onto the pixel buffer (zero heap allocations) ----
 struct Painter<'a> { px: &'a mut [u32], n: usize, scale: f32, bgra: bool, behind: bool }
 
 thread_local! {
@@ -2674,11 +2674,11 @@ impl<'a> Painter<'a> {
         let red = [220, 38, 38];
         let gld = [248, 200, 62];
         let ink = [16, 16, 20];
-        // dải lụa đỏ-vàng phấp phới theo nhịp lăn phía sau cầu tú
+        // red-and-gold silk ribbons trailing behind the rolling silk ball
         let wave = (rot * 2.0).sin() * 4.5 * s;
         self.line(cx + r * 0.55, cy + r * 0.35, cx + r * 1.65, cy + r * 0.55 + wave, (3.6 * s).max(1.4), red);
         self.line(cx + r * 0.55, cy + r * 0.15, cx + r * 1.50, cy + r * 0.25 - wave * 0.7, (2.2 * s).max(1.0), gld);
-        // cầu tú đỏ lăn tròn 360° với 3 dải băng vàng xoay đều
+        // red silk ball rolling 360° with 3 spinning gold bands
         self.circle(cx, cy, r + 3.0 * s, [255, 255, 255], 1.0);
         self.circle(cx, cy, r + 1.2 * s, ink, 1.0);
         self.circle(cx, cy, r, red, 1.0);
@@ -2706,14 +2706,14 @@ impl<'a> Painter<'a> {
         let s = self.scale;
         let flap = (phase * 6.0).sin() * 8.0 * s;
         let ink = [78, 48, 40];
-        // 2 cánh trắng vẫy nhịp nhanh của trái Golden Snitch
+        // 2 rapidly fluttering white wings of the Golden Snitch
         for side in [-1.0f32, 1.0] {
             let wx = cx + side * r * 1.45;
             let wy = cy - r * 0.25 + flap * side * 0.35;
             self.line(cx + side * r * 0.55, cy, wx, wy, (7.5 * s).max(2.6), ink);
             self.line(cx + side * r * 0.55, cy, wx, wy, (5.2 * s).max(1.8), [255, 254, 248]);
         }
-        // quả cầu vàng lấp lánh
+        // sparkling golden sphere
         self.circle(cx, cy, r + 2.6 * s, [255, 255, 255], 1.0);
         self.circle(cx, cy, r + 1.2 * s, ink, 1.0);
         self.circle(cx, cy, r, [246, 200, 68], 1.0);
@@ -2792,7 +2792,7 @@ impl<'a> Painter<'a> {
                 let dy = (y as f32 + 0.5 - cy) / ry.max(1.0);
                 let dist = (dx.hypot(dy) - 1.0) * rx.min(ry);
                 if dist < 0.0 {
-                    // Màng trong suốt ánh xanh pastel cực mềm bên trong bong bóng
+                    // Ultra-soft translucent pastel-blue inner bubble sheen
                     self.blend(x, y, [196, 232, 255], 0.14);
                 }
                 let rim = (thick * 0.5 + 0.6 - dist.abs()).clamp(0.0, 1.0);
@@ -2802,7 +2802,7 @@ impl<'a> Painter<'a> {
                 }
             }
         }
-        // Hai đốm bóng sáng phản chiếu trên bong bóng
+        // Two specular highlight glints on the bubble
         self.circle(cx - rx * 0.44, cy - ry * 0.40, (7.5 * s).max(2.0), [255, 255, 255], 0.78);
         self.circle(cx - rx * 0.28, cy - ry * 0.54, (3.2 * s).max(1.2), [255, 255, 255], 0.65);
     }
@@ -2906,14 +2906,14 @@ impl<'a> Painter<'a> {
         let s = self.scale;
         let ink = [24, 24, 30];
         let tx = cx - dir * r * 1.15;
-        // Viền trắng sticker + đuôi cá
+        // White sticker outline + fish tail
         self.line(cx - dir * r * 0.55, cy, tx, cy - r * 0.65, (r * 0.56).max(2.2) + 2.4 * s, [255, 255, 255]);
         self.line(cx - dir * r * 0.55, cy, tx, cy + r * 0.65, (r * 0.56).max(2.2) + 2.4 * s, [255, 255, 255]);
         self.circle(cx, cy, r + 2.4 * s, [255, 255, 255], 1.0);
         self.line(cx - dir * r * 0.55, cy, tx, cy - r * 0.62, (r * 0.44).max(1.6), ink);
         self.line(cx - dir * r * 0.55, cy, tx, cy + r * 0.62, (r * 0.44).max(1.6), ink);
         self.circle(cx, cy, r + 1.1 * s, ink, 1.0);
-        // Thân & đuôi cá
+        // Fish body & tail
         self.line(cx - dir * r * 0.55, cy, tx, cy - r * 0.58, (r * 0.30).max(1.2), rgb);
         self.line(cx - dir * r * 0.55, cy, tx, cy + r * 0.58, (r * 0.30).max(1.2), rgb);
         self.circle(cx, cy, r, rgb, 1.0);
@@ -2929,11 +2929,11 @@ impl<'a> Painter<'a> {
         let (ux, uy) = (dx / len, dy / len);
         let (px, py) = (-uy, ux);
         let ink = [74, 44, 28];
-        // Cán chổi gỗ Hogwarts
+        // Hogwarts wooden broomstick handle
         self.line(x0, y0, x1, y1, (8.6 * s).max(3.2), [255, 255, 255]);
         self.line(x0, y0, x1, y1, (6.4 * s).max(2.4), ink);
         self.line(x0, y0, x1, y1, (4.2 * s).max(1.6), [148, 92, 48]);
-        // Bó rơm vàng xòe ở đuôi chổi (x0, y0)
+        // Splayed golden straw bristles at the broom tail (x0, y0)
         for k in [-1.0f32, -0.45, 0.0, 0.45, 1.0] {
             let bx = x0 - ux * 20.0 * s + px * k * 10.5 * s;
             let by = y0 - uy * 20.0 * s + py * k * 10.5 * s;
@@ -2945,7 +2945,7 @@ impl<'a> Painter<'a> {
             self.line(x0 + ux * 4.0 * s, y0 + uy * 4.0 * s, bx, by, (4.2 * s).max(1.5), ink);
             self.line(x0 + ux * 4.0 * s, y0 + uy * 4.0 * s, bx, by, (2.6 * s).max(1.0), [232, 186, 76]);
         }
-        // Vòng đai vàng buộc rơm
+        // Gold binding band securing the bristles
         self.line(x0 + ux * 4.0 * s - px * 5.0 * s, y0 + uy * 4.0 * s - py * 5.0 * s, x0 + ux * 4.0 * s + px * 5.0 * s, y0 + uy * 4.0 * s + py * 5.0 * s, (4.0 * s).max(1.5), [248, 206, 68]);
     }
 
@@ -2959,7 +2959,7 @@ impl<'a> Painter<'a> {
         let (ax0, ay0) = (cx - ux * hw, cy - uy * hw);
         let (ax1, ay1) = (cx + ux * hw, cy + uy * hw);
         let ink = [32, 34, 42];
-        // 2 bánh xe vàng quay tít bám ngay dưới trục ván xoay 3D
+        // 2 spinning yellow wheels tucked beneath the 3D rotating deck
         for side in [-0.54f32, 0.54] {
             let wx = cx + ux * hw * side;
             let wy = cy + uy * hw * side + 9.2 * s;
@@ -2969,7 +2969,7 @@ impl<'a> Painter<'a> {
             self.circle(wx, wy, wr, [252, 206, 62], 1.0);
             self.line(wx - rot.cos() * wr * 0.55, wy - rot.sin() * wr * 0.55, wx + rot.cos() * wr * 0.55, wy + rot.sin() * wr * 0.55, (1.8 * s).max(0.9), ink);
         }
-        // Mặt ván trượt xanh bạc hà + sọc san hô xoay 3D cùng Corgi
+        // Mint-green skateboard deck + coral stripe spinning 3D with Corgi
         self.line(ax0, ay0, ax1, ay1, (14.8 * s).max(5.0), [255, 255, 255]);
         self.line(ax0, ay0, ax1, ay1, (12.0 * s).max(4.0), ink);
         self.line(ax0, ay0, ax1, ay1, (8.8 * s).max(3.0), [94, 212, 188]);
@@ -2985,7 +2985,7 @@ impl<'a> Painter<'a> {
         let hoop = [98, 66, 46];
         let h_tub = 37.0 * s;
         if !front {
-            // Mặt nước suối nước nóng xanh trong phía sau Capybara
+            // Clear blue hot-spring water surface behind Capybara
             let (x0, x1) = ((cx - rx - 4.0 * s).floor() as i32, (cx + rx + 4.0 * s).ceil() as i32);
             let (y0, y1) = ((cy - ry - 4.0 * s).floor() as i32, (cy + ry + 4.0 * s).ceil() as i32);
             for y in y0..=y1 {
@@ -3000,7 +3000,7 @@ impl<'a> Painter<'a> {
             }
             return;
         }
-        // Thành bồn gỗ Nhật Bản phía trước ôm lấy nửa dưới Capybara + 2 đai thùng gỗ!
+        // Japanese wooden bath tub rim wrapping Capybara's lower half + 2 wooden barrel hoops!
         let (x0, x1) = ((cx - rx - 5.0 * s).floor() as i32, (cx + rx + 5.0 * s).ceil() as i32);
         let (y0, y1) = ((cy - 2.0 * s).floor() as i32, (cy + ry + h_tub + 5.0 * s).ceil() as i32);
         for y in y0..=y1 {
@@ -3056,7 +3056,7 @@ impl<'a> Painter<'a> {
         let bh = 22.5 * s;
         let cx = cx.clamp(bw + 4.0 * s, (self.n as f32 - bw - 4.0 * s).max(bw + 4.0 * s));
         let by = (cy - 26.0 * s).max(bh + 4.0 * s);
-        // nền trắng bo tròn + viền mực
+        // rounded white fill + ink border
         let (x0, x1) = ((cx - bw - 4.0 * s).floor() as i32, (cx + bw + 4.0 * s).ceil() as i32);
         let (y0, y1) = ((by - bh - 4.0 * s).floor() as i32, (by + bh + 12.0 * s).ceil() as i32);
         let rad = bh;
@@ -3073,10 +3073,10 @@ impl<'a> Painter<'a> {
                 }
             }
         }
-        // đuôi bong bóng
+        // speech bubble tail
         self.line(cx - 3.5 * s, by + bh - 1.0, cx - 1.0 * s, by + bh + 8.5 * s, (4.2 * s).max(1.5), [12, 12, 14]);
         self.line(cx + 4.5 * s, by + bh - 1.0, cx - 1.0 * s, by + bh + 8.5 * s, (4.2 * s).max(1.5), [12, 12, 14]);
-        // chữ nét đậm vector phóng to rõ nét
+        // bold crisp scaled vector lettering
         let start_x = cx - (len as f32 - 1.0) * cw * 0.5;
         let lw = (if len > 9 { 3.0 } else { 3.5 } * s).max(1.4);
         for (i, ch) in text.chars().enumerate() {
@@ -3087,10 +3087,7 @@ impl<'a> Painter<'a> {
                 'B' => { self.line(l, t, l, b, lw, ink); self.line(l, t, r - s, t, lw, ink); self.line(r - s, t, r - s, m, lw, ink); self.line(l, m, r, m, lw, ink); self.line(r, m, r, b, lw, ink); self.line(l, b, r, b, lw, ink); }
                 'C' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); }
                 'D' => { self.line(l, t, l, b, lw, ink); self.line(l, t, r - s, t, lw, ink); self.line(r - s, t, r, m, lw, ink); self.line(r, m, r - s, b, lw, ink); self.line(r - s, b, l, b, lw, ink); }
-                'E' | 'È' => {
-                    self.line(l, t, l, b, lw, ink); self.line(l, t, r, t, lw, ink); self.line(l, m, r - s, m, lw, ink); self.line(l, b, r, b, lw, ink);
-                    if ch == 'È' { self.line(x - 2.0 * s, t - 4.0 * s, x + 2.0 * s, t - 1.5 * s, lw * 0.85, ink); }
-                }
+                'E' => { self.line(l, t, l, b, lw, ink); self.line(l, t, r, t, lw, ink); self.line(l, m, r - s, m, lw, ink); self.line(l, b, r, b, lw, ink); }
                 'F' => { self.line(l, t, l, b, lw, ink); self.line(l, t, r, t, lw, ink); self.line(l, m, r - s, m, lw, ink); }
                 'G' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); self.line(r, b, r, m, lw, ink); self.line(x, m, r, m, lw, ink); }
                 'H' => { self.line(l, t, l, b, lw, ink); self.line(r, t, r, b, lw, ink); self.line(l, m, r, m, lw, ink); }
@@ -3106,13 +3103,7 @@ impl<'a> Painter<'a> {
                 'R' => { self.line(l, b, l, t, lw, ink); self.line(l, t, r, t, lw, ink); self.line(r, t, r, m, lw, ink); self.line(r, m, l, m, lw, ink); self.line(x, m, r, b, lw, ink); }
                 'S' | '5' => { self.line(r, t, l, t, lw, ink); self.line(l, t, l, m, lw, ink); self.line(l, m, r, m, lw, ink); self.line(r, m, r, b, lw, ink); self.line(r, b, l, b, lw, ink); }
                 'T' => { self.line(l, t, r, t, lw, ink); self.line(x, t, x, b, lw, ink); }
-                'U' | 'Ứ' => {
-                    self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); self.line(r, b, r, t, lw, ink);
-                    if ch == 'Ứ' {
-                        self.line(r, t, r + 2.0 * s, t - 1.5 * s, lw * 0.8, ink);
-                        self.line(x - 1.5 * s, t - 1.5 * s, x + 2.0 * s, t - 4.0 * s, lw * 0.85, ink);
-                    }
-                }
+                'U' => { self.line(l, t, l, b, lw, ink); self.line(l, b, r, b, lw, ink); self.line(r, b, r, t, lw, ink); }
                 'V' => { self.line(l, t, x, b, lw, ink); self.line(x, b, r, t, lw, ink); }
                 'W' => { self.line(l, t, l + s, b, lw, ink); self.line(l + s, b, x, m, lw, ink); self.line(x, m, r - s, b, lw, ink); self.line(r - s, b, r, t, lw, ink); }
                 'X' => { self.line(l, t, r, b, lw, ink); self.line(r, t, l, b, lw, ink); }
@@ -3159,7 +3150,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
     match fx {
         "tap" => {
             if cinna {
-                // Click trái (tai trái đập) / Click phải (tai phải đập): VỆT QUẤT TAI + SÓNG ĐẬP BỘP + SAO VÀNG/TIM HỒNG!
+                // Left-click (left ear slap) / Right-click (right ear slap): EAR WHIP ARC + BOP SHOCKWAVE + GOLD STARS/PINK HEARTS!
                 let is_right = pose.ear.abs() > pose.grump.abs();
                 let side = if is_right { 1.0f32 } else { -1.0 };
                 let k = sm(0.28, 0.44, t) * (1.0 - sm(0.72, 0.92, t));
@@ -3183,7 +3174,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
             if gojo {
                 if pose.ear > 2.35 {
-                    // Click phải: vòng ánh kim xoay dao 360° quanh cổ tay trái!
+                    // Right-click: metallic glint ring for 360° knife flip around left wrist!
                     let k = sm(0.08, 0.26, t) * (1.0 - sm(0.76, 0.94, t));
                     if k > 0.05 {
                         let [gx, gy] = pl.px([pose.legs[0][1][0] - 0.04, pose.legs[0][1][1] + 0.02, pose.legs[0][1][2] + 0.16], s);
@@ -3194,7 +3185,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                     return;
                 }
-                // Click trái: VỆT CHÉM LƯỠI LIỀM ÁNH BẠC-XANH bổ dọc siêu gắt + tia lửa cắt!
+                // Left-click: SHARP SILVER-BLUE CRESCENT VERTICAL SLASH ARC + cutting sparks!
                 let k = sm(0.28, 0.44, t) * (1.0 - sm(0.68, 0.88, t));
                 if k > 0.05 {
                     let [sx, sy] = pl.px([-0.18, 0.56, 0.44], s);
@@ -3213,11 +3204,11 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
                 if k > 0.05 {
                     if pose.ear > 0.25 {
-                        // Click phải: làn khói onsen thư giãn bốc lên!
+                        // Right-click: relaxing rising onsen steam wisps!
                         let [sx, sy] = pl.px([0.28, 0.92 + t * 0.28, 0.24], s);
                         p.steam_wisp(sx, sy, 10.5 * k * s, t * TAU * 2.0);
                     } else {
-                        // Click trái: tia lấp lánh vàng cam khi húc nảy quả quýt!
+                        // Left-click: golden-orange sparkles when headbutting the tangerine!
                         let [sx, sy] = pl.px([0.0, 1.38 + 0.16 * k, 0.30], s);
                         p.spark4(sx, sy, 10.5 * k * s, t * TAU * 2.0, [255, 194, 48]);
                         p.spark4(sx + 16.0 * s, sy + 8.0 * s, 6.5 * k * s, -t * TAU * 2.0, [118, 206, 86]);
@@ -3229,12 +3220,12 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
                 if k > 0.05 {
                     if pose.ry.abs() > 0.12 {
-                        // Click phải: tim hồng & sao vàng bật ra khi Corgi lắc mông bánh mì!
+                        // Right-click: pink hearts & gold stars popping out during Corgi loaf-butt wiggle!
                         let [bx, by] = pl.px([-0.34, 0.64, -0.26], s);
                         p.heart(bx, by - t * 14.0 * s, 10.5 * k * s, [248, 128, 152]);
                         p.spark4(bx + 18.0 * s, by - 8.0 * s, 8.0 * k * s, t * TAU * 2.0, [252, 204, 62]);
                     } else {
-                        // Click trái: quả bóng tennis xanh lá nảy nhẹ + tia lấp lánh!
+                        // Left-click: bouncing green tennis ball + sparkles!
                         let [tx, ty] = pl.px([0.08, 0.12 + 0.18 * k, rig::CONTACT_Z], s);
                         p.tennis_ball(tx, ty, 9.5 * k * s, t * TAU * 2.0);
                         p.spark4(tx + 14.0 * s, ty - 10.0 * s, 7.5 * k * s, t * TAU * 2.0, [255, 224, 92]);
@@ -3246,12 +3237,12 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
                 if k > 0.05 {
                     if pose.grump > 0.15 {
-                        // Click phải: sóng giậm chân THUMP! hồng phấn + dâu tây!
+                        // Right-click: pastel-pink THUMP! shockwave + strawberry!
                         let [tx, ty] = pl.px([0.0, 0.06, 0.18], s);
                         p.arc(tx, ty, (24.0 + 26.0 * t) * s, (10.0 + 10.0 * t) * s, 0.0, TAU, (3.4 * k * s).max(1.2), [250, 146, 178]);
                         p.spark4(tx + 24.0 * s, ty - 10.0 * s, 8.0 * k * s, t * TAU * 2.0, [255, 214, 92]);
                     } else {
-                        // Click trái: cánh hoa anh đào hồng & tia sao bay lên!
+                        // Left-click: pink cherry-blossom petals & sparkles floating up!
                         let [px, py] = pl.px([0.16, 0.34 + 0.20 * k, rig::CONTACT_Z], s);
                         p.sakura_petal(px, py, 9.2 * k * s, t * TAU * 2.0);
                         p.spark4(px - 14.0 * s, py - 10.0 * s, 7.5 * k * s, -t * TAU * 2.0, [255, 222, 108]);
@@ -3272,12 +3263,12 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
                 if k > 0.05 {
                     if pose.eye > 1.5 {
-                        // Click phải: tia lấp lánh hồng-xanh quanh 6 nhánh mang đang xòe!
+                        // Right-click: pink-and-blue sparkles around all 6 flared gill branches!
                         let [gx, gy] = pl.px([0.52, 0.68, 0.30], s);
                         p.spark4(gx, gy, 9.5 * k * s, t * TAU * 2.0, [252, 132, 182]);
                         p.spark4(gx - 68.0 * s, gy + 4.0 * s, 8.5 * k * s, -t * TAU * 2.0, [108, 212, 255]);
                     } else {
-                        // Click trái: phun 2 bong bóng nước trong suốt ngay trước mõm!
+                        // Left-click: puff 2 translucent water bubbles right in front of snout!
                         let [bx, by] = pl.px([0.04, 0.42 + 0.14 * t, rig::CONTACT_Z + 0.12 * t], s);
                         p.sleep_bubble(bx, by, 10.5 * k * s);
                         p.sleep_bubble(bx + 15.0 * s, by - 12.0 * s, 6.8 * k * s);
@@ -3400,7 +3391,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if cinna {
-                // Double-click: bung vòng 5 ngôi sao vàng & tim hồng pastel lấp lánh!
+                // Double-click: burst ring of 5 sparkling gold stars & pastel pink hearts!
                 let k = sm(0.12, 0.30, t) * (1.0 - sm(0.76, 0.96, t));
                 if k > 0.05 {
                     let [cx, cy] = pl.px([0.0, 0.64, 0.42], s);
@@ -3415,7 +3406,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if gojo {
-                // Double-click / Click 2 nút: VỆT CHÉM CHỮ THẬP X-SLASH (Trảm Giới Tím–Xanh phát sáng)!
+                // Double-click / Both-button click: GLOWING PURPLE-BLUE X-SLASH (World Cutting Slash)!
                 let k1 = sm(0.14, 0.28, t) * (1.0 - sm(0.76, 0.94, t));
                 let k2 = sm(0.42, 0.56, t) * (1.0 - sm(0.80, 0.96, t));
                 let [cx, cy] = pl.px([0.0, 0.56, 0.52], s);
@@ -3450,7 +3441,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         }
         "yarn" => {
             if manta {
-                // Quả bóng hồng buộc dây kéo bên mép cánh Manta (đúng bản gốc!)
+                // Pink ball on a string trailing beside Manta's wingtip (faithful to reference!)
                 let [wx, wy] = pl.px([-0.55, 0.34, 0.25], s);
                 let [bx, by] = pl.px([-0.82, 0.14 + 0.06 * (t * TAU).sin(), 0.44], s);
                 p.line(wx, wy, bx, by, (2.2 * s).max(1.0), [255, 255, 255]);
@@ -3477,13 +3468,13 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             } else if axo {
                 p.sleep_bubble(x, y, 12.0 * s);
             } else if gojo {
-                // Quả cầu Chú Lực Hư Thức: Tử (Hollow Purple) kéo dây!
+                // Hollow Purple cursed-energy orb tethered on a string!
                 p.circle(x, y, 15.5 * s, [255, 255, 255], 1.0);
                 p.circle(x, y, 13.0 * s, [138, 66, 232], 1.0);
                 p.circle(x, y, 7.5 * s, [224, 186, 255], 0.95);
                 p.spark4(x + 10.0 * s * a.cos(), y + 10.0 * s * a.sin(), 6.5 * s, a * 2.0, [92, 198, 255]);
             } else if cinna {
-                // Ngôi sao vàng kẹo bông buộc ruy-băng mây xanh pastel!
+                // Cotton-candy gold star tied with a pastel-blue cloud ribbon!
                 p.line(x, y, x + 22.0 * s, y + (10.0 + 4.0 * a.sin()) * s, (2.6 * s).max(1.1), [122, 196, 252]);
                 p.star(x, y, 15.5 * s, a * 0.8, [255, 222, 92]);
                 p.spark4(x - 14.0 * s, y - 10.0 * s, 6.5 * s, a * 2.0, [255, 255, 255]);
@@ -3502,7 +3493,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "file" => {
-            // Neo tờ tài liệu ngay trước mõm & 2 bàn tay của TỪNG loài (tuyệt đối không bị chìm vào ngực!) + viền trắng sticker nổi bật!
+            // Anchor the document sheet right in front of EACH species' snout & paws (never clipping into the chest!) + crisp white sticker outline!
             let z_prop = (pose.h[2] + if capy || corgi { 0.46 } else if draco || axo || rp { 0.40 } else { 0.36 }).max(0.58);
             let y_prop = if axo { pose.c[1] - 0.02 } else { 0.30 };
             let [x, y] = pl.px([0.0, y_prop, z_prop], s);
@@ -3510,7 +3501,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             let bw = (3.0 * s).max(1.2);
             let paper = if draco { [252, 245, 228] } else { [255, 255, 255] };
             let ink = if draco { [78, 48, 40] } else { [18, 20, 26] };
-            // Viền sáng sticker mảnh bọc ngoài tờ giấy giúp nổi bật trên cả nền sáng & tối
+            // Thin bright sticker outline around the paper so it pops on both light & dark wallpapers
             let halo = 2.6 * s;
             let (x0, x1) = ((x - hw - halo - 2.0 * s) as i32, (x + hw + halo + 2.0 * s) as i32);
             let (y0, y1) = ((y - hh - halo - 2.0 * s) as i32, (y + hh + halo + 2.0 * s) as i32);
@@ -3532,7 +3523,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             p.line(x + hw, y + hh, x - hw, y + hh, bw, ink);
             p.line(x - hw, y + hh, x - hw, y - hh, bw, ink);
             if draco {
-                // Dấu sáp đỏ Hogwarts trên lá thư!
+                // Red Hogwarts wax seal on the letter!
                 p.line(x - hw, y - hh + 2.0 * s, x, y + 1.0 * s, (2.0 * s).max(1.0), ink);
                 p.line(x + hw, y - hh + 2.0 * s, x, y + 1.0 * s, (2.0 * s).max(1.0), ink);
                 p.circle(x, y + 2.0 * s, (5.5 * s).max(2.0), [185, 36, 38], 1.0);
@@ -3562,7 +3553,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.sleep_bubble(x + a.cos() * 14.0 * s, y + a.sin() * 10.0 * s, (4.0 + (i % 2) as f32 * 2.0) * s);
                 }
             } else if gojo {
-                // 2 quả cầu Chú Lực Đỏ (Aka) & Xanh (Ao) xoay vòng hội tụ thành Tử trên đầu Gojo Cat!
+                // Red (Aka) & Blue (Ao) cursed-energy orbs orbiting and converging into Purple above Gojo Cat!
                 let a = t * TAU * 2.0;
                 for (off, col) in [(0.0f32, [238, 68, 86]), (std::f32::consts::PI, [68, 178, 255])] {
                     let (ox, oy) = (x + (a + off).cos() * 14.0 * s, y + (a + off).sin() * 7.5 * s);
@@ -3570,7 +3561,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.circle(ox, oy, 5.6 * s, col, 1.0);
                 }
             } else if cinna {
-                // Ngôi sao vàng xoay vòng cùng tia lấp lánh pastel trên đầu Cinnamoroll!
+                // Orbiting gold star with pastel sparkles above Cinnamoroll!
                 let a = t * TAU * 2.0;
                 p.star(x + a.cos() * 11.0 * s, y + a.sin() * 6.0 * s, 11.5 * s, a, [255, 222, 92]);
                 p.spark4(x - a.cos() * 13.0 * s, y - a.sin() * 6.0 * s, 7.5 * s, -a, [122, 196, 252]);
@@ -3588,7 +3579,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         "idle" | "sit" => {
             if cinna {
                 if fx == "sit" {
-                    // 4 trái tim hồng pastel bồng bềnh quanh Cinnamoroll & bé Milk trên đầu (chuẩn ảnh 2!)
+                    // 4 pastel pink hearts floating around Cinnamoroll & Baby Milk on its head!
                     for (idx, (ox, oy)) in [(-0.56f32, 1.24f32), (0.56, 1.28), (-0.52, 0.36), (0.52, 0.34)].into_iter().enumerate() {
                         let k = (t + idx as f32 * 0.25) % 1.0;
                         let bob = (k * TAU).sin() * 0.08;
@@ -3647,7 +3638,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
             if kitsune {
                 if fx == "sit" {
-                    // Đám mây khói trắng bùng lên lúc Hồ Ly biến hình hóa người (0.04..0.18 và 0.84..0.96)
+                    // White transformation smoke puff bursting when Kitsune morphs to/from human (0.04..0.18 and 0.84..0.96)
                     let poof = sm(0.03, 0.10, t) * (1.0 - sm(0.11, 0.20, t)) + sm(0.82, 0.89, t) * (1.0 - sm(0.90, 0.97, t));
                     if poof > 0.05 {
                         let [px, py] = pl.px([0.0, 0.68, 0.22], s);
@@ -3659,7 +3650,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                             p.circle(px + dx * s, py + dy * s, r * poof * s, [255, 250, 252], 0.96 * poof);
                         }
                     }
-                    // Tiểu Hồ Ly hóa người cầm SÁO NGANG thổi + nốt nhạc bay lên (khi đã hóa người xong!)
+                    // Human-morphed Kitsune holding a TRANSVERSE FLUTE + rising musical notes (once transformed!)
                     if pose.morph > 0.55 {
                         let [fx0, fy0] = pl.px([-0.24, 0.80, 0.36], s);
                         let [fx1, fy1] = pl.px([0.40, 0.75, 0.36], s);
@@ -3675,7 +3666,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                     return;
                 }
-                // Đốm lửa hồ ly hồng-vàng nhỏ lượn nhẹ quanh Hồ Ly
+                // Tiny pink-gold foxfire wisps drifting softly around Kitsune
                 let k = t % 1.0;
                 let vis = sm(0.05, 0.25, k) * (1.0 - sm(0.75, 0.95, k));
                 if vis > 0.08 {
@@ -3686,7 +3677,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if !draco { return; }
-            // Cỏ 3 lá xanh nhẹ nhàng bay quanh Draco Ferret (giống hệt ảnh gốc)
+            // Gentle green 3-leaf clovers floating around Draco Ferret (faithful to reference)
             for (idx, (ox, oy, oz)) in [(-0.56f32, 0.95f32, 0.10f32), (0.58, 0.80, -0.10)].into_iter().enumerate() {
                 let k = (t + idx as f32 * 0.5) % 1.0;
                 let vis = sm(0.05, 0.22, k) * (1.0 - sm(0.75, 0.95, k));
@@ -3715,7 +3706,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "run" => {
-            // Vệt gió tốc độ comic phía sau thân + cỏ 3 lá & sao phép thuật bay tung tóe cho Draco!
+            // Comic speed wind streaks behind torso + flying clovers & magic stars for Draco!
             let [bx, by] = pl.px([0.0, 0.42, -0.82], s);
             let w = (2.8 * s).max(1.1);
             let wind_c = if draco { [130, 206, 86] } else if tom { [238, 198, 72] } else { [185, 198, 212] };
@@ -3735,7 +3726,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 }
             }
             if cinna {
-                // Đám mây nhỏ trắng xanh & tia sao bay theo đôi tai cánh khi Cinnamoroll lướt gió!
+                // Tiny white-blue clouds & sparkling stars streaming behind Cinnamoroll's wing-ears while gliding!
                 for i in 0..3 {
                     let k = (t * 2.0 + i as f32 * 0.33) % 1.0;
                     let [gx, gy] = pl.px([0.28 * (i as f32 - 1.0), 0.42 + k * 0.26, -0.76], s);
@@ -3755,7 +3746,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         }
         "hop" => {
             if kitsune {
-                // 6 ngọn lửa hồ ly đỏ-cam & xanh lam xoay vòng quanh Hồ Ly khi nhảy bay (đúng bản gốc!)
+                // 6 red-orange & blue foxfire flames orbiting Kitsune during the leaping hop (faithful to reference!)
                 let k = sm(0.05, 0.25, t) * (1.0 - sm(0.75, 0.98, t));
                 if k > 0.05 {
                     for i in 0..6 {
@@ -3770,14 +3761,14 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if manta {
-                // Giọt nước xanh pastel bắn tung tóe dưới bụng Manta khi nhảy lên khỏi mặt nước!
+                // Pastel-blue water droplets splashing beneath Manta's belly while breaching!
                 for (dx, dy) in [(-0.36f32, 0.16f32), (0.0, 0.08), (0.36, 0.16)] {
                     let [wx, wy] = pl.px([dx, dy, 0.24], s);
                     p.sleep_bubble(wx, wy + t * 14.0 * s, 5.5 * (1.0 - t * 0.5) * s);
                 }
                 return;
             }
-            // Vòng cung bật nhảy + sao phép thuật Malfoy Bounce!
+            // Spring leap arc + Malfoy Bounce magic stars!
             let [x, y] = pl.px([0.0, 0.14, 0.0], s);
             let k = sm(0.05, 0.30, t) * (1.0 - sm(0.70, 0.98, t));
             if k > 0.05 {
@@ -3790,15 +3781,15 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "roll" => {
-            // MỖI MODEL 1 TUYỆT CHIÊU CUỘN CHUỘT ĐỘC QUYỀN KHÁC HẲN NHAU!
-            // Dùng ground_pl (không cộng lift, không bị lật rx/rz) + draw_behind để lớp đạo cụ phía dưới hiện đủ màu rực rỡ!
+            // EACH MODEL HAS ITS OWN COMPLETELY DISTINCT SIGNATURE SCROLL-WHEEL TRICK!
+            // Uses ground_pl (no lift, no rx/rz flip) + draw_behind so ground props render vividly underneath!
             let ground_pl = Placement::new(&Pose3D { rx: 0.0, ry: 0.0, rz: 0.0, lift: 0.0, ..*pose }, yaw);
             let up_pl = Placement::new(&Pose3D { rx: 0.0, ry: 0.0, rz: 0.0, lift: pose.lift, ..*pose }, yaw);
             let orig_behind = p.behind;
             p.behind = false;
             match sk {
                 0 => {
-                    // Gấu: Cuộn tròn lộn nhào 360° kèm vệt gió tốc độ xanh ngọc-trắng & tia sao xoay quanh!
+                    // Black Cat: Tucked 360° somersault with mint-white speed wind streaks & orbiting stars!
                     let [cx, cy] = up_pl.px([0.0, 0.48, 0.0], s);
                     let a = t * TAU;
                     p.draw_behind(|u| {
@@ -3808,7 +3799,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.spark4(cx + a.cos() * 48.0 * s, cy + a.sin() * 42.0 * s, 8.5 * s, a * 2.0, [255, 224, 96]);
                 }
                 1 => {
-                    // Mèo Cam: Cuộn bụng béo lộn nhào 360° giữa vòng 3 CON CÁ VÀNG xoay quanh!
+                    // Orange Cat: Chubby belly 360° somersault inside a ring of 3 ORBITING GOLDFISH!
                     let [cx, cy] = up_pl.px([0.0, 0.48, 0.0], s);
                     p.draw_behind(|u| {
                         u.arc(cx, cy, 48.0 * s, 44.0 * s, t * TAU, t * TAU + 2.3, (3.0 * s).max(1.2), [255, 206, 92]);
@@ -3821,7 +3812,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 2 => {
-                    // Chinese Tom: Khinh công trực thăng nón lá bay trên VÒNG BÁT QUÁI PHÁT SÁNG dưới sàn + luồng gió đỏ vàng!
+                    // Chinese Tom: Bamboo-hat helicopter kung-fu hovering above a GLOWING BAGUA RING + red-gold wind swirls!
                     let [cx, cy] = ground_pl.px([0.0, 0.14, 0.0], s);
                     let a = t * TAU * 2.0;
                     p.draw_behind(|u| {
@@ -3833,7 +3824,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.note(nx, ny, 8.5 * s, [246, 196, 54]);
                 }
                 3 => {
-                    // Draco Ferret: Cưỡi CHỔI BAY QUIDDITCH HOGWARTS lướt gió (cán chổi gỗ nhô ra trước & chùm rơm vàng xòe rõ phía sau!)
+                    // Draco Ferret: Riding a HOGWARTS QUIDDITCH BROOMSTICK through the wind (wooden shaft forward & splayed golden straw behind!)
                     let [x0, y0] = up_pl.px([0.0, 0.02, -1.08], s);
                     let [x1, y1] = up_pl.px([0.0, 0.12, 1.08], s);
                     p.draw_behind(|u| { u.broomstick(x0, y0, x1, y1); });
@@ -3845,7 +3836,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 4 => {
-                    // Hồ Ly: Vòng 6 ngọn lửa hồ ly đỏ-xanh xoay quanh thân bay bổng!
+                    // Kitsune: Ring of 6 red-and-blue foxfire flames orbiting the levitating body!
                     let [cx, cy] = up_pl.px([0.0, 0.60, 0.0], s);
                     for i in 0..6 {
                         let a = t * TAU * 1.5 + i as f32 * TAU / 6.0;
@@ -3857,7 +3848,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 5 => {
-                    // Cá Đuối Manta: Xoáy sóng đại dương + 3 chú cá màu sắc nhảy qua cánh Manta!
+                    // Manta Ray: Swirling ocean waves + 3 colorful fish leaping over Manta's wings!
                     let [cx, cy] = up_pl.px([0.0, 0.42, 0.0], s);
                     let a = t * TAU * 2.0;
                     p.draw_behind(|u| { u.arc(cx, cy, 60.0 * s, 26.0 * s, a, a + 2.4, (3.2 * s).max(1.2), [104, 184, 248]); });
@@ -3869,13 +3860,13 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 6 => {
-                    // Capybara: NGÂM BỒN GỖ ONSEN XOÁY NƯỚC 360°! Capy xoay tròn vô tri giữa dòng xoáy bọt trắng + 2 quả quýt trôi xoay quanh!
+                    // Capybara: SOAKING IN A 360° SWIRLING ONSEN WOODEN TUB! Capy spins deadpan inside a white-foam vortex + 2 floating tangerines!
                     let [tx, ty] = ground_pl.px([0.0, 0.36, 0.02], s);
                     let (rx, ry) = (54.0 * s, 18.0 * s);
                     let a = t * TAU;
                     p.draw_behind(|u| {
                         u.onsen_tub(tx, ty, rx, ry, false);
-                        // Vòng xoáy nước trắng-xanh xoay tít trên mặt hồ phía sau Capybara
+                        // Swirling white-blue water vortex spinning across the pool behind Capybara
                         u.arc(tx, ty, rx * 0.82, ry * 0.72, a * 2.0, a * 2.0 + 2.2, (2.6 * s).max(1.0), [228, 248, 255]);
                         u.arc(tx, ty, rx * 0.62, ry * 0.52, a * 2.0 + std::f32::consts::PI, a * 2.0 + std::f32::consts::PI + 2.0, (2.2 * s).max(0.9), [255, 255, 255]);
                         for i in 0..2 {
@@ -3885,7 +3876,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                             }
                         }
                     });
-                    // Quả quýt ở nửa vòng phía trước trôi ngay sát mép nước trước bụng Capybara
+                    // Front-half tangerine drifting right along the waterline in front of Capybara's belly
                     for i in 0..2 {
                         let ang = a + i as f32 * std::f32::consts::PI;
                         if ang.sin() >= 0.0 {
@@ -3903,7 +3894,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 7 => {
-                    // Corgi: LƯỚT VÁN TRƯỢT XOAY 360° (Kick-Spin)! Ván trượt 3D xoay tròn ngay dưới 4 tất trắng + vòng gió vàng-bạc hà quay tít!
+                    // Corgi: 360° SKATEBOARD KICK-SPIN! 3D skateboard spinning right under all 4 white socks + swirling gold-mint wind rings!
                     let board_pl = Placement::new(&Pose3D { rx: 0.0, ry: pose.ry, rz: 0.0, lift: pose.lift, ..*pose }, yaw);
                     let [bx0, by0] = board_pl.px([0.0, 0.03, -0.78], s);
                     let [bx1, by1] = board_pl.px([0.0, 0.03, 0.78], s);
@@ -3919,7 +3910,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.spark4(gx, gy, 8.5 * s, a, [252, 206, 62]);
                 }
                 8 => {
-                    // Thỏ Tai Cụp: TRỰC THĂNG TAI CỤP bay lơ lửng + vòng gió cánh quạt hồng-vàng + cánh hoa anh đào rơi!
+                    // Lop Bunny: LOP-EAR HELICOPTER hovering aloft + pink-gold rotor wind rings + falling cherry blossoms!
                     let [rx, ry] = up_pl.px([0.0, 0.98, 0.0], s);
                     let a = t * TAU * 3.0;
                     p.draw_behind(|u| { u.arc(rx, ry, 66.0 * s, 16.0 * s, a, a + 2.6, (3.2 * s).max(1.2), [252, 168, 198]); });
@@ -3932,7 +3923,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 9 => {
-                    // Red Panda: LỘN NHÀO KHINH CÔNG TRONG CƠN LỐC 5 LÁ PHONG ĐỎ MÙA THU!
+                    // Red Panda: ACROBATIC SOMERSAULT INSIDE A WHIRLWIND OF 5 AUTUMN RED MAPLE LEAVES!
                     let [cx, cy] = up_pl.px([0.0, 0.50, 0.0], s);
                     let a = t * TAU * 2.0;
                     p.draw_behind(|u| { u.arc(cx, cy, 58.0 * s, 44.0 * s, a, a + 2.4, (3.4 * s).max(1.2), [242, 132, 54]); });
@@ -3943,7 +3934,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 10 => {
-                    // Axolotl: XOÁY NƯỚC BONG BÓNG CẦU VỒNG xoay tít quanh thân ngư lôi!
+                    // Axolotl: RAINBOW BUBBLE WHIRLPOOL spinning around the torpedo body!
                     let [cx, cy] = up_pl.px([0.0, 0.44, 0.0], s);
                     let a = t * TAU * 2.0;
                     p.draw_behind(|u| {
@@ -3957,14 +3948,14 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 11 => {
-                    // Gojo Cat: VỆT CHÉM KHÔNG GIAN + VÒNG CHÚ LỰC ĐỎ-XANH-TÍM xoáy ngay khe tách đôi nửa trên (Go) & nửa dưới (Jo)!
+                    // Gojo Cat: SPATIAL SLASH + RED-BLUE-PURPLE CURSED ENERGY RINGS swirling right inside the Go/Jo waist split!
                     let [cx, cy] = up_pl.px([0.0, 0.49, 0.0], s);
                     let a = t * TAU * 2.0;
                     p.draw_behind(|u| {
                         u.arc(cx, cy, 66.0 * s, 20.0 * s, a, a + 2.6, (3.4 * s).max(1.2), [158, 86, 252]);
                         u.arc(cx, cy, 58.0 * s, 16.0 * s, -a, -a + 2.4, (2.8 * s).max(1.1), [72, 192, 255]);
                     });
-                    // Đường vệt chém ngang sáng trắng-tím lóe giữa khe hở eo!
+                    // Bright white-purple horizontal slash flash gleaming through the waist gap!
                     let sw = 62.0 * s;
                     p.line(cx - sw, cy, cx + sw, cy, (5.2 * s).max(1.8), [168, 92, 252]);
                     p.line(cx - sw * 0.85, cy, cx + sw * 0.85, cy, (2.4 * s).max(1.0), [255, 255, 255]);
@@ -3975,7 +3966,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
                 12 => {
-                    // Cinnamoroll: DẢI MÂY XANH PASTEL + VÒNG SAO VÀNG lượn vòng quanh cú nhào lộn 360° trên bầu trời!
+                    // Cinnamoroll: PASTEL-BLUE CLOUD RIBBON + GOLD STAR RING sweeping around the 360° sky barrel roll!
                     let [cx, cy] = up_pl.px([0.0, 0.52, 0.0], s);
                     let a = t * TAU * 2.0;
                     p.draw_behind(|u| {
@@ -3995,7 +3986,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         }
         "hold" => {
             if cinna {
-                // Cinnamoroll ôm chặt ngôi sao vàng phát sáng trước ngực (chuẩn ảnh 3!)
+                // Cinnamoroll hugging the glowing gold star tightly against its chest!
                 let [sx, sy] = pl.px([0.08, 0.44, 0.48], s);
                 let pulse = 1.0 + 0.08 * (t * TAU * 3.0).sin();
                 p.star(sx, sy, 14.5 * pulse * s, (t * TAU).sin() * 0.25, [255, 222, 92]);
@@ -4004,7 +3995,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if gojo {
-                // Tia sáng thép chạy dọc lưỡi dao đang kê rình chặt + dấu ! tím-xanh!
+                // Steel glint running along the poised knife blade + purple-blue '!' mark!
                 let slide = 0.14 + 0.40 * (0.5 + 0.5 * (t * TAU * 2.0).sin());
                 let [gx, gy] = pl.px([pose.legs[0][1][0] - 0.05, pose.legs[0][1][1] + slide * 0.55, pose.legs[0][1][2] + slide * 0.78], s);
                 p.spark4(gx, gy, 10.5 * s, t * TAU * 2.0, [118, 224, 255]);
@@ -4018,14 +4009,14 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if kitsune {
-                // Chiếc bát lửa hồ ly đỏ-vàng rực rỡ nâng trên 2 chân trước (đúng bản gốc!)
+                // Glowing red-gold foxfire bowl held aloft on both front paws (faithful to reference!)
                 let [bx, by] = pl.px([0.0, 0.48, 0.50], s);
                 p.circle(bx, by, 13.0 * s, [255, 255, 255], 1.0);
                 p.circle(bx, by, 10.5 * s, [215, 42, 54], 1.0);
                 p.circle(bx, by - 2.5 * s, (6.5 + 1.5 * (t * TAU * 3.0).sin()) * s, [255, 214, 72], 1.0);
                 return;
             }
-            // Giọt mồ hôi + dấu ! tập trung rình mồi neo theo chiều cao đầu thực của từng loài
+            // Sweat drop + focused stalking '!' anchored to each species' actual head height
             let hy_f = (pose.h[1] + 0.14).max(0.72);
             let [x, y] = pl.px([0.46, hy_f, 0.30], s);
             let bob = (t * TAU * 2.0).sin() * 3.5 * s;
@@ -4054,7 +4045,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if manta {
-                // Đàn cá nhỏ màu cam & xanh dương bơi vòng quanh Manta + bé mèo cưỡi lưng (đúng bản gốc!)
+                // Tiny orange & blue fish swimming circles around Manta + kitty riding on back (faithful to reference!)
                 for i in 0..3 {
                     let a = t * TAU * 2.0 + i as f32 * TAU / 3.0;
                     let [fx, fy] = pl.px([0.74 * a.cos(), 0.58 + 0.16 * a.sin(), 0.42 * a.sin()], s);
@@ -4066,7 +4057,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 }
                 return;
             }
-            // Vệt xoáy đuôi tròn + sao/cỏ 3 lá bay theo vòng xoay
+            // Circular tail-chase swirl trail + orbiting stars/clovers
             let [x, y] = pl.px([0.0, 0.46, 0.0], s);
             let a = t * TAU * 2.0;
             let col = if kitsune { [242, 92, 134] } else if draco { [130, 206, 86] } else { [243, 198, 75] };
@@ -4083,7 +4074,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 return;
             }
             if gojo {
-                // Vòng hào quang Lãnh Địa Triển Khai (Unlimited Void) quanh bàn tay thủ ấn!
+                // Domain Expansion (Unlimited Void) aura ring around the hand-sign paw!
                 let paw = [pose.legs[1][1][0] + 0.08, pose.legs[1][1][1] + 0.14, pose.legs[1][1][2] + 0.10];
                 let [x, y] = pl.px(paw, s);
                 let a = t * TAU * 1.5;
@@ -4092,14 +4083,14 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 p.spark4(x, y, 9.5 * (0.85 + 0.20 * a.sin()) * s, a, [255, 255, 255]);
                 return;
             }
-            // Ngôi sao phép thuật lấp lánh neo đúng bàn tay phải đang giơ lên của từng model!
+            // Sparkling magic star anchored accurately to each model's raised right paw!
             let paw = if manta { [0.82, 0.88, 0.12] } else { [pose.legs[1][1][0] + 0.14, pose.legs[1][1][1] + 0.18, pose.legs[1][1][2] + 0.08] };
             let [x, y] = pl.px(paw, s);
             let pulse = 0.80 + 0.25 * (t * TAU * 2.0).sin();
             p.spark4(x, y, 9.5 * pulse * s, t * TAU, if draco { [130, 206, 86] } else { [246, 206, 72] });
         }
         "wake" => {
-            // Tia nắng & sao tỉnh giấc khi vươn vai dài
+            // Wake-up sunbeams & stars during the big stretch
             let k = sm(0.20, 0.40, t) * (1.0 - sm(0.75, 0.96, t));
             if k > 0.05 {
                 let [x, y] = pl.px([0.0, 0.96, 0.35], s);
@@ -4110,7 +4101,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         }
         "sleep" => {
             if cinna {
-                // Đám mây bông trắng êm ái đỡ dưới lưng Cinnamoroll & bé Milk đang ngủ!
+                // Soft fluffy white cloud cushioning beneath sleeping Cinnamoroll & Baby Milk!
                 let [cx, cy] = pl.px([0.0, 0.14, 0.0], s);
                 p.draw_behind(|u| {
                     for (dx, dy, r) in [(-26.0f32, 6.0f32, 18.0f32), (0.0, 2.0, 22.0), (26.0, 6.0, 18.0), (-14.0, 12.0, 16.0), (14.0, 12.0, 16.0)] {
@@ -4127,7 +4118,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 p.soap_bubble(cx, cy, r, r * 0.90);
             }
             let [x, y] = pl.px([0.10, 0.92, 0.36], s);
-            // Bong bóng ngủ phập phồng ngay mũi (bé mèo ngủ trên đầu Manta giờ đã là 3D SDF thật trong shader!)
+            // Expanding/contracting sleep bubble at the nose (the sleeping kitty on Manta's head is now a real 3D SDF in the shader!)
             let [bx, by] = pl.px([pose.h[0] + 0.14, pose.h[1] - 0.04, pose.h[2] + 0.26], s);
             let br = (5.0 + 7.5 * (0.5 + 0.5 * (t * TAU * 2.0).sin())) * s;
             p.sleep_bubble(bx, by, br);
@@ -4204,7 +4195,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             } else if axo {
                 p.bubble_col(x, y, "PFFFT!", k * (1.0 + 0.04 * (t * 90.0).sin()), [214, 58, 118]);
             } else if gojo {
-                // HƯ THỨC: TỬ (HOLLOW PURPLE) — quả cầu tím khổng lồ + tia điện đỏ/xanh bùng nổ!
+                // HOLLOW PURPLE — giant purple energy sphere + crackling red/blue lightning sparks!
                 let [ox, oy] = pl.px([0.48, 0.88, 0.36], s);
                 let pr = (16.0 + 4.0 * (t * TAU * 4.0).sin()) * k * s;
                 if pr > 2.0 {
@@ -4220,7 +4211,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             } else if tom {
                 p.bubble_col(x, y, "CAO NI MA!", k * (1.0 + 0.04 * (t * 90.0).sin()), [205, 32, 32]);
             } else {
-                p.bubble(x, y, "KHÈÈÈ!", k * (1.0 + 0.04 * (t * 90.0).sin()));
+                p.bubble(x, y, "HISSS!", k * (1.0 + 0.04 * (t * 90.0).sin()));
             }
             let [ax, ay] = pl.px([0.52, 1.12, 0.30], s);
             p.anger(ax, ay, k);
@@ -4241,7 +4232,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             } else if tom {
                 p.bubble_col(x, y, "-999!", k, [215, 34, 34]);
             } else {
-                p.bubble(x, y, "HỨ!", k);
+                p.bubble(x, y, "HMPH!", k);
             }
         }
         "purr" => {
@@ -4272,12 +4263,12 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
         }
         "dizzy" => {
             if t > 0.95 { return; }
-            // Chiếu vị trí đầu rồi dời thẳng LÊN TRÊN theo trục màn hình để vòng chóng mặt luôn nằm đúng trên đỉnh đầu kể cả khi nằm ngửa/nghiêng!
+            // Project head position then offset straight UP in screen space so the dizzy halo always stays above the head even when tilted or lying on its back!
             let [hx, hy] = pl.px(pose.h, s);
             let x = hx.clamp(56.0 * s, (p.n as f32 - 56.0 * s).max(56.0 * s));
             let y = (hy - 48.0 * s).clamp(32.0 * s, (p.n as f32 - 48.0 * s).max(32.0 * s));
             let spin = t * TAU * 3.0;
-            // Vòng quỹ đạo xoáy chóng mặt trên đầu + 2 xoắn ốc comic (@) hai bên thân + 3 ngôi sao/tia phép thuật bay vòng!
+            // Orbiting dizzy halo overhead + 2 comic spirals (@) flanking the body + 3 orbiting stars/magic sparks!
             p.arc(x, y, 36.0 * s, 12.0 * s, spin, spin + 2.4, (2.2 * s).max(1.0), [255, 224, 110]);
             p.arc(x, y, 36.0 * s, 12.0 * s, spin + std::f32::consts::PI, spin + std::f32::consts::PI + 2.2, (2.2 * s).max(1.0), if draco { [126, 204, 84] } else { [248, 178, 72] });
             for i in 0..3 {
@@ -4291,7 +4282,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.spark4(sx, sy, 9.5 * s, a, [255, 168, 86]);
                 }
             }
-            // 2 xoắn ốc chóng mặt (@) xoay hai bên người
+            // 2 spinning dizzy spirals (@) flanking the body
             let lx = (hx - 54.0 * s).clamp(22.0 * s, p.n as f32 - 22.0 * s);
             let ly = (hy - 12.0 * s).clamp(22.0 * s, p.n as f32 - 22.0 * s);
             let rx = (hx + 54.0 * s).clamp(22.0 * s, p.n as f32 - 22.0 * s);
@@ -4343,7 +4334,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.sleep_bubble(bx, by, (7.0 + i as f32 * 2.2) * (1.0 - sm(0.82, 1.0, k)) * s);
                 }
             } else if gojo {
-                // Gojo Cat tung hứng 2 quả cầu Chú Lực Đỏ (Aka) & Xanh (Ao) lơ lửng quanh tay!
+                // Gojo Cat juggling 2 floating Red (Aka) & Blue (Ao) cursed-energy orbs around its paws!
                 let a = t * TAU * 2.0;
                 for (off, col) in [(0.0f32, [240, 68, 86]), (std::f32::consts::PI, [68, 186, 255])] {
                     let [ox, oy] = pl.px([0.52 * (a + off).cos(), 0.86 + 0.24 * (a + off).sin(), 0.34], s);
@@ -4352,14 +4343,14 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     p.circle(ox - 2.2 * s, oy - 2.2 * s, 3.2 * s, [255, 255, 255], 0.85);
                 }
             } else if cinna {
-                // Cinnamoroll ôm & tung hứng ngôi sao vàng sáng rực + các vì sao lấp lánh (chuẩn ảnh 3!)
+                // Cinnamoroll hugging & juggling the glowing gold star + twinkling stars!
                 let a = t * TAU * 2.0;
                 let [ox, oy] = pl.px([0.36 * a.cos(), 0.72 + 0.24 * a.sin().abs(), 0.44], s);
                 p.star(ox, oy, 14.5 * s, a * 0.8, [255, 222, 92]);
                 p.spark4(ox - 20.0 * s, oy - 16.0 * s, 8.2 * s, a, [255, 255, 255]);
                 p.spark4(ox + 22.0 * s, oy - 12.0 * s, 7.0 * s, -a, [122, 196, 252]);
             } else if manta {
-                // Đàn cá nhỏ + bong bóng nước lấp lánh bơi quanh Manta & bé mèo cưỡi lưng!
+                // Tiny fish + sparkling water bubbles swimming around Manta & the kitty on its back!
                 for i in 0..3 {
                     let a = t * TAU * 2.0 + i as f32 * 2.09;
                     let [bx, by] = pl.px([0.64 * a.sin(), 0.72 + 0.26 * a.cos().abs(), 0.36], s);
@@ -4371,7 +4362,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 }
             } else if kitsune {
-                // Hồ Ly tung hứng 3 ngọn lửa hồ ly đỏ-cam & xanh lam xoay vòng quanh đầu
+                // Kitsune juggling 3 red-orange & blue foxfire flames orbiting overhead
                 for i in 0..3 {
                     let a = t * TAU * 2.0 + i as f32 * TAU / 3.0;
                     let [fx, fy] = pl.px([0.56 * a.cos(), 1.15 + 0.22 * (a * 2.0).sin(), 0.34], s);
@@ -4385,7 +4376,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 let fy = 1.62 + 0.24 * (t * TAU * 4.0).sin();
                 let fz = 0.34 + 0.16 * (t * TAU * 2.0).cos();
                 let [sx, sy] = pl.px([fx, fy, fz], s);
-                // Vệt sao phép thuật lấp lánh bay theo đuôi cánh Snitch
+                // Sparkling magic star trail streaming behind the Snitch's wings
                 for i in 1..=2 {
                     let pt = (t - i as f32 * 0.045).rem_euclid(1.0);
                     let [tx, ty] = pl.px([0.46 * (pt * TAU * 2.0).sin(), 1.62 + 0.24 * (pt * TAU * 4.0).sin(), 0.34], s);
@@ -4403,7 +4394,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                         p.note(x + 18.0 * s, y - 16.0 * s, 7.5 * s, [245, 192, 52]);
                     }
                 } else {
-                    // Quả bóng đồ chơi màu hồng-vàng nảy parabol + tia lấp lánh khi vả trúng
+                    // Pink-and-gold toy ball bouncing in a parabola + impact sparkles when batted
                     let r = 13.5 * s;
                     p.circle(x, y, r + 2.8 * s, [255, 255, 255], 1.0);
                     p.circle(x, y, r + 1.2 * s, [16, 16, 20], 1.0);
@@ -4421,7 +4412,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             let k = sm(0.18, 0.28, t) * (1.0 - sm(0.68, 0.86, t));
             if k > 0.05 {
                 let [x, y] = pl.px([0.06, 0.88, 0.58], s);
-                // Tia va chạm comic + sao vàng xoay + xoáy choáng nhỏ
+                // Comic impact rays + spinning gold stars + tiny daze swirl
                 for i in 0..6 {
                     let a = i as f32 * TAU / 6.0 + t * 2.0;
                     let (x0, y0) = (x + a.cos() * 14.0 * k * s, y + a.sin() * 14.0 * k * s);
@@ -4433,7 +4424,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "nod" => {
-            // Lắc chuột lên-xuống -> pet gật đầu đồng tình + bóng thoại/tia cổ vũ!
+            // Vertical mouse shake -> pet nods enthusiastically + cheer bubble/sparks!
             let k = 0.88 + 0.10 * (t * TAU * 2.0).sin().abs();
             let [x, y] = pl.px([0.0, (pose.h[1] + 0.62).max(1.42), 0.24], s);
             let col = if gojo { [124, 52, 218] } else if cinna { [74, 152, 232] } else if axo { [224, 72, 134] } else if rp { [212, 76, 32] } else if draco { [64, 142, 52] } else { [52, 142, 88] };
@@ -4442,7 +4433,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             p.spark4(sx, sy - (t * TAU * 2.0).sin().abs() * 8.0 * s, 8.5 * s, t * TAU * 2.0, [255, 216, 78]);
         }
         "r2" => {
-            // Click phải 2 lần nhanh -> vòng gõ đúp 2 nhịp + sao/tim ngay tại điểm click!
+            // Rapid right double-click -> 2-beat double tap rings + stars/hearts right at click point!
             let k = sm(0.08, 0.26, t) * (1.0 - sm(0.76, 0.96, t));
             if k > 0.05 {
                 let [x, y] = pl.px([0.14, 0.34, rig::CONTACT_Z], s);
@@ -4454,7 +4445,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             }
         }
         "rdrag" => {
-            // Kéo giữ bằng chuột phải -> sợi dây năng lượng/ruy-băng căng ra trước điểm kéo + tia bám!
+            // Hold & drag right mouse button -> taut energy/ribbon tether stretching to drag anchor + grip sparks!
             let [x0, y0] = pl.px([0.0, 0.38, 0.34], s);
             let [x1, y1] = pl.px([0.12 * (t * TAU * 2.0).sin(), 0.22, 0.88], s);
             let col = if gojo { [158, 82, 252] } else if cinna { [112, 194, 255] } else if draco { [118, 204, 78] } else if tom { [224, 48, 48] } else { [246, 178, 56] };
@@ -4465,7 +4456,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             p.spark4(x1, y1, 9.0 * s, t * TAU * 3.0, [255, 232, 118]);
         }
         "hroll" => {
-            // Cuộn ngang 2 ngón / nghiêng bánh xe -> dải trượt ngang 2 lớp + sao tốc độ!
+            // 2-finger horizontal swipe / tilt wheel -> dual-layer horizontal slipstream ribbons + speed stars!
             let [cx, cy] = pl.px([0.0, 0.50, 0.0], s);
             let a = t * TAU * 2.0;
             let c1 = if gojo { [162, 86, 252] } else if cinna { [118, 198, 255] } else if rp { [244, 134, 52] } else if axo { [252, 142, 188] } else { [246, 198, 64] };
@@ -4477,7 +4468,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             p.spark4(cx + a.cos() * 62.0 * s, cy + a.sin() * 22.0 * s, 8.8 * s, a * 2.0, [255, 232, 112]);
         }
         "corner" => {
-            // Chui góc màn hình thò đầu ngó nghiêng -> dấu hỏi tò mò "?" bồng bềnh!
+            // Tucked into a screen corner peeking out -> floating curious '?' speech bubble!
             let bob = (t * TAU).sin() * 4.5 * s;
             let [x, y] = pl.px([0.24 * (t * TAU).sin(), (pose.h[1] + 0.58).max(1.36), 0.24], s);
             let col = if gojo { [124, 52, 218] } else if cinna { [74, 152, 232] } else { [78, 86, 108] };
@@ -4487,7 +4478,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
     }
 }
 
-/// Vẽ hiệu ứng comic/phép thuật 2D quanh model người dùng tự import (PNG/GIF/ZIP) y chang model tích hợp.
+/// Draws 2D comic/magic FX around user-imported custom models (PNG/GIF/ZIP) matching built-in models.
 pub fn draw_fx_custom(px: &mut [u32], n: usize, fx: &str, t: f32, yaw: f32, bgra: bool) {
     if fx.is_empty() || matches!(fx, "idle" | "walk" | "sit") { return; }
     let pose = rig::eval_clip(match fx { "dust" => "skid", "tap" => "left", "impact" => "double", "yarn" => "drag", _ => fx }, t);
@@ -4498,7 +4489,7 @@ pub fn draw_fx_custom(px: &mut [u32], n: usize, fx: &str, t: f32, yaw: f32, bgra
     draw_fx(&mut paint, fx, t, &pl, &pose, 0.0, yaw);
 }
 
-/// Vẽ thẻ tên nhỏ gọn phía trên đầu thú cưng khi đứng yên / ngồi.
+/// Draws a compact name tag above the pet's head while idling or sitting.
 pub fn draw_name_tag(px: &mut [u32], n: usize, name: &str, bgra: bool) {
     let clean = name.trim();
     if clean.is_empty() || n < 48 { return; }
@@ -4509,7 +4500,7 @@ pub fn draw_name_tag(px: &mut [u32], n: usize, name: &str, bgra: bool) {
     paint.bubble_col(cx, cy, clean, 0.85, [28, 30, 36]);
 }
 
-/// Vẽ điểm ngắm (mũi tên tai mèo, sao lấp lánh, dấu chân hồng, chữ thập, vòng tâm, chấm tròn, hoặc ảnh tuỳ chỉnh) tại đúng điểm bấm (cx, cy).
+/// Draws the cursor pointer tip (cat-ear arrow, sparkle star, pink paw, crosshair, target ring, dot, or custom image) anchored precisely at (cx, cy).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &str, custom: Option<&crate::pointer::ScaledPointer>, bgra: bool) {
     if style == "off" { return; }
@@ -4523,7 +4514,7 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
     let (ink, wht, eye, pnk, gld) = ([12, 12, 14], [255, 255, 255], [191, 229, 158], [244, 154, 162], [255, 217, 102]);
     match style {
         "cat" | "custom" => {
-            // Mũi tên tai mèo cute (#2): mũi nhọn đặt đúng 1px tại (cx, cy)
+            // Cute cat-ear arrow (#2): tip pixel anchored accurately at (cx, cy)
             let pts = [
                 [cx, cy],
                 [cx + 3.0 * k, cy + 15.0 * k],
@@ -4535,7 +4526,7 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
             draw_poly_outlined(&mut p, &pts, eye, ink, wht, 2.2 * k, 4.4 * k);
         }
         "star" => {
-            // Sao 4 cánh lấp lánh ✦ (#3)
+            // 4-point sparkle star (#3)
             let (ro, ri) = (10.0 * k, 3.1 * k);
             let mut pts = [[0.0f32; 2]; 8];
             for (i, pt) in pts.iter_mut().enumerate() {
@@ -4547,7 +4538,7 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
             p.circle(cx, cy, (1.8 * k).max(1.0), wht, 1.0);
         }
         "paw" => {
-            // Dấu chân hồng (#4): ngón giữa trên cùng đặt đúng (cx, cy)
+            // Pink paw print (#4): top center toe anchored accurately at (cx, cy)
             let beans = [
                 (cx, cy + 1.0 * k, 3.2 * k),
                 (cx - 5.8 * k, cy + 4.8 * k, 2.6 * k),
@@ -4560,7 +4551,7 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
             p.circle(cx, cy, (1.3 * k).max(1.0), wht, 1.0);
         }
         "cross" => {
-            // Tâm ngắm + mở (#5)
+            // Open crosshair (#5)
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 let (x0, y0) = (cx + dx * 4.2 * k, cy + dy * 4.2 * k);
                 let (x1, y1) = (cx + dx * 10.0 * k, cy + dy * 10.0 * k);
@@ -4575,7 +4566,7 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
             p.circle(cx, cy, (1.4 * k).max(1.0), eye, 1.0);
         }
         "ring" => {
-            // Vòng mảnh + kim tâm (#6)
+            // Thin target ring + center pinpoint (#6)
             let r = 8.2 * k;
             let (x0, x1) = ((cx - r - 3.0 * k).floor() as i32, (cx + r + 3.0 * k).ceil() as i32);
             let (y0, y1) = ((cy - r - 3.0 * k).floor() as i32, (cy + r + 3.0 * k).ceil() as i32);
@@ -4592,14 +4583,14 @@ pub fn draw_pointer(px: &mut [u32], n: usize, cx: f32, cy: f32, k: f32, style: &
             p.circle(cx, cy, (1.4 * k).max(1.0), eye, 1.0);
         }
         "laser" => {
-            // Chấm sáng laser đỏ có quầng sáng mềm + tâm sáng rực tại đúng điểm bấm (cx, cy)
+            // Red laser dot with soft glow halo + bright hot core anchored accurately at (cx, cy)
             p.circle(cx, cy, (10.5 * k).max(6.0), [255, 36, 48], 0.18);
             p.circle(cx, cy, (6.8 * k).max(4.0), [255, 42, 54], 0.42);
             p.circle(cx, cy, (4.0 * k).max(2.6), [245, 24, 38], 0.96);
             p.circle(cx, cy, (2.0 * k).max(1.3), [255, 224, 224], 1.0);
         }
         _ => {
-            // Chấm tròn ("dot")
+            // Simple dot ('dot')
             p.circle(cx, cy, 4.2 * k, ink, 1.0);
             p.circle(cx, cy, 2.7 * k, eye, 1.0);
         }
@@ -4653,7 +4644,7 @@ mod tests {
             gpu.render(&pose, 0.25, skin, "", t, &mut buf, n, false);
             assert!(buf.iter().any(|&px| (px >> 24) > 200), "skin {skin} rendered empty");
         }
-        // Kiểm tra đi ngang (yaw = ±90°) cho toàn bộ 11 model built-in: tuyệt đối không bị cắt đuôi/mõm/tai ở mép khung hình!
+        // Sideways walk check (yaw = +-90°) across all 11 built-in models: tail/snout/ears must NEVER clip at viewport borders!
         for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
             for yaw in [std::f32::consts::FRAC_PI_2, -std::f32::consts::FRAC_PI_2] {
                 let pose = rig::eval_skin_clip(skin, "walk", 0.25);
@@ -4663,7 +4654,7 @@ mod tests {
                 assert!(!border_hit, "skin {skin} clipped at viewport border when walking sideways (yaw={yaw})");
             }
         }
-        // KIỂM TOÁN TOÀN DIỆN 11 MODEL MẶC ĐỊNH × TẤT CẢ 21 CLIP CÓ HIỆU ỨNG!
+        // COMPREHENSIVE AUDIT: ALL 11 BUILT-IN MODELS x ALL 21 FX CLIPS!
         let mut buf_plain = vec![0u32; n * n];
         let fx_checks: [(&str, f32); 21] = [
             ("file", 0.35), ("drag", 0.35), ("right_drag", 0.35), ("roll", 0.45), ("hroll", 0.45), ("play", 0.35),
@@ -4735,7 +4726,7 @@ mod tests {
                 }
                 let _ = sheet.save(std::path::Path::new(&out_dir).join(fname));
             }
-            // Kết xuất bảng kiểm tra hiệu ứng CUỘN CHUỘT ("roll") độc quyền của toàn bộ 9 model mặc định (lưới 3x3)!
+            // Export inspection grid of exclusive SCROLL-WHEEL ('roll') FX for all 9 built-in models (3x3 grid)!
             let mut rsheet = image::RgbaImage::from_pixel((n * 3) as u32, (n * 3) as u32, image::Rgba([34, 38, 46, 255]));
             for (idx, (skin, t, yaw)) in [
                 (0.0f32, 0.25f32, 0.35f32), (1.0, 0.25, 0.25), (2.0, 0.20, 0.0),
@@ -4761,7 +4752,7 @@ mod tests {
                 }
             }
             let _ = rsheet.save(std::path::Path::new(&out_dir).join("roll_all9_check.png"));
-            // Kết xuất bảng kiểm tra "file" (tha tài liệu) & "drag" (kéo đồ chơi) cho CẢ 9 MODEL MẶC ĐỊNH!
+            // Export inspection grid of 'file' (carrying document) & 'drag' (tugging toy) for ALL 9 BUILT-IN MODELS!
             let mut fsheet = image::RgbaImage::from_pixel((n * 3) as u32, (n * 3) as u32, image::Rgba([34, 38, 46, 255]));
             for (idx, skin) in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0].into_iter().enumerate() {
                 let pose = rig::eval_skin_clip(skin, "file", 0.35);
@@ -4783,7 +4774,7 @@ mod tests {
                 }
             }
             let _ = fsheet.save(std::path::Path::new(&out_dir).join("file_all9_check.png"));
-            // Kết xuất chuỗi 4 pha cuộn bóng vật lý của Red Panda (0.08 nhún lấy đà -> 0.28 co bóng -> 0.52 lộn tròn -> 0.88 tiếp đất)!
+            // Export 4-phase physical ball-roll sequence for Red Panda (0.08 crouch -> 0.28 tuck -> 0.52 spin -> 0.88 land)!
             let mut rp_roll = image::RgbaImage::from_pixel((n * 4) as u32, n as u32, image::Rgba([34, 38, 46, 255]));
             for (idx, t_phase) in [0.08f32, 0.28, 0.52, 0.88].into_iter().enumerate() {
                 let pose = rig::eval_skin_clip(9.0, "roll", t_phase);
@@ -4805,7 +4796,7 @@ mod tests {
                 }
             }
             let _ = rp_roll.save(std::path::Path::new(&out_dir).join("redpanda_roll_phases.png"));
-            // Kết xuất chuỗi 4 pha xoay 360° của Capybara (hàng 1) & Corgi (hàng 2) để kiểm tra mắt thật!
+            // Export 4-phase 360° spin strip for Capybara (row 1) & Corgi (row 2) for visual inspection!
             let mut cc_roll = image::RgbaImage::from_pixel((n * 4) as u32, (n * 2) as u32, image::Rgba([34, 38, 46, 255]));
             for (row, skin) in [6.0f32, 7.0f32].into_iter().enumerate() {
                 for (idx, t_phase) in [0.05f32, 0.30, 0.55, 0.80].into_iter().enumerate() {
@@ -4829,7 +4820,7 @@ mod tests {
                 }
             }
             let _ = cc_roll.save(std::path::Path::new(&out_dir).join("capy_corgi_roll_phases.png"));
-            // Kết xuất ảnh preview ĐỘ PHÂN GIẢI CAO (288x288 mỗi ô!) cho Gojo Cat: 8 dáng 3D + 4 pha tách đôi Go/Jo xoay 360°!
+            // Export HIGH-RES preview sheet (288x288 per cell!) for Gojo Cat: 8 3D poses + 4 Go/Jo 360° waist-split phases!
             let hn = 288usize;
             let mut hbuf = vec![0u32; hn * hn];
             let gojo_poses: [(&str, f32, f32); 8] = [
@@ -4879,7 +4870,7 @@ mod tests {
                 }
             }
             let _ = gj_roll.save(std::path::Path::new(&out_dir).join("gojo_roll_phases.png"));
-            // Kết xuất bảng HD 8 chiêu dao mới của Gojo Cat (chặt dọc, xoay dao 360°, X-slash, kê dao, phanh cắm dao, thủ ấn, chạy ngả dao, cuồng phong!)
+            // Export HD sheet of 8 Gojo Cat knife moves (vertical chop, 360° knife flip, X-slash, ready stance, brake stab, domain hand sign, sprint tilt, cyclone)!
             let gojo_knives: [(&str, f32, f32); 8] = [
                 ("left", 0.18, 0.25), ("left", 0.52, 0.25), ("right", 0.50, 0.10), ("double", 0.55, 0.12),
                 ("hold", 0.35, 0.30), ("skid", 0.45, 0.55), ("hand", 0.35, 0.10), ("run", 0.25, 0.85),
@@ -4906,7 +4897,7 @@ mod tests {
                 }
             }
             let _ = gj_kn.save(std::path::Path::new(&out_dir).join("gojo_knife_actions.png"));
-            // Kết xuất bảng HD (288x288) cho CINNAMOROLL: Đứng rủ tai, Đập tai trái, Đập tai phải, Đập 2 tai Double, Bé Milk cưỡi đầu, Bay lướt gió, Ngủ trên mây, Góc sau xem đuôi xoắn bánh quế!
+            // Export HD sheet (288x288) for CINNAMOROLL: Idle droopy ears, Left ear bop, Right ear bop, Double ear slam, Baby Milk on head, Cloud glide, Cloud sleep, Back view of cinnamon-roll tail!
             let cinna_poses: [(&str, f32, f32); 8] = [
                 ("idle", 0.15, 0.0), ("left", 0.52, 0.15), ("right", 0.52, -0.15), ("double", 0.62, 0.0),
                 ("sit", 0.30, 0.0), ("run", 0.25, 0.72), ("sleep", 0.40, 0.18), ("idle", 0.15, 2.50),
@@ -4987,7 +4978,7 @@ mod tests {
                     let _ = std::fs::create_dir_all(&dir);
                     let _ = im.save(dir.join("icon.png"));
                 }
-                // Kết xuất ảnh showcase 9 model built-in (lưới 3x3 gọn đẹp) vào docs/assets/models-showcase.png!
+                // Export 9-model built-in showcase image (tidy 3x3 grid) to docs/assets/models-showcase.png!
                 let sn = 220usize;
                 let mut sbuf = vec![0u32; sn * sn];
                 let mut grid = image::RgbaImage::from_pixel((sn * 3) as u32, (sn * 3) as u32, image::Rgba([244, 246, 249, 255]));
@@ -5045,49 +5036,49 @@ mod tests {
             }
         };
 
-        // 1. Thỏ Tai Cụp: 2 tai cụp (trái [0..1] vs phải [2..3]) PHẢI bay bất đối xứng rõ rệt khi cua gấp!
+        // 1. Lop Bunny: left [0..1] vs right [2..3] lop ears MUST swing asymmetrically on a sharp turn!
         step_turn(&mut gpu, 8.0, 12, 8.5, 1.2);
         assert!((gpu.ktail_pos[0][0].abs() - gpu.ktail_pos[2][0].abs()).abs() > 0.02, "bunny left/right lop ears should swing asymmetrically on sharp turn: {:?} vs {:?}", gpu.ktail_pos[0], gpu.ktail_pos[2]);
         assert!(gpu.ktail_pos[1][0].is_finite() && gpu.ktail_pos[3][0].is_finite());
 
-        // 2. Capybara: quả quýt vừa trượt ([0]) vừa nghiêng giữ thăng bằng ([1]) + có độ núng nính mochi ([2])!
+        // 2. Capybara: tangerine both slides ([0]) and tilts balancing ([1]) + mochi cheek jiggle ([2])!
         step_turn(&mut gpu, 6.0, 12, 8.5, 1.2);
         let capy_bend = gpu.bend_pos.abs();
         assert!(gpu.ktail_pos[0][0].abs() > 0.05 && gpu.ktail_pos[1][0].abs() > 0.05, "capybara tangerine should slip & tilt: {:?} / {:?}", gpu.ktail_pos[0], gpu.ktail_pos[1]);
 
-        // 3. Corgi: lò xo mông bánh mì ([0]) núng nính mạnh khi chạy & cua!
+        // 3. Corgi: loaf-butt spring ([0]) jiggles strongly while running & turning!
         step_turn(&mut gpu, 7.0, 12, 8.5, 1.2);
         assert!(gpu.ktail_pos[0][0].abs() > 0.08, "corgi heart-butt jiggle should activate: {:?}", gpu.ktail_pos[0]);
 
-        // 4. Red Panda: chuỗi đuôi 6 đốt quất nối tiếp (chóp đốt 5 biên độ lớn hơn gốc đốt 0!)
+        // 4. Red Panda: 6-joint tail chain whips sequentially (tip joint 5 has larger amplitude than root joint 0!)
         step_turn(&mut gpu, 9.0, 14, 8.5, 1.2);
         assert!(gpu.tail_chain_pos[5][0].abs() > gpu.tail_chain_pos[0][0].abs(), "red panda multi-link tail tip should whip further than root: {:?}", gpu.tail_chain_pos);
 
-        // 5. Axolotl: 6 nhánh mang trái ([0..2]) vs phải ([3..5]) bất đối xứng + độ uốn thân sâu hơn Capybara rõ rệt!
+        // 5. Axolotl: left ([0..2]) vs right ([3..5]) 6 gill branches react asymmetrically + spine bends much deeper than Capybara!
         step_turn(&mut gpu, 10.0, 12, 8.5, 1.2);
         let axo_bend = gpu.bend_pos.abs();
         assert!(axo_bend > capy_bend * 1.4, "axolotl spine should bend much more fluidly than capybara ({axo_bend} vs {capy_bend})");
         assert!((gpu.ktail_pos[0][0].abs() - gpu.ktail_pos[3][0].abs()).abs() > 0.015, "axolotl left/right gills should react asymmetrically: {:?} vs {:?}", gpu.ktail_pos[0], gpu.ktail_pos[3]);
 
-        // 6. Gojo Cat: lò xo quán tính nghiêng dao bếp ([0]) + chuỗi đuôi mây 6 đốt vẩy đầu đuôi mạnh hơn gốc!
+        // 6. Gojo Cat: kitchen-knife inertia tilt spring ([0]) + 6-joint cloud tail tip whips further than root!
         step_turn(&mut gpu, 11.0, 14, 8.5, 1.2);
         assert!(gpu.ktail_pos[0][0].abs() > 0.08, "gojo knife inertia spring should tilt on sharp turn: {:?}", gpu.ktail_pos[0]);
         assert!(gpu.tail_chain_pos[5][0].abs() > gpu.tail_chain_pos[0][0].abs(), "gojo fluffy tail tip should whip further than root: {:?}", gpu.tail_chain_pos);
 
-        // 7. MÔ PHỎNG RÊ CHUỘT THỰC TẾ CHO GOJO CAT: vẩy gắt trái/phải, cua chữ U 180°, phanh gấp, chạy ngang, ngủ, kéo...
-        // Kiểm tra hình học liên thông (connected components == 1) để đảm bảo ĐUÔI TUYỆT ĐỐI KHÔNG BAO GIỜ BỊ ĐỨT RỜI!
+        // 7. LIVE CURSOR-MOTION SIMULATION FOR GOJO CAT: hard left/right whips, 180° U-turn, hard brake, sideways run, sleep, drag...
+        // Verify silhouette connectivity (connected components == 1) to guarantee the TAIL NEVER DETACHES!
         let hn = 288usize;
         let mut hbuf = vec![0u32; hn * hn];
         let mut motion_img = image::RgbaImage::from_pixel((hn * 4) as u32, (hn * 2) as u32, image::Rgba([34, 38, 46, 255]));
         let scenarios: [(&str, f32, f32, f32, usize); 8] = [
-            ("run",   1.40,  1.2,  9.5, 10), // vẩy phải siêu gắt
-            ("run",  -1.45,  1.2, -10.0, 10), // đảo chiều U-turn sang trái gắt
-            ("skid", -1.57,  0.0,  7.0, 8),  // phanh gấp
-            ("walk",  2.35,  0.7, -5.5, 10), // đi chéo lưng 3/4
-            ("run",   1.57,  1.1,  6.5, 10), // chạy ngang nhìn nghiêng 90°
-            ("chase", 0.60,  1.2,  9.0, 10), // xoay đuổi đuôi tốc độ cao
-            ("sleep", 0.25,  0.0,  0.0, 6),  // nằm ngủ
-            ("drag", -0.45,  0.5, -4.5, 8),  // kéo thả
+            ("run",   1.40,  1.2,  9.5, 10), // ultra-sharp right whip
+            ("run",  -1.45,  1.2, -10.0, 10), // sharp 180° U-turn to the left
+            ("skid", -1.57,  0.0,  7.0, 8),  // hard brake
+            ("walk",  2.35,  0.7, -5.5, 10), // 3/4 rear diagonal walk
+            ("run",   1.57,  1.1,  6.5, 10), // 90° profile sideways run
+            ("chase", 0.60,  1.2,  9.0, 10), // high-speed tail-chase spin
+            ("sleep", 0.25,  0.0,  0.0, 6),  // sleeping
+            ("drag", -0.45,  0.5, -4.5, 8),  // dragging
         ];
         gpu.snap_yaw(0.0);
         for (idx, &(cname, target_yaw, spd, omega, steps)) in scenarios.iter().enumerate() {
@@ -5098,7 +5089,7 @@ mod tests {
                 gpu.set_motion(spd, omega);
                 gpu.render(&pose, target_yaw, 11.0, "", t, &mut hbuf, hn, false);
             }
-            // Đếm số mảng liên thông pixel đậm (alpha >= 180) — chỉ tính mảng > 25px để loại trừ điểm chống răng cưa cực nhỏ
+            // Count connected components of solid pixels (alpha >= 180) — ignore tiny <25px anti-aliasing flecks
             let mut vis = vec![false; hn * hn];
             let mut comps = Vec::new();
             let mut stack = Vec::new();
@@ -5147,7 +5138,7 @@ mod tests {
             let _ = motion_img.save(std::path::Path::new(&out_dir).join("gojo_motion_test.png"));
         }
 
-        // 8. Cinnamoroll: 2 tai cánh dài bất đối xứng ([0..1] vs [2..3]) + mô phỏng 8 pha rê chuột thực tế liên thông 100%!
+        // 8. Cinnamoroll: 2 asymmetric long wing-ears ([0..1] vs [2..3]) + 8-phase live motion simulation with 100% connected silhouette!
         step_turn(&mut gpu, 12.0, 12, 8.5, 1.2);
         assert!((gpu.ktail_pos[0][0].abs() - gpu.ktail_pos[2][0].abs()).abs() > 0.015, "cinna left/right wing-ears should swing asymmetrically: {:?} vs {:?}", gpu.ktail_pos[0], gpu.ktail_pos[2]);
         let mut cn_motion = image::RgbaImage::from_pixel((hn * 4) as u32, (hn * 2) as u32, image::Rgba([226, 240, 252, 255]));
@@ -5208,7 +5199,7 @@ mod tests {
             let _ = cn_motion.save(std::path::Path::new(&out_dir).join("cinna_motion_test.png"));
         }
 
-        // 9. KIỂM TOÁN TOÀN DIỆN 100%: 11 MODEL BUILT-IN × TOÀN BỘ 32 HOẠT ẢNH (352 CLIPS) — liên thông hình khối + chạm biên + ảnh lưới 8x4 từng model!
+        // 9. 100% COMPREHENSIVE AUDIT: 11 BUILT-IN MODELS x ALL 32 ANIMATIONS (352 CLIPS) — silhouette connectivity + border clipping + 8x4 grid per model!
         if let Ok(audit_dir) = std::env::var("PAWSOR_AUDIT_ALL27") {
             let cn = 160usize;
             let mut cbuf = vec![0u32; cn * cn];
@@ -5297,7 +5288,7 @@ mod tests {
         assert!(g1.progs_sdf[9].is_some() && g1.progs_sdf[0].is_none(), "only requested skin should be compiled");
         assert!(buf.iter().any(|&p| p >> 24 > 200));
 
-        // Lần khởi tạo thứ 2 nạp trực tiếp từ cache nhị phân trên đĩa nếu GPU hỗ trợ GL_ARB_get_program_binary
+        // Second initialization loads directly from the on-disk binary cache when the GPU supports GL_ARB_get_program_binary
         let t0 = std::time::Instant::now();
         let mut g2 = GpuRig::new_wgl().expect("OpenGL 3.3 required");
         g2.snap_yaw(0.45);

@@ -1,4 +1,4 @@
-//! Con trỏ tuỳ chỉnh của người dùng (.cur, .ani, .png, .webp, .gif): đọc an toàn, cắt viền, lưu vào thư mục dữ liệu và cache đã thu nhỏ.
+//! Custom user pointers (.cur, .ani, .png, .webp, .gif): safe decoding, border trimming, persistent storage, and scaled caching.
 use image::{ImageFormat, ImageReader, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Cursor, path::Path, time::SystemTime};
@@ -12,7 +12,7 @@ pub const MAX_STORED: u32 = 256;
 pub struct CustomPointer {
     pub w: u32,
     pub h: u32,
-    /// Dữ liệu RGBA8 chưa nhân alpha (w * h * 4 byte).
+    /// Straight (unpremultiplied) RGBA8 pixel data (w * h * 4 bytes).
     pub rgba: Vec<u8>,
     pub hot_x: u32,
     pub hot_y: u32,
@@ -24,7 +24,7 @@ struct Meta {
     hot_y: u32,
 }
 
-/// Ảnh con trỏ đã thu nhỏ & nhân sẵn alpha (BGRA hoặc RGBA), dùng trực tiếp khi vẽ khung hình.
+/// Scaled and premultiplied pointer image (BGRA or RGBA), ready to blit onto rendered frames.
 #[derive(Clone)]
 pub struct ScaledPointer {
     pub w: usize,
@@ -34,7 +34,7 @@ pub struct ScaledPointer {
     pub pixels: Vec<u32>,
 }
 
-/// Bộ đệm tránh đọc đĩa, giải mã hay thu nhỏ lại ở mỗi khung hình.
+/// Cache to avoid disk I/O, decoding, or rescaling on every frame.
 #[derive(Default)]
 pub struct PointerCache {
     src: Option<CustomPointer>,
@@ -52,7 +52,7 @@ impl PointerCache {
     pub fn get(&self) -> Option<&CustomPointer> { self.src.as_ref() }
     pub fn has(&self) -> bool { self.src.is_some() }
 
-    /// Trả về bản đã thu nhỏ theo tỷ lệ `k` (100% ở 96 DPI => cạnh dài 32 px).
+    /// Returns a scaled version for scale factor `k` (100% at 96 DPI => 32 px on the long edge).
     pub fn scaled(&mut self, k: f32, bgra: bool) -> Option<&ScaledPointer> {
         let src = self.src.as_ref()?;
         let target_long = (32.0 * k).round().clamp(4.0, MAX_STORED as f32) as usize;
@@ -77,29 +77,29 @@ pub fn remove(dir: &Path) {
     let _ = fs::remove_file(dir.join("pointer.json"));
 }
 
-/// Lưu `pointer.png` và `pointer.json` qua file tạm rồi đổi tên (không lưu đường dẫn gốc).
+/// Atomically writes `pointer.png` and `pointer.json` via temporary files (never stores the original source path).
 pub fn save(dir: &Path, ptr: &CustomPointer) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|_| "Không tạo được thư mục lưu con trỏ".to_string())?;
-    let img = RgbaImage::from_raw(ptr.w, ptr.h, ptr.rgba.clone()).ok_or("Dữ liệu ảnh con trỏ không hợp lệ")?;
+    fs::create_dir_all(dir).map_err(|_| "Could not create pointer storage folder".to_string())?;
+    let img = RgbaImage::from_raw(ptr.w, ptr.h, ptr.rgba.clone()).ok_or("Invalid pointer image data")?;
     let png_tmp = dir.join("pointer.png.tmp");
     let png_dst = dir.join("pointer.png");
     let mut png_bytes = Vec::new();
-    img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png).map_err(|_| "Không mã hoá được ảnh con trỏ")?;
-    fs::write(&png_tmp, &png_bytes).map_err(|_| "Không ghi được ảnh con trỏ")?;
-    fs::rename(&png_tmp, &png_dst).map_err(|_| "Không lưu được ảnh con trỏ")?;
+    img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png).map_err(|_| "Could not encode pointer image")?;
+    fs::write(&png_tmp, &png_bytes).map_err(|_| "Could not write pointer image")?;
+    fs::rename(&png_tmp, &png_dst).map_err(|_| "Could not save pointer image")?;
     save_hotspot(dir, ptr.hot_x.min(ptr.w.saturating_sub(1)), ptr.hot_y.min(ptr.h.saturating_sub(1)))
 }
 
 pub fn save_hotspot(dir: &Path, hot_x: u32, hot_y: u32) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|_| "Không tạo được thư mục lưu điểm bấm".to_string())?;
-    let meta = serde_json::to_vec_pretty(&Meta { hot_x, hot_y }).map_err(|_| "Không mã hoá được điểm bấm")?;
+    fs::create_dir_all(dir).map_err(|_| "Could not create hotspot storage folder".to_string())?;
+    let meta = serde_json::to_vec_pretty(&Meta { hot_x, hot_y }).map_err(|_| "Could not encode hotspot")?;
     let tmp = dir.join("pointer.json.tmp");
     let dst = dir.join("pointer.json");
-    fs::write(&tmp, &meta).map_err(|_| "Không ghi được điểm bấm")?;
-    fs::rename(&tmp, &dst).map_err(|_| "Không lưu được điểm bấm".to_string())
+    fs::write(&tmp, &meta).map_err(|_| "Could not write hotspot")?;
+    fs::rename(&tmp, &dst).map_err(|_| "Could not save hotspot".to_string())
 }
 
-/// Đọc lại `pointer.png` + `pointer.json`. Trả `None` nếu file thiếu, hỏng hoặc trong suốt hoàn toàn.
+/// Reloads `pointer.png` and `pointer.json`. Returns `None` if missing, corrupted, or fully transparent.
 pub fn load(dir: &Path) -> Option<CustomPointer> {
     let bytes = fs::read(dir.join("pointer.png")).ok()?;
     if bytes.is_empty() || bytes.len() > MAX_BYTES { return None; }
@@ -124,35 +124,35 @@ pub fn is_supported_ext(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "cur" | "ani" | "png" | "webp" | "gif"))
 }
 
-/// Nhập từ đường dẫn người dùng chọn (.cur, .ani, .png, .webp, .gif), kiểm kích thước trước khi giải mã, cắt viền và thu gọn <= 256 px.
+/// Imports a user-selected file (.cur, .ani, .png, .webp, .gif), validates size before decoding, trims transparent borders, and downscales to <= 256 px.
 pub fn import_file(path: &Path) -> Result<CustomPointer, String> {
     if !is_supported_ext(path) {
-        return Err("Chỉ hỗ trợ .cur, .ani, .png, .webp, .gif".into());
+        return Err("Only .cur, .ani, .png, .webp, and .gif files are supported".into());
     }
-    let meta = fs::metadata(path).map_err(|_| "Không đọc được file đã chọn")?;
+    let meta = fs::metadata(path).map_err(|_| "Could not read selected file")?;
     let len = meta.len();
-    if len == 0 { return Err("File rỗng".into()); }
-    if len > MAX_BYTES as u64 { return Err("File quá lớn (tối đa 8 MB)".into()); }
+    if len == 0 { return Err("File is empty".into()); }
+    if len > MAX_BYTES as u64 { return Err("File is too large (max 8 MB)".into()); }
     if is_cursor_ext(path) {
         let (rgba, w, h, hx, hy) = load_win_cursor(path)?;
         finalize_image(&rgba, w, h, Some((hx, hy)))
     } else {
-        let bytes = fs::read(path).map_err(|_| "Không đọc được file đã chọn")?;
+        let bytes = fs::read(path).map_err(|_| "Could not read selected file")?;
         import_image_bytes(&bytes)
     }
 }
 
 pub fn import_image_bytes(bytes: &[u8]) -> Result<CustomPointer, String> {
-    if bytes.is_empty() { return Err("File rỗng".into()); }
-    if bytes.len() > MAX_BYTES { return Err("File quá lớn (tối đa 8 MB)".into()); }
-    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| "File không phải ảnh hợp lệ")?;
-    let (w, h) = reader.into_dimensions().map_err(|_| "File không phải ảnh hợp lệ")?;
+    if bytes.is_empty() { return Err("File is empty".into()); }
+    if bytes.len() > MAX_BYTES { return Err("File is too large (max 8 MB)".into()); }
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| "File is not a valid image")?;
+    let (w, h) = reader.into_dimensions().map_err(|_| "File is not a valid image")?;
     if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
-        return Err("Ảnh vượt quá kích thước tối đa 4096×4096".into());
+        return Err("Image exceeds maximum size of 4096x4096".into());
     }
     let img = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format().map_err(|_| "File không phải ảnh hợp lệ")?
-        .decode().map_err(|_| "Không giải mã được ảnh")?
+        .with_guessed_format().map_err(|_| "File is not a valid image")?
+        .decode().map_err(|_| "Could not decode image")?
         .into_rgba8();
     finalize_image(&img.into_raw(), w, h, None)
 }
@@ -169,10 +169,10 @@ fn first_opaque(rgba: &[u8], w: u32, h: u32) -> Option<(u32, u32)> {
     fallback
 }
 
-/// Cắt viền trong suốt (dời điểm bấm theo) và thu cạnh dài về tối đa 256 px không tạo viền đen.
+/// Trims transparent margins (adjusting the hotspot accordingly) and scales the long edge to at most 256 px without dark fringes.
 pub fn finalize_image(rgba: &[u8], w: u32, h: u32, hotspot: Option<(u32, u32)>) -> Result<CustomPointer, String> {
     if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
-        return Err("Dữ liệu ảnh không hợp lệ".into());
+        return Err("Invalid image data".into());
     }
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0u32, 0u32);
     for y in 0..h {
@@ -186,7 +186,7 @@ pub fn finalize_image(rgba: &[u8], w: u32, h: u32, hotspot: Option<(u32, u32)>) 
         }
     }
     if min_x > max_x || min_y > max_y {
-        return Err("Ảnh trong suốt hoàn toàn".into());
+        return Err("Image is completely transparent".into());
     }
     let (hx0, hy0) = hotspot.unwrap_or_else(|| first_opaque(rgba, w, h).unwrap_or((min_x, min_y)));
     let tw = max_x - min_x + 1;
@@ -222,7 +222,7 @@ fn map_hot(hot: u32, src: u32, dst: u32) -> u32 {
     (((hot as f32 + 0.5) * dst as f32 / src as f32).floor() as i32).clamp(0, dst as i32 - 1) as u32
 }
 
-/// Thu nhỏ ảnh RGBA8 theo hệ nhân sẵn alpha (area/bilinear) để mép bán trong suốt không bị viền đen.
+/// Downscales an RGBA8 image in premultiplied space (area/bilinear) to avoid dark fringes along semi-transparent edges.
 fn resize_rgba_premul(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
     let premul = sample_premul_f32(src, sw, sh, dw, dh);
     let mut out = vec![0u8; dw * dh * 4];
@@ -237,7 +237,7 @@ fn resize_rgba_premul(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) ->
     out
 }
 
-/// Thu nhỏ ảnh RGBA8 sang mảng u32 nhân sẵn alpha (BGRA hoặc RGBA) để blit thẳng lên canvas.
+/// Scales an RGBA8 image into a premultiplied u32 buffer (BGRA or RGBA) ready for direct canvas blitting.
 pub fn scale_premul(src: &CustomPointer, target_long: usize, bgra: bool) -> ScaledPointer {
     let (dw, dh) = fit_dims(src.w, src.h, target_long as u32);
     let (dw, dh) = (dw as usize, dh as usize);
@@ -259,7 +259,7 @@ pub fn scale_premul(src: &CustomPointer, target_long: usize, bgra: bool) -> Scal
     }
 }
 
-/// Nội suy tách ngang-dọc theo không gian nhân sẵn alpha (area average khi thu nhỏ, bilinear khi phóng to).
+/// Separable horizontal/vertical resampling in premultiplied alpha space (area average when shrinking, bilinear when enlarging).
 fn sample_premul_f32(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<[f32; 4]> {
     let make_spans = |s: usize, d: usize| -> Vec<Vec<(usize, f32)>> {
         if d <= s {
@@ -314,7 +314,7 @@ fn sample_premul_f32(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> 
     out
 }
 
-/// Dán `ScaledPointer` (đã nhân sẵn alpha) lên vùng đệm `px` (n × n) sao cho điểm bấm nằm đúng tại `(cx, cy)`.
+/// Blits a premultiplied `ScaledPointer` onto an `n x n` buffer `px` with its hotspot aligned to `(cx, cy)`.
 pub fn blit_scaled(px: &mut [u32], n: usize, cx: f32, cy: f32, sp: &ScaledPointer) {
     let ox = cx.round() as i32 - sp.hot_x;
     let oy = cy.round() as i32 - sp.hot_y;
@@ -345,7 +345,7 @@ pub fn blit_scaled(px: &mut [u32], n: usize, cx: f32, cy: f32, sp: &ScaledPointe
     }
 }
 
-// ---- Đọc .cur / .ani bằng Win32 LoadImageW + GetIconInfo + 2 DIB đen/trắng với RAII giải phóng mọi GDI handle ----
+// ---- Decode .cur / .ani via Win32 LoadImageW + GetIconInfo + black/white DIB pair with RAII guards for all GDI handles ----
 
 struct CursorGuard(HCURSOR);
 impl Drop for CursorGuard { fn drop(&mut self) { unsafe { let _ = DestroyCursor(self.0); } } }
@@ -360,28 +360,28 @@ fn load_win_cursor(path: &Path) -> Result<(Vec<u8>, u32, u32, u32, u32), String>
     unsafe {
         let hpath = HSTRING::from(path.as_os_str());
         let h = LoadImageW(None, &hpath, IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE)
-            .map_err(|_| "Không đọc được file con trỏ (.cur / .ani)".to_string())?;
+            .map_err(|_| "Could not load cursor file (.cur / .ani)".to_string())?;
         let cur = CursorGuard(HCURSOR(h.0));
         let mut info = ICONINFO::default();
-        GetIconInfo(HICON(cur.0.0), &mut info).map_err(|_| "Không lấy được thông tin con trỏ".to_string())?;
+        GetIconInfo(HICON(cur.0.0), &mut info).map_err(|_| "Could not query cursor info".to_string())?;
         let _mask_g = ObjGuard(info.hbmMask.into());
         let _col_g = ObjGuard(info.hbmColor.into());
 
         let (w, h_px) = if !info.hbmColor.is_invalid() {
             let mut bm = BITMAP::default();
             if GetObjectW(info.hbmColor.into(), size_of::<BITMAP>() as i32, Some((&raw mut bm).cast())) == 0 {
-                return Err("Không đọc được kích thước con trỏ".into());
+                return Err("Could not read cursor dimensions".into());
             }
             (bm.bmWidth.unsigned_abs(), bm.bmHeight.unsigned_abs())
         } else {
             let mut bm = BITMAP::default();
             if GetObjectW(info.hbmMask.into(), size_of::<BITMAP>() as i32, Some((&raw mut bm).cast())) == 0 {
-                return Err("Không đọc được kích thước con trỏ".into());
+                return Err("Could not read cursor dimensions".into());
             }
             (bm.bmWidth.unsigned_abs(), (bm.bmHeight.unsigned_abs() / 2).max(1))
         };
         if w == 0 || h_px == 0 || w > MAX_DIM || h_px > MAX_DIM {
-            return Err("Kích thước con trỏ vượt quá 4096×4096".into());
+            return Err("Cursor dimensions exceed 4096x4096".into());
         }
         let hx = info.xHotspot.min(w - 1);
         let hy = info.yHotspot.min(h_px - 1);
@@ -393,7 +393,7 @@ fn load_win_cursor(path: &Path) -> Result<(Vec<u8>, u32, u32, u32, u32), String>
         for i in 0..(w * h_px) as usize {
             let [bb, bg, br, _] = black[i].to_le_bytes();
             let [wb, wg, wr, _] = white[i].to_le_bytes();
-            // Phần đảo màu của con trỏ đơn sắc (trên nền đen ra sáng hơn trên nền trắng) -> tô đen đặc
+            // Inverted pixels of monochrome cursors (brighter on black than on white) -> render as solid black
             if wr < br || wg < bg || wb < bb {
                 rgba[i * 4..i * 4 + 4].copy_from_slice(&[0, 0, 0, 255]);
                 continue;
@@ -412,7 +412,7 @@ fn load_win_cursor(path: &Path) -> Result<(Vec<u8>, u32, u32, u32, u32), String>
 
 unsafe fn render_cursor_on_bg(cur: HCURSOR, w: u32, h: u32, fill_bgra: u32) -> Result<Vec<u32>, String> {
     let dc = DcGuard(CreateCompatibleDC(None));
-    if dc.0.is_invalid() { return Err("Không tạo được DC dựng con trỏ".into()); }
+    if dc.0.is_invalid() { return Err("Could not create cursor rendering DC".into()); }
     let bi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -426,7 +426,7 @@ unsafe fn render_cursor_on_bg(cur: HCURSOR, w: u32, h: u32, fill_bgra: u32) -> R
     };
     let mut bits = std::ptr::null_mut();
     let bmp = CreateDIBSection(Some(dc.0), &bi, DIB_RGB_COLORS, &mut bits, None, 0)
-        .map_err(|_| "Không tạo được DIB 32-bit".to_string())?;
+        .map_err(|_| "Could not create 32-bit DIB".to_string())?;
     let _bmp_g = ObjGuard(bmp.into());
     let old = SelectObject(dc.0, bmp.into());
     let slice = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
@@ -435,7 +435,7 @@ unsafe fn render_cursor_on_bg(cur: HCURSOR, w: u32, h: u32, fill_bgra: u32) -> R
     let _ = GdiFlush();
     let out = slice.to_vec();
     SelectObject(dc.0, old);
-    ok.map_err(|_| "Không vẽ được con trỏ".to_string())?;
+    ok.map_err(|_| "Could not draw cursor".to_string())?;
     Ok(out)
 }
 
@@ -463,7 +463,7 @@ mod tests {
         out
     }
 
-    /// Tạo file .cur 32-bit ARGB hợp lệ với điểm bấm (hx, hy) và 1 pixel đỏ đặc tại (hx, hy).
+    /// Builds a valid 32-bit ARGB .cur file with hotspot (hx, hy) and a solid red pixel at (hx, hy).
     fn make_cur_32bit(w: u8, h: u8, hx: u16, hy: u16) -> Vec<u8> {
         let wi = w as usize;
         let hi = h as usize;
@@ -507,7 +507,7 @@ mod tests {
         b
     }
 
-    /// Tạo file .cur đơn sắc 1-bit có cả pixel trắng, pixel đen và pixel đảo màu (AND=1, XOR=1).
+    /// Builds a 1-bit monochrome .cur file containing white, black, and inverted (AND=1, XOR=1) pixels.
     fn make_cur_mono(hx: u16, hy: u16) -> Vec<u8> {
         let (w, h) = (16usize, 16usize);
         let stride = 4usize; // 32-bit aligned
@@ -558,7 +558,7 @@ mod tests {
         let loaded = load(&dir).unwrap();
         assert_eq!(loaded, ptr);
 
-        // Hỏng pointer.png -> trả None (để app về "cat")
+        // Corrupted pointer.png -> return None (so the app falls back to "cat")
         fs::write(dir.join("pointer.png"), b"not a png").unwrap();
         assert!(load(&dir).is_none());
         remove(&dir);
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn hotspot_preserved_after_trim_and_all_dpi_size_combos() {
-        // Ảnh 32x32 có viền trong suốt 6px trái, 8px trên; pixel đặc tại (10, 12) là điểm bấm (6+4, 8+4)
+        // 32x32 image with 6px left and 8px top transparent margins; solid red pixel at (10, 12) is hotspot (6+4, 8+4)
         let mut rgba = vec![0u8; 32 * 32 * 4];
         for y in 8..24 {
             for x in 6..22 {
@@ -590,16 +590,16 @@ mod tests {
                 let mut buf = vec![0u32; n * n];
                 let (cx, cy) = (96.0, 96.0);
                 blit_scaled(&mut buf, n, cx, cy, sp);
-                let center = buf[96 * n + 96].to_le_bytes(); // BGRA tại đúng điểm bấm (96, 96)
-                assert_eq!(center[3], 255, "alpha tại điểm bấm ở dpi={dpi} sz={sz}");
-                assert!(center[2] > center[1] && center[2] >= 120, "màu đỏ tại điểm bấm phải nằm đúng (96,96) ở dpi={dpi} sz={sz}: {center:?}");
+                let center = buf[96 * n + 96].to_le_bytes(); // BGRA exactly at hotspot (96, 96)
+                assert_eq!(center[3], 255, "alpha at hotspot for dpi={dpi} sz={sz}");
+                assert!(center[2] > center[1] && center[2] >= 120, "red pixel at hotspot must land on (96,96) for dpi={dpi} sz={sz}: {center:?}");
             }
         }
     }
 
     #[test]
     fn color_order_bgra_vs_rgba_and_no_black_fringe() {
-        // Ảnh 16x16 màu đỏ bán trong suốt (alpha=128) cạnh nền trong suốt -> thu nhỏ về 8x8
+        // 16x16 semi-transparent red image (alpha=128) against transparency -> downscale to 8x8
         let mut rgba = vec![0u8; 16 * 16 * 4];
         for y in 0..16 {
             for x in 0..16 {
@@ -612,12 +612,12 @@ mod tests {
         let sp_rgba = scale_premul(&ptr, 8, false);
         let b = sp_bgra.pixels[0].to_le_bytes(); // [B, G, R, A] premul
         let r = sp_rgba.pixels[0].to_le_bytes(); // [R, G, B, A] premul
-        assert!(b[2] > 110 && b[0] < 20, "BGRA phải đặt đỏ ở kênh 2: {b:?}");
-        assert!(r[0] > 110 && r[2] < 20, "RGBA phải đặt đỏ ở kênh 0: {r:?}");
+        assert!(b[2] > 110 && b[0] < 20, "BGRA must place red in channel 2: {b:?}");
+        assert!(r[0] > 110 && r[2] < 20, "RGBA must place red in channel 0: {r:?}");
         assert!((b[3] as i32 - 128).abs() <= 2);
-        // Unpremultiply kiểm tra không có viền đen (R phải vẫn ~255)
+        // Unpremultiply to verify there is no dark fringe (R must stay ~255)
         let un_r = (r[0] as f32 / (r[3] as f32 / 255.0)).round();
-        assert!(un_r >= 245.0, "không được có viền đen khi thu nhỏ ảnh bán trong suốt: R={un_r}");
+        assert!(un_r >= 245.0, "must not produce dark fringe when downscaling semi-transparent pixels: R={un_r}");
     }
 
     #[test]
@@ -635,7 +635,7 @@ mod tests {
         let cur32 = dir.join("test32.cur");
         fs::write(&cur32, make_cur_32bit(16, 16, 2, 3)).unwrap();
         let p32 = import_file(&cur32).unwrap();
-        // Pixel đỏ đặc tại (2, 3) là góc trên-trái sau khi cắt viền -> hotspot (0, 0)
+        // Solid red pixel at (2, 3) becomes the top-left corner after trimming -> hotspot (0, 0)
         assert_eq!((p32.hot_x, p32.hot_y), (0, 0));
         assert_eq!(&p32.rgba[0..4], &[255, 0, 0, 255]);
 
@@ -643,18 +643,18 @@ mod tests {
         fs::write(&cur1, make_cur_mono(2, 2)).unwrap();
         let p1 = import_file(&cur1).unwrap();
         assert_eq!((p1.w, p1.h, p1.hot_x, p1.hot_y), (3, 1, 0, 0));
-        assert_eq!(&p1.rgba[0..4], &[0, 0, 0, 255]);       // đen
-        assert_eq!(&p1.rgba[4..8], &[255, 255, 255, 255]); // trắng
-        assert_eq!(&p1.rgba[8..12], &[0, 0, 0, 255]);      // đảo màu -> thành đen
+        assert_eq!(&p1.rgba[0..4], &[0, 0, 0, 255]);       // black
+        assert_eq!(&p1.rgba[4..8], &[255, 255, 255, 255]); // white
+        assert_eq!(&p1.rgba[8..12], &[0, 0, 0, 255]);      // inverted -> solid black
 
-        // Kiểm tra thêm một file .cur thật của Windows nếu tồn tại
+        // Also test against a real Windows system .cur file if present
         let sys_cur = Path::new(r"C:\Windows\Cursors\aero_arrow.cur");
         if sys_cur.is_file() {
             let ps = import_file(sys_cur).unwrap();
             assert!(ps.w > 0 && ps.h > 0);
         }
 
-        // Đổi ảnh 200 lần: số lượng GDI objects không được tăng
+        // Import 200 times: GDI object count must not grow
         let proc = unsafe { GetCurrentProcess() };
         let _ = import_file(&cur32).unwrap(); // warm-up
         let gdi_before = unsafe { GetGuiResources(proc, GR_GDIOBJECTS) };
@@ -662,7 +662,7 @@ mod tests {
             let _ = import_file(&cur32).unwrap();
         }
         let gdi_after = unsafe { GetGuiResources(proc, GR_GDIOBJECTS) };
-        assert!(gdi_after <= gdi_before + 2, "GDI handle rò rỉ: before={gdi_before} after={gdi_after}");
+        assert!(gdi_after <= gdi_before + 2, "GDI handle leak: before={gdi_before} after={gdi_after}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

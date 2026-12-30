@@ -1,5 +1,5 @@
-// Dáng và động tác của Gau. Mỗi clip là hàm t (0..1) -> dáng. Trục: x phải, y lên, z ra trước mặt mèo.
-// legs: trước-trái(-x), trước-phải(+x), sau-trái, sau-phải; mỗi chân [háng, bàn chân].
+// Poses and animations for Gau. Each clip is a function t (0..1) -> pose. Axes: +x right, +y up, +z forward.
+// legs: front-left(-x), front-right(+x), back-left, back-right; each leg is [hip, paw].
 const TAU = Math.PI * 2, { sin, cos, max, min, abs, PI } = Math;
 const clamp = x => min(1, max(0, x));
 const sm = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
@@ -10,7 +10,7 @@ function mix(a, b, k) {
   if (typeof a === 'object') return Object.fromEntries(Object.keys(a).map(q => [q, mix(a[q], b[q], k)]));
   return a + (b - a) * k;
 }
-// Nội suy giữa các mốc [[thời điểm, dáng], ...]; kiểu mắt không pha được nên lấy theo mốc gần nhất
+// Interpolate between keyframes [[time, pose], ...]; eye mode snaps to the nearest keyframe
 function keys(t, list) {
   let i = 0; while (i < list.length - 2 && t >= list[i + 1][0]) i++;
   const [ta, a] = list[i], [tb, b] = list[i + 1], k = sm(ta, tb, t), p = mix(a, b, k);
@@ -45,7 +45,7 @@ const BALL = {
   tail: [[0,.24,-.44],[.10,.12,-.44],[.22,.06,-.32],[.30,.05,-.14],[.32,.08,.04],[.30,.14,.20],[.24,.22,.32]],
 };
 
-// --- cử động cộng thêm ---
+// --- additive motions ---
 const wag = (p, a, t, n = 1) => p.tail.forEach((q, i) => { q[0] += sin(t * TAU * n - i * .55) * a * (i / 6) ** 1.3; });
 const thump = (p, k) => p.tail.forEach((q, i) => { q[1] += k * .24 * (max(0, i - 2) / 4) ** 2; });
 const bob = (p, y) => { p.P[1] += y; p.C[1] += y; p.H[1] += y; for (const l of p.legs) l[0][1] += y; p.tail.forEach(q => q[1] += y); };
@@ -64,7 +64,7 @@ function gait(t, stride, lift, phase, bounce, lean) {
   return p;
 }
 
-// Chân đập: giơ lên, đập trúng điểm bấm (z = 0.56), giữ, thu về
+// Paw swat: wind up, strike click point (z = 0.56), hold, recover
 function swat(t, side) {
   const i = side < 0 ? 0 : 1, x = .15 * side;
   const up = edit(STAND, p => { foot(p, i, x * 2.8, .92, .36); p.legs[i][0] = [x, .52, .22]; p.hr = -.16 * side; p.H[0] -= .06 * side; p.P[1] -= .02; p.C[1] += .06; p.H[1] += .05; p.grump = 1; });
@@ -78,17 +78,17 @@ const REAR = edit(STAND, p => {
   p.tail = p.tail.map(([x, y, z], i) => [x + i * .05, y - .30 + i * .0, z + .02]);
 });
 const SLAM = edit(STAND, p => { foot(p, 0, -.12, .075, .53); foot(p, 1, .12, .075, .53); p.C[1] -= .12; p.H[1] -= .18; p.H[2] += .10; p.hp = .24; p.P[1] += .06; p.grump = 1; p.ear = .7; });
-const CROUCH = edit(STAND, p => {              // rình: ngực sát đất, mông cao
+const CROUCH = edit(STAND, p => {              // crouch: chest low, hips raised
   p.C = [0,.32,.20]; p.P = [0,.50,-.30]; p.H = [0,.60,.44]; p.grump = 1; p.hp = -.04;
   p.legs[0] = [[-.16,.28,.24],[-.18,.075,.52]]; p.legs[1] = [[.16,.28,.24],[.18,.075,.52]];
 });
-const TUG = edit(CROUCH, p => {                // kéo: lùi thân để cuộn len / tờ file nằm đúng điểm bấm (z = 0.56)
+const TUG = edit(CROUCH, p => {                // tug: shift body back so yarn/file aligns with click point (z = 0.56)
   p.P = [0,.48,-.46]; p.C = [0,.32,.02]; p.H = [0,.58,.22];
   p.legs[0] = [[-.16,.28,.06],[-.12,.14,.42]]; p.legs[1] = [[.16,.28,.06],[.12,.14,.42]];
   p.legs[2] = [[-.15,.41,-.50],[-.15,.075,-.52]]; p.legs[3] = [[.15,.41,-.50],[.15,.075,-.52]];
   p.tail = p.tail.map(([x, y, z]) => [x, y, z - .16]);
 });
-const ARCH = edit(STAND, p => {                // nổi điên: cong lưng, xù đuôi
+const ARCH = edit(STAND, p => {                // rage: arched back, puffed tail
   p.P = [0,.62,-.20]; p.C = [0,.66,.08]; p.R = [.29,.28]; p.H = [0,.80,.38]; p.hp = .02; p.grump = 1.8; p.ear = 1; p.open = .9;
   p.legs.forEach((l, i) => { l[0][1] += .08; l[1][0] *= 1.35; });
   p.tail = p.tail.map(([x, y, z]) => [x, y + .12, z + .06]);

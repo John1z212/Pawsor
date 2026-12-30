@@ -1,4 +1,4 @@
-//! Cài đặt lưu ngay khi đổi, nên tắt máy đột ngột cũng không mất.
+//! Settings are saved atomically on every change so sudden power loss never corrupts them.
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
@@ -53,7 +53,7 @@ impl Settings {
             self.rim_color = "white".into();
         }
         self.pet_name = self.pet_name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '!')).take(14).collect();
-        self.lang = if self.lang == "vi" { "vi".into() } else { "en".into() };
+        self.lang = "en".into();
         self
     }
 }
@@ -81,7 +81,7 @@ pub fn rim_rgb(name: &str) -> ([f32; 3], bool) {
     }
 }
 
-/// Phải là một object: serde vốn nhận cả `[]` và coi như toàn giá trị mặc định.
+/// Must be a JSON object: serde otherwise accepts `[]` and treats it as all defaults.
 fn parse(b: &[u8]) -> Option<Settings> { serde_json::from_slice::<serde_json::Map<_, _>>(b).ok().and_then(|m| serde_json::from_value(m.into()).ok()) }
 
 pub fn load(dir: &Path) -> Settings {
@@ -95,7 +95,7 @@ pub fn save(dir: &Path, s: &Settings) -> io::Result<()> {
     let (file, tmp) = (dir.join("settings.json"), dir.join("settings.tmp"));
     let mut f = fs::File::create(&tmp)?;
     io::Write::write_all(&mut f, &serde_json::to_vec_pretty(s)?)?;
-    f.sync_all()?; // mất điện giữa chừng vẫn còn file cũ nguyên vẹn
+    f.sync_all()?; // keep the previous file intact if power is lost mid-write
     drop(f);
     if fs::read(&file).is_ok_and(|b| parse(&b).is_some()) { fs::copy(&file, dir.join("settings.bak"))?; }
     fs::rename(tmp, file)
@@ -109,20 +109,20 @@ mod tests {
     #[test] fn round_trip_and_first_run() {
         let d = tmp("set1");
         assert_eq!(load(&d), Settings::default());
-        let s = Settings { enabled: true, size: 200, model: "meo-cam".into(), ..Default::default() };
+        let s = Settings { enabled: true, size: 200, model: "orange-cat".into(), ..Default::default() };
         save(&d, &s).unwrap(); assert_eq!(load(&d), s);
     }
     #[test] fn broken_file_falls_back_to_backup_then_default() {
         let d = tmp("set2"); let on = Settings { enabled: true, ..Default::default() };
         save(&d, &on).unwrap(); save(&d, &on).unwrap();
-        for junk in ["", "{", "[]", "{\"size\":\"to\"}"] { fs::write(d.join("settings.json"), junk).unwrap(); assert_eq!(load(&d), on, "{junk}"); }
-        save(&d, &on).unwrap(); // file hỏng không được đè lên bản dự phòng
+        for junk in ["", "{", "[]", "{\"size\":\"big\"}"] { fs::write(d.join("settings.json"), junk).unwrap(); assert_eq!(load(&d), on, "{junk}"); }
+        save(&d, &on).unwrap(); // corrupted file must not overwrite the backup
         fs::write(d.join("settings.json"), "").unwrap(); assert_eq!(load(&d), on);
         fs::write(d.join("settings.bak"), "").unwrap(); assert_eq!(load(&d), Settings::default());
     }
     #[test] fn old_or_silly_values_are_tolerated() {
         let d = tmp("set3");
-        fs::write(d.join("settings.json"), r#"{"enabled":true,"size":99999,"volume":500,"la":1}"#).unwrap();
+        fs::write(d.join("settings.json"), r#"{"enabled":true,"size":99999,"volume":500,"unknown":1}"#).unwrap();
         let s = load(&d); assert!(s.enabled && s.dot); assert_eq!((s.size, s.volume), (288, 100));
         let c = Settings { pointer: "custom".into(), ..Default::default() }.clean();
         assert_eq!(c.pointer, "custom");

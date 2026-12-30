@@ -4,8 +4,6 @@
 
 # Pawsor
 
-**English** | [Tiếng Việt](README.vi.md)
-
 Real-time 3D desktop pet cursor for Windows, compiled into a single portable Rust binary.
 
 [![Release](https://img.shields.io/github/v/release/John1z212/Pawsor?label=Download&style=flat-square&color=0c0c0e)](https://github.com/John1z212/Pawsor/releases/latest)
@@ -20,27 +18,29 @@ Real-time 3D desktop pet cursor for Windows, compiled into a single portable Rus
 
 Pawsor replaces (or chases!) your Windows mouse cursor with a real-time 3D desktop pet rendered directly on the GPU (`Win32` + `OpenGL 3.3` + `egui`). No Electron, no WebView2, no installer, and no external DLLs.
 
-## 9 Built-in 3D Pets
+## 11 Built-in 3D Pets
 
 <div align="center">
-  <img src="docs/assets/models-showcase.png" alt="9 built-in 3D pets: Gấu, Orange Cat, Chinese Tom, Draco Ferret, Capybara, Corgi, Lop Bunny, Red Panda, and Axolotl" width="760">
+  <img src="docs/assets/models-showcase.png" alt="11 built-in 3D pets: Gau, Orange Cat, Chinese Tom, Draco Ferret, Capybara, Corgi, Lop Bunny, Red Panda, Axolotl, Gojo Cat, and Cinnamoroll" width="760">
 </div>
 
-- **Gấu** (Tuxedo Cat), **Orange Cat**, **Chinese Tom** (conical hat & silk-ball VFX)
+- **Gau** (Black Cat), **Orange Cat**, **Chinese Tom** (conical hat & silk-ball VFX)
 - **Draco Ferret** (long ferret body, spring-physics scarf, Golden Snitch & clovers)
-- **Capybara** (chill zen face, bouncing 3D tangerine on head, hot-spring steam)
-- **Corgi** (heart-shaped bread-loaf butt wiggle, red polka-dot bandana, sploot sleep, tennis ball)
-- **Lop Bunny** (springy bunny hop gait, floppy Bezier ears with physics, face wash, strawberries)
+- **Capybara** (chill zen face, bouncing 3D tangerine on head, Onsen hot-spring vortex)
+- **Corgi** (heart-shaped bread-loaf butt wiggle, red polka-dot bandana, sploot sleep, skateboard kick-spin)
+- **Lop Bunny** (springy bunny hop gait, floppy Bezier ears with 4-spring physics, face wash, strawberries)
 - **Red Panda** (fluffy 5-ringed tail, iconic upright two-paw threat stand `RAWR!`, autumn maple leaves)
 - **Axolotl** (floating S-curve air swim, 6 feathery rippling gills, translucent sleeping bubble)
+- **Gojo Cat** (round shades & glowing Six Eyes, 3D articulated kitchen knife combos, waist-split 360-degree counter-spin)
+- **Cinnamoroll** (gravity-drooped floppy wing-ears, left/right ear-bonk clicks, 3D Baby Milk riding on head, sky barrel roll)
 
 ## Highlights
 
-- **Real-time GPU 3D SDF & liquid physics:** rendered via GLSL raymarching with 4-segment delayed spine turning, asymmetric elastic gait, Quintic C2 pose blending, and 2nd-order damped-spring secondary motion (ears, tails, scarf, tangerine, gills). Syncs to monitor refresh rate when moving and drops to 20–30 FPS when resting.
-- **27 mouse & system reactions:** walks/hops/swims, sprints, skids on sudden stops, taps on clicks, pounces on double click, tugs custom toys while dragging, carries documents on file drag, rolls on scroll wheel, plays autonomously when idle (`play` clip), purrs, gets dizzy, bonks screen edges, sits, lies down, and sleeps.
+- **Real-time GPU 3D SDF & liquid physics:** rendered via preprocessor-specialized GLSL raymarching (`#if SKIN_ID`) with disk binary shader caching, 4-segment delayed spine turning, 6-joint length-preserving FK tail streamlining, Quintic C2 pose blending, and 2nd-order damped-spring secondary motion (ears, tails, scarf, tangerine, gills). Syncs to monitor refresh rate when moving and drops to 20-30 FPS when resting.
+- **32 cause-and-effect mouse & system reactions:** walks/hops/swims, sprints, skids on sudden stops, taps on left/right/double-right clicks, pounces on double click or L+R chord, tugs custom toys on left-drag, braces against a taut tether on right-drag, carries documents on file drag, rolls 360 degrees on both vertical and horizontal scroll, nods `YES!` on vertical shake, peeks `?` from screen corners, plays autonomously when idle, purrs, gets dizzy, bonks screen edges, sits, lies down, and sleeps.
 - **Free Chase Mode & Laser Dot:** let your pet roam independently and chase your cursor with a 0 ms native pointer — plus a glowing red laser dot with active head gaze tracking!
 - **Personalization:** independent Left/Right eye colors (heterochromia), custom sticker outline colors, floating pet name tag, and **8 aiming pointer styles** (Cat arrow, Laser dot, Sparkle, Pink paw, Crosshair, Ring pin, Dot, or your own custom `.cur`/`.ani`/`.png`/`.webp`/`.gif` with interactive hotspot editor).
-- **Desktop friendly & safe:** dodges aside over text inputs (`I-beam`) and resize handles, uses a hardware `HCURSOR` over Start Menu / UAC / Admin windows so the cursor never disappears, auto-hides in fullscreen apps, notifies you when a new version is released, and includes a `--watchdog` process that restores the default Windows cursors on any unexpected exit.
+- **Desktop friendly & safe:** dodges aside over text inputs (`I-beam`) and resize handles, uses a hardware `HCURSOR` over Start Menu / UAC / Admin windows so the cursor never disappears, auto-hides in fullscreen apps, supports 1-click in-app updates from GitHub Releases, and includes a `--watchdog` process that restores the default Windows cursors on any unexpected exit.
 - **Tray-first and lightweight:** closing Settings exits the UI process completely (0 MB UI RAM). Press `Ctrl + Alt + M` anywhere to toggle.
 
 ## Interface & Pointers
@@ -64,17 +64,19 @@ Pawsor replaces (or chases!) your Windows mouse cursor with a real-time 3D deskt
 Settings and custom packs are saved in `%APPDATA%\vn.pawsor.app`. Right-click the tray icon anytime to reopen Settings or Quit.
 
 <details>
-<summary><strong>All 27 actions & triggers</strong></summary>
+<summary><strong>All 32 actions & triggers</strong></summary>
 
 | Trigger | Reaction |
 | :--- | :--- |
-| Move slowly / swipe fast | Walk/hop/swim, sprint, and brake skid on sudden stop |
-| Left / Right / Middle / Double click | Left tap, right tap, double slam, pounce |
-| Rapid spam clicks | Unique angry / threat reaction (e.g., Red Panda upright `RAWR!`, Bunny `THUMP!`, Capybara `CHILL!`) |
-| Hold / Drag / Drag file | Crouch & wiggle, tug pet toy, carry paper |
-| Scroll wheel / Back-Forward | Roll / float, happy hop / binky |
-| Gentle wiggle / Hard shake / Circles | Happy hearts, dizzy tumble, spin chase |
-| Push screen edge / Change volume | Head bonk, voice bubble |
+| Move slowly / swipe fast | Walk/hop/swim, sprint with streamlined tail, and brake skid on sudden stop |
+| Left / Right / Double-right click | Species-specific left tap, right tap, and 2-beat double-right interaction |
+| Middle click / Left+Right chord / Double click | Two-paw slam, pounce, or signature combo |
+| Rapid spam clicks | Unique angry / threat reaction (e.g., Red Panda upright `RAWR!`, Bunny `THUMP!`, Capybara `CHILL!`, Gojo `MURASAKI!`) |
+| Hold / Left-drag / Right-drag / Drag file | Crouch & wiggle, tug pet toy, brace against right-drag tether, carry document |
+| Vertical scroll / Horizontal scroll | Unique 360-degree vertical roll trick & orthogonal 360-degree sideways drift/spin |
+| Back / Forward buttons | Happy hop / binky |
+| Horizontal wiggle / Hard shake / Vertical shake / Circles | Happy purr hearts, dizzy tumble, enthusiastic `YES!` nod, spin chase |
+| Push screen edge / Tuck into screen corner / Change volume | Head bonk, curious `?` corner peek, voice bubble |
 | Hover link / Busy / Disabled | Point paw, waiting, shake head |
 | Idle 6s / 13s / 25s / longer | Sit / chill, autonomous play with toy, lie down, fall asleep, stretch on wake |
 
@@ -108,7 +110,7 @@ For a full multi-animation `.zip` pack, include `pack.json` with your sprite she
 - `frame`: square frame size in pixels. `anchor`: standing center. `reach` (optional, 8-direction packs): forward hotspot offset `[rx, ry]`.
 - Sheet dimensions: width = `frame * frames`, height = `frame * directions` (order: S, SE, E, NE, N, NW, W, SW; or `"directions": 1`).
 - Only `idle` is required; missing clips fall back to the nearest animation.
-- Supported clip names: `idle walk run skid left right both double hold rage drag file roll hop purr dizzy chase bump hand no loading meow sit play lie sleep wake`.
+- Supported clip names: `idle walk run skid left right double_right both double hold rage drag right_drag file roll hroll hop purr nod dizzy chase bump hand no loading meow sit play lie sleep wake corner`.
 
 </details>
 

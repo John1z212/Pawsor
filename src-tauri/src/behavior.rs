@@ -1,4 +1,4 @@
-//! Bộ não: từ thao tác chuột suy ra Gau đang làm gì. Thuần logic, không đụng Windows nên test được.
+//! Brain: infers what the pet is doing from mouse input. Pure logic with no Windows dependencies, so it can be unit-tested directly.
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -10,21 +10,21 @@ pub enum Ev { Down(Btn), Up(Btn), Wheel(i32), HWheel(i32), Volume, Push(i32, i32
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Shape { #[default] Normal, Busy, Hand, No }
 
-/// Những gì nhìn thấy ở mỗi nhịp.
+/// What the brain observes on each tick.
 #[derive(Clone, Copy, Default)]
 pub struct Sense { pub pos: (i32, i32), pub shape: Shape, pub file_drag: bool, pub allow_idle_play: bool, pub corner: bool }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pose { pub clip: &'static str, pub dir: u8, pub want_yaw: f32, pub since: u64, pub reverse: bool, pub speed: f32 }
 
-const RUN: f32 = 850.0; // px/giây (lia chuột nhanh tự nhiên là chạy)
-const STILL: u64 = 80; // không nhúc nhích chừng này ms thì coi là đã dừng
+const RUN: f32 = 850.0; // px/sec (a brisk natural mouse swipe triggers running)
+const STILL: u64 = 80; // ms without movement before considering the cursor stopped
 const SIT_AFTER: u64 = 6_000;
 const LIE_AFTER: u64 = 25_000;
 
 pub struct Brain {
     ms: Box<dyn Fn(&str) -> u64 + Send>,
-    act: Option<(&'static str, u64, u64)>, // động tác một lần: tên, bắt đầu, kết thúc
+    act: Option<(&'static str, u64, u64)>, // one-shot action: clip name, start time, end time
     cur: (&'static str, u64),
     dir: u8, want: u8, want_yaw: f32, turned: u64,
     pos: Option<(i32, i32)>, tick: u64, vel: (f32, f32), moved: u64, run_since: Option<u64>,
@@ -53,7 +53,7 @@ impl Brain {
     fn busy_with(&self, clips: &[&str]) -> bool { self.act.is_some_and(|a| clips.contains(&a.0)) }
     fn asleep(&self) -> bool { matches!(self.cur.0, "lie" | "sleep") }
 
-    /// Trả về tên tiếng kêu nếu có.
+    /// Returns the sound name to play, if any.
     pub fn on(&mut self, ev: Ev, now: u64) -> Option<&'static str> {
         let pos = self.pos.unwrap_or_default();
         if !matches!(ev, Ev::Push(..)) { self.active = now; }
@@ -153,7 +153,7 @@ impl Brain {
         let since = match self.act { Some((c, t, _)) if c == clip => t, _ if self.cur.0 == clip => self.cur.1, _ => now };
         self.cur = (clip, since);
 
-        // đứng yên một lúc thì quay mặt ra phía người dùng; mỗi lần chỉ xoay một nấc cho mượt
+        // After resting for a moment, smoothly turn to face the user one notch at a time
         if !moving && !self.dragging && !self.right_dragging && self.act.is_none() && quiet > 1200 {
             if !matches!(self.want, 0 | 1 | 7) { self.want = if self.want <= 4 { 1 } else { 7 }; }
             if self.want_yaw.cos() < 0.5 { self.want_yaw = if self.want_yaw.sin() >= 0.0 { std::f32::consts::FRAC_PI_4 } else { -std::f32::consts::FRAC_PI_4 }; }
@@ -199,7 +199,7 @@ impl Brain {
         if speed > 40. { self.want = dir_of(self.vel.0, self.vel.1); self.want_yaw = self.vel.0.atan2(self.vel.1); }
         if speed > RUN { self.run_since.get_or_insert(now); } else if speed < RUN * 0.65 { self.run_since = None; }
 
-        // xoay vòng: cộng dồn góc quay cùng chiều
+        // Circling: accumulate angular rotation in the same direction
         if speed > 250. {
             let h = self.vel.0.atan2(self.vel.1);
             if let Some(old) = self.heading {
@@ -212,9 +212,9 @@ impl Brain {
         while self.turns.front().is_some_and(|t| now - t.0 > 1500) { self.turns.pop_front(); }
         let turned = self.turns.iter().map(|t| t.1).sum::<f32>().abs();
         if turned > std::f32::consts::TAU * 2. && !self.dragging { self.chase_until = now + 500; }
-        if turned > std::f32::consts::PI { self.flips.clear(); self.vflips.clear(); } // xoay tròn cũng đổi chiều liên tục nhưng không phải lắc
+        if turned > std::f32::consts::PI { self.flips.clear(); self.vflips.clear(); } // circling also reverses axes repeatedly, so do not treat it as shaking
 
-        // lắc ngang: đổi chiều trái/phải liên tục (vuốt ve purr / chóng mặt dizzy)
+        // Horizontal shake: rapid left/right direction flips (gentle petting -> purr, hard shake -> dizzy)
         self.peak = self.peak.max(dx.abs() / dt);
         let side = if self.vel.0 > 300. { 1 } else if self.vel.0 < -300. { -1 } else { self.side };
         if side != self.side { if self.side != 0 { self.flips.push_back((now, self.peak)); } self.side = side; self.peak = 0.; }
@@ -225,7 +225,7 @@ impl Brain {
             else if self.act.is_none() { if now >= self.purr_until { *sound = Some("purr"); } self.purr_until = now + 1100; self.run_since = None; }
         }
 
-        // lắc dọc lên-xuống liên tục -> pet gật đầu đồng tình/cổ vũ ("nod")!
+        // Vertical shake: rapid up/down flips -> pet nods in agreement/encouragement ("nod")
         self.vpeak = self.vpeak.max(dy.abs() / dt);
         let vside = if self.vel.1 > 300. { 1 } else if self.vel.1 < -300. { -1 } else { self.vside };
         if vside != self.vside { if self.vside != 0 { self.vflips.push_back((now, self.vpeak)); } self.vside = vside; self.vpeak = 0.; }
@@ -242,7 +242,7 @@ impl Brain {
 
 fn dist(a: (i32, i32), b: (i32, i32)) -> f32 { ((a.0 - b.0) as f32).hypot((a.1 - b.1) as f32) }
 
-/// 0 = xuống, 1 = phải-dưới, 2 = phải, ... ngược chiều kim đồng hồ.
+/// 0 = down, 1 = down-right, 2 = right, ... counter-clockwise.
 fn dir_of(dx: f32, dy: f32) -> u8 { ((dx.atan2(dy) / std::f32::consts::FRAC_PI_4).round() as i32).rem_euclid(8) as u8 }
 
 #[cfg(test)]
@@ -281,7 +281,7 @@ mod tests {
     }
     #[test] fn faces_all_eight_directions() {
         for (d, (x, y)) in [(0., 1.), (1., 1.), (1., 0.), (1., -1.), (0., -1.), (-1., -1.), (-1., 0.), (-1., 1.)].into_iter().enumerate() {
-            assert_eq!(Sim::new().go(x * 600., y * 600., 500).dir, d as u8, "hướng {d}");
+            assert_eq!(Sim::new().go(x * 600., y * 600., 500).dir, d as u8, "direction {d}");
         }
     }
     #[test] fn turns_one_notch_at_a_time() {
@@ -299,20 +299,20 @@ mod tests {
         let mut s = Sim::new(); s.click(Btn::Left); s.wait(80); s.click(Btn::Left); assert_eq!(s.step().clip, "double");
         for _ in 0..6 { s.wait(90); s.click(Btn::Left); }
         assert_eq!(s.step().clip, "rage"); assert!(s.sounds.contains(&"rage"));
-        s.click(Btn::Left); assert_eq!(s.step().clip, "rage", "đang nổi điên thì click không ngắt được");
+        s.click(Btn::Left); assert_eq!(s.step().clip, "rage", "clicking must not interrupt rage");
     }
     #[test] fn holding_still_wiggles_but_dragging_pulls_yarn_or_file() {
         let mut s = Sim::new(); s.ev(Ev::Down(Btn::Left)); assert_eq!(s.wait(700).clip, "hold");
-        assert!(!s.seen.contains(&"idle"), "không nhấp nháy về idle giữa left và hold: {:?}", s.seen);
+        assert!(!s.seen.contains(&"idle"), "must not flicker back to idle between left and hold: {:?}", s.seen);
         assert_eq!(s.go(300., 0., 200).clip, "drag");
         s.s.file_drag = true; assert_eq!(s.step().clip, "file");
-        assert_eq!(s.wait(500).clip, "file", "dừng tay giữa chừng vẫn đang kéo");
+        assert_eq!(s.wait(500).clip, "file", "pausing mid-drag still counts as dragging");
         s.ev(Ev::Up(Btn::Left)); s.s.file_drag = false; assert_eq!(s.wait(200).clip, "idle");
     }
     #[test] fn wheel_rolls_both_ways() {
         let mut s = Sim::new(); s.ev(Ev::Wheel(1)); let p = s.step(); assert_eq!((p.clip, p.reverse), ("roll", true));
         s.ev(Ev::Wheel(-1)); assert!(!s.step().reverse); assert_eq!(s.wait(600).clip, "idle");
-        // Lăn ngay sau khi vừa click hoặc lúc đang ngủ vẫn phải lăn ngay, không bị kẹt bởi left/wake
+        // Scrolling right after a click or while asleep must roll immediately without getting blocked by left/wake
         s.click(Btn::Left); assert_eq!(s.step().clip, "left");
         s.ev(Ev::Wheel(-120)); assert_eq!(s.step().clip, "roll");
         s.wait(30_000); assert_eq!(s.step().clip, "sleep");
@@ -334,7 +334,7 @@ mod tests {
         assert!(circle(3.5).contains(&"chase")); assert!(!circle(1.0).contains(&"chase"));
     }
     #[test] fn fast_circles_are_not_shakes() {
-        for steps in [30, 45, 70] { // 4,8 / 3,2 / 2 vòng mỗi giây
+        for steps in [30, 45, 70] { // 4.8 / 3.2 / 2 revolutions per second
             let mut s = Sim::new();
             for i in 0..steps * 6 { let a = i as f32 / steps as f32 * std::f32::consts::TAU; s.s.pos = ((a.cos() * 150.) as i32, (a.sin() * 150.) as i32); s.step(); }
             assert!(s.seen.contains(&"chase") && !s.seen.contains(&"purr") && !s.seen.contains(&"dizzy"), "{steps}: {:?}", s.seen);

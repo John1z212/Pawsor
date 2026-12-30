@@ -1,4 +1,4 @@
-//! Động tác 3D của Gấu & Mèo Cam (port từ tools/bake/poses.js) + bộ blend mượt giữa các trạng thái.
+//! 3D poses for Black Cat & Orange Cat (ported from tools/bake/poses.js) + smooth state blender.
 use std::f32::consts::{PI, TAU};
 
 pub const F: f32 = 320.0;
@@ -127,7 +127,7 @@ fn keys(t: f32, list: &[(f32, Pose3D)]) -> Pose3D {
     mix(a, b, quintic(u))
 }
 
-// Đuôi mèo thon mềm tự nhiên (~0.78 đơn vị, cong chữ S thanh thoát tầm ngang vai/má — không gầy như dây cũng không cụt mập!)
+// Naturally slender, supple cat tail (~0.78 units, graceful S-curve around shoulder/cheek height — neither wire-thin nor stubby!)
 const TAIL_UP: [[f32; 3]; 7] = [
     [0.0, 0.46, -0.36], [0.02, 0.45, -0.50], [0.06, 0.49, -0.63], [0.11, 0.57, -0.73],
     [0.14, 0.68, -0.76], [0.13, 0.78, -0.72], [0.09, 0.87, -0.66],
@@ -226,7 +226,7 @@ fn arch_pose() -> Pose3D {
     p
 }
 
-/// Đuôi uốn sóng hình số 8 trong không gian 3D (lan truyền từ gốc ra ngọn có độ trễ pha cả X, Y, Z).
+/// 3D figure-8 waving tail (propagates from root to tip with phase lag across X, Y, and Z).
 fn wag(p: &mut Pose3D, a: f32, t: f32, n: f32) {
     for (i, q) in p.tail.iter_mut().enumerate() {
         let w = (i as f32 / 6.0).powf(1.3);
@@ -244,7 +244,7 @@ fn bob(p: &mut Pose3D, y: f32) {
     for l in &mut p.legs { l[0][1] += y; }
     for q in &mut p.tail { q[1] += y; }
 }
-/// Nhịp thở hữu cơ có độ trễ giữa ngực (phồng trước) và bụng (phồng sau 0.45 rad).
+/// Organic breathing rhythm with phase lag between chest (expands first) and belly (expands 0.45 rad later).
 fn breathe(p: &mut Pose3D, t: f32, a: f32) {
     let sc = (t * TAU).sin();
     let sp = (t * TAU - 0.45).sin();
@@ -256,7 +256,7 @@ fn breathe(p: &mut Pose3D, t: f32, a: f32) {
     p.hp -= a * 1.4 * sc;
 }
 
-/// Nhịp bước chân bất đối xứng kiểu thú thật: 58% thời gian đạp chắc mặt đất đẩy thân, 42% vung chân nhanh có vòng cung.
+/// Asymmetric animal-like footstep cycle: 58% firm ground stance pushing the body, 42% quick arced swing.
 fn stride_wave(phase: f32) -> (f32, f32) {
     let u = phase.rem_euclid(1.0);
     if u < 0.58 {
@@ -280,7 +280,7 @@ fn gait(t: f32, stride: f32, lift: f32, phase: [f32; 4], bounce: f32, lean: f32)
     let b = (t * TAU).sin().abs() * bounce;
     let sway = (t * TAU).sin();
     bob(&mut p, b);
-    // Dồn trọng tâm hông/vai theo nhịp chân + giữ đầu ổn định chống rung kiểu mèo thật (Head Stabilization)
+    // Shift hip/shoulder weight with the stride + keep head stabilized like a real cat (Head Stabilization)
     p.rz += sway * 0.055;
     p.hr -= sway * 0.048;
     p.h[1] -= b * 0.35;
@@ -292,15 +292,15 @@ fn gait(t: f32, stride: f32, lift: f32, phase: [f32; 4], bounce: f32, lean: f32)
 fn swat(t: f32, side: f32) -> Pose3D {
     let i = if side < 0.0 { 0 } else { 1 };
     let x = 0.15 * side;
-    // Lấy đà sâu (anticipation): rụt vai, dồn trọng tâm sang chân trụ, nghiêng đầu nhắm
+    // Deep anticipation: pull shoulder back, shift weight onto support leg, tilt head to aim
     let mut up = STAND;
     up.legs[i] = [[x, 0.54, 0.18], [x * 3.1, 0.98, 0.34]];
     up.rz = -0.10 * side; up.hr = -0.22 * side; up.h[0] -= 0.08 * side; up.p[1] -= 0.04; up.c[1] += 0.08; up.h[1] += 0.07; up.grump = 1.0; up.ear = -0.2;
-    // Vung vả nhanh + ép dẹt tiếp lực (snap impact)
+    // Fast swat swing + squash on contact (snap impact)
     let mut hit = STAND;
     hit.legs[i] = [[x, 0.40, 0.36], [0.03 * side, 0.075, 0.78]];
     hit.rz = 0.09 * side; hit.hr = 0.15 * side; hit.hp = 0.26; hit.h[1] -= 0.12; hit.h[2] += 0.18; hit.c[1] -= 0.09; hit.c[2] += 0.12; hit.grump = 1.0; hit.ear = 0.72;
-    // Bật hồi đàn hồi (elastic follow-through)
+    // Elastic rebound (elastic follow-through)
     let mut rec = STAND;
     rec.c[1] += 0.03; rec.h[1] += 0.04; rec.hr = -0.04 * side;
     keys(t, &[(0.0, STAND), (0.28, up), (0.44, hit), (0.64, hit), (0.86, rec), (1.0, STAND)])
@@ -311,7 +311,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
     match name {
         "idle" => {
             let mut p = STAND; breathe(&mut p, t, 0.012); wag(&mut p, 0.13, t, 1.0);
-            // Ngó nghiêng tò mò nhẹ nhàng để lúc đứng yên vẫn có hồn, không bị đơ
+            // Gentle curious look-around so standing idle stays lively, never stiff
             let look = bump(0.18, 0.56, t) - bump(0.68, 0.94, t) * 0.65;
             p.hy = 0.14 * look;
             p.hr = -0.07 * look;
@@ -320,7 +320,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
         "walk" => {
             let mut p = gait(t, 0.19, 0.16, [0.0, 0.5, 0.5, 0.0], 0.042, 0.032);
             p.rx = 0.055 * (t * TAU).sin();
-            // Khi đi bộ: đuôi hạ thả lỏng tự nhiên về sau và uốn sóng chữ S mềm theo từng bước chân
+            // While walking: tail lowers naturally behind and ripples in a soft S-wave with each step
             let a = t * TAU;
             p.tail = [
                 [0.0, p.p[1] - 0.04, p.p[2] - 0.08],
@@ -334,7 +334,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "run" => {
-            // Bật nhảy chạy nước rút siêu dẻo dai kiểu mèo thật (airborne hang-time + đuôi duỗi thẳng lướt gió ngang thân giữ thăng bằng!)
+            // Ultra-supple cat-like sprint bound (airborne hang-time + streamlined tail stretching straight back for balance!)
             let a = t * TAU;
             let mut p = gait(t, 0.50, 0.28, [0.06, 0.0, 0.56, 0.50], 0.145, 0.19);
             let stretch = a.cos() * 0.11;
@@ -344,7 +344,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             p.shadow = 1.0 - 0.42 * air;
             p.rx = 0.185 * a.sin();
             p.hp = -0.06 - 0.10 * a.sin(); p.grump = 1.0; p.ear = 0.85;
-            // Chạy nhanh: đuôi duỗi thẳng mượt về phía sau ngang sống lưng với gợn sóng khí động học nhẹ ở chóp!
+            // Fast run: tail streams smoothly straight back along the spine with a light aerodynamic ripple at the tip!
             p.tail = [
                 [0.0, p.p[1] - 0.02, p.p[2] - 0.08],
                 [0.01 * a.sin(), p.p[1] - 0.02, p.p[2] - 0.21],
@@ -370,7 +370,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
         "sleep" => {
             let mut p = sleep_pose(); breathe(&mut p, t, 0.019);
             p.ear = 0.48 * bump(0.70, 0.78, t);
-            // Đuôi khẽ co giật mơ màng trong lúc ngủ
+            // Tail twitches softly in a dream while sleeping
             let tw = bump(0.22, 0.34, t) * (t * 48.0).sin() * 0.045;
             for (i, q) in p.tail.iter_mut().enumerate().skip(2) { q[0] += tw * (i as f32 / 6.0); }
             p
@@ -386,7 +386,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
         "right" => swat(t, -1.0),
         "both" => keys(t, &[(0.0, STAND), (0.32, rear_pose()), (0.54, slam_pose()), (0.72, slam_pose()), (1.0, STAND)]),
         "double" => {
-            // Lắc mông rình mồi -> bật vọt duỗi dài trên không -> đập ép dẹt -> nhún nảy đứng dậy
+            // Butt wiggle stalking prey -> stretch-out midair pounce -> flat slam -> springy recovery
             let mut wig = crouch_pose();
             let w = (t * TAU * 8.0).sin() * 0.075;
             wig.p[0] += w; wig.legs[2][0][0] += w; wig.legs[3][0][0] += w;
@@ -423,7 +423,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             p.hr = 0.10 * (t * TAU).sin(); p.grump = 0.55; wag(&mut p, 0.14, t, 1.0); p
         }
         "roll" => {
-            // Gấu: Cuộn người tròn lộn nhào 360° liên tục theo đúng chiều lăn chuột (tucked ninja cat somersault)!
+            // Black Cat: Tuck into a ball and somersault continuously 360° in the scroll direction (tucked ninja cat somersault)!
             let a = t * TAU;
             let mut p = STAND;
             p.p = [0.0, 0.44, -0.12]; p.c = [0.0, 0.48, 0.10]; p.r = [0.29, 0.28];
@@ -468,7 +468,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hop" => {
-            // Ép dẹt lấy đà (deep squash) -> duỗi dài phóng cao (stretch) -> tiếp đất ép dẹt -> nảy nhẹ hồi dáng
+            // Deep squash anticipation -> stretched high launch -> squashed landing -> light bounce recovery
             let mut up = STAND;
             up.lift = 0.38; up.shadow = 0.52; up.ear = -0.55; up.rx = -0.14;
             up.c[1] += 0.05; up.p[1] -= 0.03; up.r[0] *= 0.93; up.r[1] *= 0.93;
@@ -505,7 +505,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             let mut p = sit_pose(); p.hy = 0.50 * (t * TAU * 2.0).sin(); p.grump = 1.0; p.blink = 0.30; p.ear = 0.5; p
         }
         "skid" => {
-            // Phanh gấp: ngả người về sau, 4 chân duỗi ra trước đạp phanh, đuôi văng ngược về trước theo quán tính, rồi bật hồi
+            // Hard brake: lean back, extend all 4 legs forward to skid, tail whips forward from inertia, then rebound
             let mut s = STAND;
             s.rx = -0.22; s.p[2] -= 0.12; s.c[2] -= 0.09; s.c[1] -= 0.03; s.p[1] -= 0.15; s.h[2] -= 0.12; s.hp = 0.18;
             for (i, l) in s.legs.iter_mut().enumerate() { l[1][2] += if i < 2 { 0.30 } else { 0.25 }; }
@@ -520,7 +520,7 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, STAND), (0.24, h), (0.46, b), (0.76, b), (1.0, STAND)])
         }
         "play" => {
-            // Tự bày trò chơi vồ & tát bóng nảy qua lại vui vẻ (hoàn toàn riêng biệt, không giống drag file!)
+            // Playful self-play pouncing & batting a bouncing ball back and forth (completely distinct from file drag!)
             let mut c = crouch_pose();
             c.grump = 0.25; c.blush = 0.55; c.hp = 0.10;
             let mut bat_r = STAND;
@@ -545,14 +545,14 @@ pub fn eval_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Quintic C2 smoothstep (khớp mượt cả vị trí lẫn vận tốc khi chuyển động tác).
+/// Quintic C2 smoothstep (smoothly matches both position and velocity during pose transitions).
 fn quintic(u: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
     u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
 }
 
-/// Pha mượt giữa hai động tác bằng Quintic Inertialization: bảo toàn cả vị trí lẫn đà vận tốc
-/// của tư thế cũ rồi triệt tiêu mượt bậc 5 (C2), không bị khựng khi cắt ngang chạy sang click/lăn/phanh.
+/// Smoothly blends between two animations using Quintic Inertialization: preserves both position and velocity momentum
+/// of the previous pose and decays smoothly at C2 quintic order, preventing hitches when cutting from run to click/roll/skid.
 pub struct PoseBlender {
     clip: &'static str,
     skin_key: u8,
@@ -615,7 +615,7 @@ impl PoseBlender {
             self.blend = (self.blend + dt / self.dur).min(1.0);
             let u = self.blend;
             let mut m = mix(&self.from, &target, quintic(u));
-            // Xung đà vận tốc triệt tiêu mượt bậc 5: h(u) = u * (1 - u)^3 * dur
+            // Quintic-decaying velocity impulse: h(u) = u * (1 - u)^3 * dur
             let imp = u * (1.0 - u).powi(3) * self.dur * 0.55;
             for i in 0..3 {
                 m.p[i] += self.vel_p[i] * imp;
@@ -637,16 +637,16 @@ impl PoseBlender {
     }
 }
 
-/// Bộ 26 hoạt ảnh thiết kế riêng cho Draco Ferret (chồn sương trắng thân sợi mì dài thấp, cổ cong dài, chân ngắn cũn, không giống mèo).
+/// Dedicated 26-animation set for Draco Ferret (low long noodle white ferret, arched long neck, stubby legs — distinct from cats).
 pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
-    // Đuôi chồn sương thon mềm bông xù tự nhiên (~0.64 đơn vị, duỗi mềm theo sống lưng, không cứng cục!)
+    // Naturally slender fluffy ferret tail (~0.64 units, trails softly along the spine — not stiff or stubby!)
     const F_TAIL: [[f32; 3]; 7] = [
         [0.0, 0.22, -0.60], [0.01, 0.20, -0.71], [0.03, 0.19, -0.82],
         [0.05, 0.21, -0.93], [0.04, 0.25, -1.02], [0.02, 0.30, -1.09], [0.0, 0.35, -1.12],
     ];
-    // Dáng chồn sương chuẩn: thân ống siêu dài nằm thấp sát mặt đất, 4 chân ngắn cũn, cổ dài vươn cao đánh hơi
+    // Standard ferret stance: ultra-long tubular body close to the ground, 4 stubby legs, long neck raised sniffing
     const F_STAND: Pose3D = Pose3D {
         p: [0.0, 0.22, -0.56], c: [0.0, 0.25, 0.24], r: [0.185, 0.175], h: [0.0, 0.60, 0.56],
         hy: 0.0, hp: 0.05, hr: 0.0,
@@ -658,7 +658,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
         open: 0.0, blush: 0.50, ear: 0.0, rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.22, lift: 0.0, shadow: 1.0, morph: 0.0, fan: 0.0,
     };
     let periscope = |phase: f32| -> Pose3D {
-        // Đứng nhòm thẳng đứng đặc trưng chồn sương (Periscoping / Meerkat pose)
+        // Iconic upright ferret lookout stance (Periscoping / Meerkat pose)
         let mut p = F_STAND;
         let b = (phase * TAU * 2.0).sin() * 0.025;
         p.p = [0.0, 0.22, -0.14]; p.c = [0.0, 0.92 + b, 0.04]; p.r = [0.225, 0.175];
@@ -677,7 +677,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
         p
     };
     let sleep_p = || -> Pose3D {
-        // Ferret Dead Sleep: cuộn tròn thành bánh rán trắng mềm xèo
+        // Ferret Dead Sleep: curled up into a soft, limp white donut
         let mut p = F_STAND;
         p.p = [0.0, 0.17, -0.38]; p.c = [0.0, 0.18, 0.20]; p.h = [0.14, 0.22, 0.44];
         p.hp = 0.22; p.hr = -0.20; p.hy = 0.36; p.eye = 1.0;
@@ -690,7 +690,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
         p
     };
     let war_hop = |phase: f32, high: f32| -> Pose3D {
-        // Weasel War Dance: cong vòm lưng cao, nhảy ngang tưng tưng, há miệng cười toe, đuôi xù chổi chai
+        // Weasel War Dance: high arched back, bouncy sideways hops, wide grinning mouth, bottle-brush puffed tail
         let mut p = F_STAND;
         let hop = (phase * TAU * 2.0).sin().abs();
         let side = (phase * TAU).sin();
@@ -710,7 +710,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
 
     let mut p = match name {
         "idle" => {
-            // Dáng chồn sương tò mò: cổ vươn cong đánh hơi, mũi nhấp nhẹ, đuôi lắc mềm
+            // Curious ferret idle: arched neck sniffing around, nose bobbing lightly, soft tail wag
             let mut p = F_STAND;
             breathe(&mut p, t, 0.010);
             p.c[1] += 0.04;
@@ -724,7 +724,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "walk" => {
-            // Đi kiểu sâu đo kết hợp lắc thân uốn sóng mềm kiểu chồn sương (ferret noodle bound)
+            // Inchworm-style ferret noodle bound combined with soft body-weaving undulation
             let mut p = F_STAND;
             let arch = 0.5 + 0.5 * a.sin();
             let stretch = 1.0 - arch;
@@ -736,10 +736,10 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p.c[2] -= 0.08 * arch - 0.08 * stretch;
             p.h[2] += 0.10 * stretch; p.h[1] += 0.05 * arch;
             p.hp = 0.08 * arch - 0.06 * stretch;
-            // Gắn khớp hông theo lưng cong để chân luôn liền mạch 100%
+            // Anchor hip joints to the arched back so legs stay 100% seamlessly connected
             for i in [0, 1] { p.legs[i][0][0] += p.c[0]; p.legs[i][0][1] = p.c[1] - 0.05; p.legs[i][0][2] = p.c[2] + 0.02; }
             for i in [2, 3] { p.legs[i][0][0] += p.p[0]; p.legs[i][0][1] = p.p[1] - 0.04; p.legs[i][0][2] = p.p[2] + 0.02; }
-            // 2 chân trước bước cặp, 2 chân sau thu cặp kiểu chồn thật với nhịp đạp bất đối xứng
+            // Front pair steps together, hind pair tucks together like a real ferret with asymmetric stance timing
             for i in [0, 1] {
                 let (zw, yw) = stride_wave(t + (i as f32) * 0.05);
                 p.legs[i][1][2] += zw * 0.23;
@@ -757,7 +757,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "run" => {
-            // Ferret Zoomies: bật vọt sợi mì cực dẻo, uốn sóng thân, bay lên không trung, há miệng vui & xù đuôi
+            // Ferret Zoomies: ultra-supple noodle bounds, undulating body, airborne leaps, happy open mouth & puffed tail
             let mut p = F_STAND;
             let arch = 0.5 + 0.5 * a.sin();
             let stretch = 1.0 - arch;
@@ -806,7 +806,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "wake" => {
-            // Duỗi thân sợi mì siêu dài vươn vai
+            // Ultra-long noodle body stretch and yawn
             let mut st = F_STAND;
             st.p = [0.0, 0.44, -0.58]; st.c = [0.0, 0.22, 0.34]; st.h = [0.0, 0.42, 0.64];
             st.open = 0.85; st.eye = 1.0; st.hp = -0.22;
@@ -817,7 +817,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, sleep_p()), (0.35, st), (0.70, st), (1.0, F_STAND)])
         }
         "left" => {
-            // Boop nhanh đầy năng lượng bằng chân trước trái + cúi đầu chộp tinh nghịch
+            // Energetic quick boop with the left front paw + playful head lunge
             let mut up = F_STAND;
             up.c[1] += 0.12; up.h[1] += 0.12; up.hr = -0.18; up.blush = 0.80;
             up.legs[1] = [[0.12, up.c[1] - 0.02, 0.28], [0.24, 0.70, 0.48]];
@@ -827,7 +827,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, F_STAND), (0.28, up), (0.48, hit), (0.68, hit), (1.0, F_STAND)])
         }
         "right" => {
-            // Click phải: Cú nhảy "Weasel War Dance" cong lưng bật ngang tinh nghịch đặc trưng của chồn sương!
+            // Right-click: signature mischievous arched-back sideways 'Weasel War Dance' hop!
             let k = bump(0.06, 0.88, t);
             let mut p = F_STAND;
             p.lift = 0.28 * k;
@@ -840,7 +840,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" | "double" => {
-            // Malfoy Bounce! Tưng cao lên không trung vẫy chân như trong Harry Potter!
+            // Malfoy Bounce! Springing high into the air kicking legs like in Harry Potter!
             let mut p = F_STAND;
             let hgt = (a * if name == "double" { 2.0 } else { 1.0 }).sin().abs();
             p.lift = 0.44 * hgt;
@@ -855,7 +855,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hold" => {
-            // Ép thân sợi mì sát sàn rình mồi, ngoáy mông
+            // Flatten noodle body to the floor stalking prey, wiggling hips
             let mut p = F_STAND;
             p.p[1] = 0.24; p.c[1] = 0.22; p.h[1] = 0.46; p.h[2] = 0.58;
             let k = (a * 2.0).sin() * 0.08;
@@ -864,7 +864,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "drag" | "file" => {
-            // Chồn sương ăn trộm kéo đồ lấp lánh (Golden Snitch / Thư Hogwarts)
+            // Sneaky ferret dragging shiny loot (Golden Snitch / Hogwarts Letter)
             let mut p = F_STAND;
             p.p = [0.0, 0.30, -0.50]; p.c = [0.0, 0.26, 0.10]; p.h = [0.0, 0.48, 0.38];
             p.hr = 0.10 * a.sin();
@@ -879,7 +879,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Draco Ferret: Cưỡi chổi bay Quidditch Hogwarts lướt xoắn trong mây, khăn len Slytherin bay phần phật!
+            // Draco Ferret: Riding a Hogwarts Quidditch broomstick swirling through clouds, Slytherin scarf fluttering!
             let mut p = F_STAND;
             p.p = [0.0, 0.26, -0.50]; p.c = [0.0, 0.30, 0.26]; p.h = [0.0, 0.54, 0.58];
             p.legs = [
@@ -897,7 +897,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "meow" => {
-            // Kêu DOOK! ngẩng đầu cười rạng rỡ
+            // Chirps DOOK! tilting head up with a bright smile
             let mut m = periscope(0.0);
             m.open = 0.9; m.hp = -0.22; m.blush = 0.9; m.eye = 2.0;
             keys(t, &[(0.0, F_STAND), (0.18, m), (0.72, m), (1.0, F_STAND)])
@@ -908,7 +908,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "rage" => {
-            // Weasel War Dance xù lông đuôi giận dỗi siêu cưng
+            // Adorable grumpy Weasel War Dance with bottle-brush puffed tail
             let mut p = war_hop(t * 1.5, 0.26);
             p.open = 0.9; p.ear = 0.8; p.blush = 0.9;
             p
@@ -958,7 +958,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, F_STAND), (0.25, bn), (0.65, bn), (1.0, F_STAND)])
         }
         "play" => {
-            // Draco Ferret đứng nhòm nhảy vồ trái Golden Snitch bay lượn hình số 8 trên đầu!
+            // Draco Ferret periscoping and leaping to catch a figure-8 flying Golden Snitch overhead!
             let mut p = periscope(t);
             let hop = (a * 2.0).sin().abs();
             let track = (a * 2.0).sin();
@@ -976,7 +976,7 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
         }
         _ => F_STAND,
     };
-    // Khóa gốc đuôi bám sát mông p.p trong mọi động tác (không bao giờ bị đứt đuôi khi lăn/chạy/vươn vai!)
+    // Lock tail root tightly to pelvis p.p across every animation (never detaches during roll/run/stretch!)
     let dx = p.p[0] - p.tail[0][0];
     let dy = p.p[1] - p.tail[0][1];
     let dz = (p.p[2] - 0.08) - p.tail[0][2];
@@ -986,10 +986,10 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
     p
 }
 
-/// Bộ 27 hoạt ảnh 3D sáng tạo riêng 100% cho Hồ Ly Cửu Vĩ (không bê động tác mèo):
-/// - Quạt 9 đuôi xòe mềm mại (`fan: 0.35..1.0`)
-/// - HÓA NGƯỜI tiểu hồ ly tinh áo đỏ tóc trắng-hồng (`morph: 1.0`) trong `sit` (thổi sáo), `purr` (cười tim bay), `meow`, `loading`, `dizzy`
-/// - Chạy lướt bay linh thú, xoay lưng vẩy đuôi, xòe 9 đuôi hình tim, nâng bát lửa, lướt vòng không trung!
+/// 100% original 27-animation 3D set for Nine-Tailed Fox / Kitsune (no recycled cat animations):
+/// - Softly fanning 9-tail plume (`fan: 0.35..1.0`)
+/// - HUMAN MORPH into little red-robed white/pink-haired fox spirit (`morph: 1.0`) in `sit` (flute), `purr` (hearts), `meow`, `loading`, `dizzy`
+/// - Spirit hover-dash, back-turn tail swish, heart-shaped 9-tail fan, foxfire bowl levitation, aerial loop!
 pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -1009,7 +1009,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
         morph: 0.0, fan: 0.55,
     };
     let maiden = |eye: f32, open: f32, blush: f32| -> Pose3D {
-        // Biến hình mượt có búp khói trắng: 0..0.14 hóa người, 0.14..0.86 giữ dáng tiểu hồ ly ngồi xếp bằng rõ chân & tay áo rộng, 0.86..1.0 biến lại cáo
+        // Smooth transformation with white smoke puff: 0..0.14 morph to human, 0.14..0.86 cross-legged kitsune pose with clear legs & wide sleeves, 0.86..1.0 revert to fox
         let m_k = sm(0.06, 0.16, t) * (1.0 - sm(0.84, 0.94, t));
         let mut p = K_STAND;
         p.morph = m_k;
@@ -1022,7 +1022,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p.hy = 0.08 * a.sin() * m_k;
             p.hr = 0.06 * a.cos() * m_k;
             p.hp = 0.04;
-            // 2 tay áo rộng tách rõ khỏi thân + 2 chân ngồi xếp bằng có đầu gối & bàn chân ló rõ dưới vạt váy đỏ!
+            // 2 wide sleeves clearly separated from torso + cross-legged seated pose with knees & feet visible beneath the red skirt!
             p.legs = [
                 [lerp3(K_STAND.legs[0][0], [-0.21, 0.64, 0.04], m_k), lerp3(K_STAND.legs[0][1], [-0.22, 0.48, 0.24], m_k)],
                 [lerp3(K_STAND.legs[1][0], [0.21, 0.64, 0.04], m_k), lerp3(K_STAND.legs[1][1], [0.22, 0.48, 0.24], m_k)],
@@ -1056,7 +1056,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
 
     match name {
         "idle" => {
-            // Đứng linh thú thanh thoát, khẽ bồng bềnh & từ từ xòe quạt 9 đuôi theo nhịp thở
+            // Graceful spirit stance, gently floating while slowly fanning the 9 tails with each breath
             let mut p = K_STAND;
             breathe(&mut p, t, 0.012);
             p.fan = 0.45 + 0.55 * bump(0.22, 0.82, t);
@@ -1069,7 +1069,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "walk" => {
-            // Bước kiệu cáo kiêu sa (Fox Prance): chân nhấc cao duyên dáng, đầu giữ vững, 9 đuôi lượn mềm
+            // Proud Fox Prance: high graceful steps, steady head, 9 tails undulating smoothly
             let mut p = K_STAND;
             p.fan = 0.42;
             let phs = [0.0f32, 0.5, 0.5, 0.0];
@@ -1089,7 +1089,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "run" => {
-            // Lướt bay linh thú (Spirit Hover-Dash): bay là là trên không, 4 chân thu gọn, 9 đuôi xòe quạt rực rỡ!
+            // Spirit Hover-Dash: skimming low through the air, 4 paws tucked, 9 tails fanned brilliantly!
             let mut p = K_STAND;
             p.fan = 1.0;
             let hover = (a * 2.0).sin();
@@ -1107,7 +1107,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "sit" => {
-            // HÓA NGƯỜI ngồi xếp bằng thổi sáo ngang (có búp khói biến hình vào/ra + rõ chân & tay áo rộng)
+            // HUMAN MORPH sitting cross-legged playing a transverse flute (with smoke puff in/out + clear legs & wide sleeves)
             let mut p = maiden(1.0, 0.0, 0.65);
             if p.morph > 0.3 {
                 p.hr = 0.10 * a.sin() * p.morph;
@@ -1118,7 +1118,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "purr" => {
-            // HÓA NGƯỜI cười híp mắt, nghiêng đầu hạnh phúc, giơ 2 tay áo + tim hồng bay!
+            // HUMAN MORPH smiling with squinted eyes, tilting head happily, raising both wide sleeves + floating pink hearts!
             let mut p = maiden(2.0, 0.25, 1.0);
             if p.morph > 0.3 {
                 p.hr = 0.16 * a.sin() * p.morph;
@@ -1129,7 +1129,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "meow" => {
-            // Xoay người trong 9 đuôi -> HÓA NGƯỜI cười tươi vẫy tay chào!
+            // Spin inside the 9 tails -> HUMAN MORPH greeting with a bright smile and wave!
             let mut p = maiden(2.0, 0.65 * bump(0.16, 0.84, t), 0.85);
             p.ry = TAU * bump(0.04, 0.22, t);
             if p.morph > 0.3 {
@@ -1139,7 +1139,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "loading" => {
-            // HÓA NGƯỜI ngồi ôm quả đào / cầu linh hồn chờ đợi
+            // HUMAN MORPH seated holding a peach / spirit orb while waiting
             let mut p = maiden(2.0, 0.0, 0.60);
             if p.morph > 0.3 {
                 p.legs[0][1] = lerp3(p.legs[0][1], [-0.10, 0.54 + 0.03 * (a * 2.0).sin(), 0.30], p.morph);
@@ -1148,7 +1148,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "dizzy" => {
-            // HÓA NGƯỜI choáng váng, ôm cốc trà lắc lư + hoa mắt
+            // HUMAN MORPH dizzy, swaying while clutching a teacup + spinning stars
             let mut p = maiden(3.0, 0.45, 0.55);
             if p.morph > 0.3 {
                 p.rz = 0.22 * (a * 3.0).sin() * p.morph;
@@ -1158,7 +1158,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Nhún người vung chân phải phóng tia lửa hồ ly + bung quạt 9 đuôi!
+            // Dip and swipe right paw launching foxfire sparks + flaring 9 tails!
             let mut up = K_STAND;
             up.fan = 1.0; up.lift = 0.10; up.rz = -0.10; up.hr = -0.14;
             up.legs[1][1] = [0.28, 0.82, 0.48];
@@ -1168,7 +1168,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, K_STAND), (0.28, up), (0.50, cast), (0.74, cast), (1.0, K_STAND)])
         }
         "right" => {
-            // Xoay lưng 180° tinh nghịch vẩy quạt 9 đuôi quét điểm click rồi quay lại (y hệt bản gốc!)
+            // Playful 180° back-turn swishing the 9-tail fan across the click point then turning back (faithful to reference!)
             let mut p = K_STAND;
             let spin = bump(0.14, 0.86, t);
             p.ry = PI * spin;
@@ -1179,7 +1179,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" => {
-            // Nhảy bật lên tụ lửa hồ ly đập 2 chân trước kèm 9 đuôi bung cực đại
+            // Leap up gathering foxfire and slamming both front paws down with full 9-tail flare
             let mut air = fox_sit();
             air.fan = 1.0; air.lift = 0.26; air.rx = -0.14; air.open = 0.55; air.shadow = 0.6;
             air.legs[0][1] = [-0.24, 0.84, 0.46]; air.legs[1][1] = [0.24, 0.84, 0.46];
@@ -1188,7 +1188,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, K_STAND), (0.34, air), (0.56, hit), (0.76, hit), (1.0, K_STAND)])
         }
         "double" => {
-            // Quay lưng xòe trọn 9 đuôi tạo hình trái tim hồng khổng lồ rồi bật xoay lại (y hệt bản gốc!)
+            // Turn around and spread all 9 tails into a giant pink heart before spinning back (faithful to reference!)
             let mut p = K_STAND;
             let k = bump(0.14, 0.86, t);
             p.ry = PI * k;
@@ -1200,7 +1200,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hold" => {
-            // Ngồi thẳng 2 chân trước nâng chiếc bát lửa hồ ly đỏ-vàng niệm chú (y hệt bản gốc!)
+            // Sit upright raising a glowing red-gold foxfire bowl with both front paws while chanting (faithful to reference!)
             let mut p = fox_sit();
             p.fan = 0.85;
             p.eye = 1.0; p.hp = 0.12;
@@ -1210,7 +1210,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "drag" | "file" => {
-            // Ngồi giữa quạt 9 đuôi xòe rộng, ôm cuộn chỉ / chiếu chỉ đỏ lắc nhẹ duyên dáng
+            // Seated amid wide-fanned 9 tails, cradling a red scroll/decree with a graceful sway
             let mut p = fox_sit();
             p.fan = 1.0;
             p.hr = 0.12 * a.sin();
@@ -1220,14 +1220,14 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Hồ Ly: Lơ lửng giữa vòng lửa hồ ly song sắc đỏ-xanh, 9 đuôi bung trọn 100% xoay uy nghiêm!
+            // Kitsune: Levitating inside a dual red-blue foxfire ring, 9 tails fully flared 100% spinning majestically!
             let mut p = K_STAND;
             p.fan = 1.0; p.eye = 2.0; p.blush = 0.85;
             p.lift = 0.34 + 0.06 * a.sin(); p.ry = a; p.rz = 0.08 * a.sin(); p.shadow = 0.70;
             p
         }
         "hop" => {
-            // Nhảy bay giữa vòng tròn 6 ngọn lửa hồ ly đỏ-xanh (y hệt bản gốc!)
+            // Soaring leap through a ring of 6 red-and-blue foxfire flames (faithful to reference!)
             let mut p = K_STAND;
             let k = bump(0.12, 0.88, t);
             p.fan = 1.0; p.lift = 0.42 * k; p.shadow = 1.0 - 0.48 * k;
@@ -1238,7 +1238,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "rage" => {
-            // Nổi giận linh thú: 9 đuôi dựng phồng cực đại, mắt sắc, phun lửa hồ ly đỏ & xanh!
+            // Spirit rage: 9 tails bristling at max puff, sharp eyes, breathing red & blue foxfire!
             let mut p = fox_sit();
             p.fan = 1.0; p.grump = 1.2; p.open = 0.85; p.ear = 0.95; p.blush = 0.85;
             p.lift = 0.12 + 0.04 * (a * 6.0).sin().abs();
@@ -1247,7 +1247,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "chase" => {
-            // Lướt bay xoay vòng trên không trung như tiên hồ ly duỗi dài (y hệt bản gốc!)
+            // Aerial spinning glide outstretched like a celestial fox spirit (faithful to reference!)
             let mut p = K_STAND;
             p.fan = 1.0; p.lift = 0.32 + 0.06 * (a * 2.0).sin(); p.shadow = 0.50;
             p.ry = a; p.rz = 0.28; p.rx = 0.18; p.hy = 0.45;
@@ -1256,20 +1256,20 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "skid" => {
-            // Trượt phanh nghiêng thân duyên dáng, 9 đuôi văng ngang giữ thăng bằng
+            // Graceful leaning brake skid, 9 tails sweeping sideways for balance
             let mut s = K_STAND;
             s.fan = 1.0; s.rx = -0.20; s.rz = 0.22; s.p[1] -= 0.12; s.c[2] -= 0.08; s.ear = -0.4; s.open = 0.30;
             for l in &mut s.legs { l[1][2] += 0.28; }
             keys(t, &[(0.0, s), (0.58, s), (1.0, K_STAND)])
         }
         "bump" => {
-            // Giật lùi xòe bung 9 đuôi che thân, hoa mắt sao vàng
+            // Recoil backward flaring 9 tails defensively, dizzy gold stars
             let mut b = fox_sit();
             b.fan = 1.0; b.c[2] -= 0.12; b.h[2] -= 0.14; b.eye = 3.0; b.open = 0.55; b.hp = -0.18;
             keys(t, &[(0.0, K_STAND), (0.25, b), (0.72, b), (1.0, K_STAND)])
         }
         "hand" => {
-            // Ngồi nghiêng duyên dáng đưa 1 chân chỉ + vẫy đuôi nhẹ
+            // Sit tilted gracefully extending one paw to point + gentle tail wave
             let mut p = fox_sit();
             p.fan = 0.65;
             p.legs[1][1] = [0.22, 0.46 + 0.06 * (a * 2.0).sin(), 0.56];
@@ -1278,7 +1278,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "no" => {
-            // Ngồi khoanh chân lắc đầu phụng phịu chau mày
+            // Sit cross-legged shaking head with a pouting frown
             let mut p = fox_sit();
             p.fan = 0.72; p.hy = 0.48 * (a * 2.0).sin(); p.grump = 0.95; p.ear = 0.55;
             wag(&mut p, 0.16, t, 2.0);
@@ -1291,7 +1291,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, fox_sit()), (0.6, l), (1.0, l)])
         }
         "sleep" => {
-            // Cuộn tròn ngủ say với quạt 9 đuôi ôm sau lưng làm chiếc gối lông khổng lồ!
+            // Curled up fast asleep using the fanned 9 tails as a giant fluffy pillow behind the back!
             let mut p = K_STAND;
             p.fan = 1.0; p.eye = 1.0; p.blush = 0.65;
             p.p = [0.0, 0.22, -0.18]; p.c = [0.0, 0.24, 0.14]; p.h = [0.05, 0.38, 0.32];
@@ -1302,13 +1302,13 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "wake" => {
-            // Bung mạnh 9 đuôi vươn vai ngẩng đầu dậy
+            // Flare all 9 tails wide in a big wake-up stretch and head lift
             let mut st = K_STAND;
             st.fan = 1.0; st.c[1] = 0.26; st.p[1] = 0.62; st.h = [0.0, 0.54, 0.40]; st.open = 0.85; st.eye = 1.0; st.hp = -0.24;
             keys(t, &[(0.0, fox_sit()), (0.38, st), (0.72, st), (1.0, K_STAND)])
         }
         "play" => {
-            // Điệu múa Hồ Ly tung hứng 3 ngọn lửa hồ ly đỏ-xanh, xoay nhún nhẹ, 9 đuôi xòe lượn sóng!
+            // Kitsune dance juggling 3 red-blue foxfire flames, bobbing and spinning lightly with rippling 9 tails!
             let mut p = fox_sit();
             p.fan = 1.0;
             let hop = (a * 2.0).sin().abs();
@@ -1324,9 +1324,9 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh 3D bơi lượn dành riêng cho Cá Đuối Manta:
-/// - 2 cánh vỗ sóng hình sin 3D + đuôi roi dài uốn lò xo
-/// - Giữ trọn đặc trưng BÉ MÈO NÂU 3D NẰM TRÊN ĐẦU (`morph = 1.0`) trong `sit`, `lie`, `sleep`, `wake`, `purr`, `chase`, `file`, `play`!
+/// Dedicated 27-animation 3D swimming set for Manta Ray:
+/// - Sinusoidal 3D flapping wings + spring-rippling long whip tail
+/// - Preserves the signature 3D BROWN KITTY ON ITS BACK (`morph = 1.0`) in `sit`, `lie`, `sleep`, `wake`, `purr`, `chase`, `file`, `play`!
 pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -1380,7 +1380,7 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "sit" => {
-            // Bé mèo nâu RƠI TỪ TRÊN TRỜI XUỐNG ĐẦU CÁ ĐUỐI -> nảy nhẹ -> Manta nhún xẹp đón lấy rồi cả hai thư giãn!
+            // Brown kitty DROPS FROM ABOVE ONTO MANTA'S HEAD -> gentle bounce -> Manta dips to catch it and both relax!
             let drop_u = (t / 0.24).clamp(0.0, 1.0);
             let bounce = if t > 0.24 && t < 0.36 { ((t - 0.24) / 0.12 * PI).sin() * 0.14 } else { 0.0 };
             let squish = bump(0.20, 0.34, t);
@@ -1405,7 +1405,7 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "wake" => {
-            // Manta giật mình ngáp tròn miệng bật cánh -> HẤT BÉ MÈO NÂU NHẢY VỌT LÊN TRỜI VÀ RỜI ĐI (đúng y bản gốc!)
+            // Manta startles with a wide yawn and wing flap -> LAUNCHES THE BROWN KITTY SKYWARD AND AWAY (faithful to reference!)
             let mut p = make_manta(a, 0.18, 1.0, 0.14, true);
             let launch = sm(0.32, 0.88, t);
             p.fan = launch * 1.15;
@@ -1439,7 +1439,7 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Manta: Lượn vòng xoắn đại dương nghiêng cánh cực đã cùng bé mèo cưỡi lưng & đàn cá nhảy!
+            // Manta: Banking ocean spiral glide with the kitty riding on its back & leaping fish!
             let mut p = make_manta(a, 0.22, 2.0, 0.28, true);
             p.ry = a;
             p.rz = 0.36 * a.sin();
@@ -1455,7 +1455,7 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Manta chở bé mèo nâu bơi nhún nhảy đuổi đàn cá nhỏ & bong bóng!
+            // Manta carrying the brown kitty bobbing and chasing tiny fish & bubbles!
             let mut p = make_manta(a, 0.20, 2.0, 0.20, true);
             let h = (a * 2.0).sin().abs();
             p.lift += 0.18 * h;
@@ -1464,7 +1464,7 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "purr" => {
-            // Bé mèo nâu RƠI NHẢY TỪ TRÊN XUỐNG ĐẦU MANTA -> hạ cánh êm ái -> cả hai cười híp mắt tim bay!
+            // Brown kitty DROPS ONTO MANTA'S HEAD -> soft landing -> both squint happily with floating hearts!
             let drop_u = (t / 0.25).clamp(0.0, 1.0);
             let bounce = if t > 0.25 && t < 0.38 { ((t - 0.25) / 0.13 * PI).sin() * 0.15 } else { 0.0 };
             let squish = bump(0.21, 0.35, t);
@@ -1504,7 +1504,7 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "chase" => {
-            // Bé mèo nâu cưỡi lưng Manta xoay vòng đuổi đàn cá cam & xanh!
+            // Brown kitty riding on Manta's back spinning in circles chasing orange & blue fish!
             let mut p = make_manta(a, 0.20, 2.0, 0.22, true);
             p.ry = a; p.rz = 0.20;
             p
@@ -1526,7 +1526,7 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "file" => {
-            // Bé mèo nâu ôm tờ giấy nằm trên lưng Manta chở đi!
+            // Brown kitty clutching a document sheet while riding on Manta's back!
             let mut p = make_manta(a, 0.14, 2.0, 0.18, true);
             p.rx = 0.12; p.rz = 0.06 * (a * 2.0).sin();
             p
@@ -1544,7 +1544,7 @@ pub fn skin_rig_key(skin: f32) -> u8 {
     ((skin + 0.5) as i32).clamp(0, 15) as u8
 }
 
-/// Đánh giá dáng 3D đúng theo mã skin GPU (0..12), trong đó mỗi loài có bộ động tác & tuyệt chiêu cuộn chuột riêng biệt!
+/// Evaluates the 3D pose for GPU skin ID (0..12), giving each species its own animations & signature scroll-wheel trick!
 pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
     let sk = (skin + 0.5) as i32;
     if matches!(name, "nod" | "double_right" | "right_drag" | "hroll" | "corner") {
@@ -1552,7 +1552,7 @@ pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
     }
     match sk {
         1 if name == "roll" => {
-            // Mèo Cam (1 Braincell): Cuộn tròn bụng béo lộn nhào 360° liên tục đuổi theo 3 con cá vàng xoay vòng (khớp trực tiếp chiều lăn chuột)!
+            // Orange Cat (1 Braincell): Curled chubby belly somersaulting continuously 360° chasing 3 orbiting goldfish (matches scroll direction)!
             let t = t.clamp(0.0, 1.0);
             let a = t * TAU;
             let mut p = STAND;
@@ -1576,7 +1576,7 @@ pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
             p
         }
         2 if name == "roll" => {
-            // Chinese Tom: Khinh công trực thăng nón lá + thiền bay xoay vòng 360° trên vòng Bát Quái phát sáng!
+            // Chinese Tom: Bamboo-hat helicopter kung-fu + 360° levitating meditation spin above a glowing Bagua ring!
             let t = t.clamp(0.0, 1.0);
             let a = t * TAU;
             let mut p = sit_pose();
@@ -1601,12 +1601,12 @@ pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// 5 động tác tương tác chuột mới (có nhân quả trực tiếp theo thao tác chuột thật) cho toàn bộ các loài 3D GPU:
-/// - `nod`: lắc chuột lên-xuống -> gật đầu hào hứng "YES!"
-/// - `double_right`: nháy đúp chuột phải -> 2 nhịp tương tác nhanh dứt khoát tại điểm click
-/// - `right_drag`: giữ & kéo chuột phải -> ghì người trụ chân kéo ngược dây neo căng
-/// - `hroll`: cuộn ngang / vuốt 2 ngón ngang -> lăn ngang / xoay 360° liên tục theo hướng cuộn
-/// - `corner`: rúc chuột vào góc màn hình -> thu người thò đầu ló ra ngó nghiêng "?"
+/// 5 new mouse-driven interactive animations (direct cause-and-effect from real mouse input) for all 3D GPU species:
+/// - `nod`: vertical mouse shake -> enthusiastic nodding 'YES!'
+/// - `double_right`: rapid right double-click -> 2 crisp back-to-back taps at the click point
+/// - `right_drag`: hold & drag right button -> brace legs and lean back pulling a taut anchor tether
+/// - `hroll`: horizontal scroll / 2-finger swipe -> continuous 360° lateral roll/spin matching scroll direction
+/// - `corner`: cursor tucked into a screen corner -> curl up and peek curiously left-right with '?'
 fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -1622,55 +1622,55 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
             p.blush = p.blush.max(0.88);
             match sk {
                 12 => {
-                    // Cinnamoroll: đôi tai cánh dài nảy lên xuống theo từng nhịp gật đầu siêu đáng yêu!
+                    // Cinnamoroll: long wing-ears bounce up and down with every adorable nod!
                     p.fan = 0.22 + 0.42 * nod;
                     p.hr = 0.08 * nod;
                 }
                 11 => {
-                    // Gojo Cat: gật đầu tự tin hé Lục Nhãn + lắc nhẹ lưỡi dao!
+                    // Gojo Cat: confident nod peeking Six Eyes + subtle kitchen-knife wiggle!
                     p.fan = 0.55 * bounce;
                     p.ear = 0.28 * nod;
                 }
                 6 => {
-                    // Capybara: gật đầu zen điềm tĩnh giữ quả quýt thăng bằng trên đầu!
+                    // Capybara: zen calm nod keeping the tangerine balanced on its head!
                     p.hp = 0.24 * nod;
                     p.rx = 0.08 * nod;
                     p.eye = 1.0;
                 }
                 7 => {
-                    // Corgi: nảy người gật gù vểnh tai hớn hở!
+                    // Corgi: bouncy nod perking its ears excitedly!
                     p.lift += 0.04 * bounce;
                     p.ear = 0.45 * bounce;
                 }
                 8 => {
-                    // Bunny: đôi tai dài gật gù theo nhịp!
+                    // Bunny: long lop ears bobbing in rhythm with the nod!
                     p.ear = 0.65 * nod;
                     p.lift += 0.04 * bounce;
                 }
                 9 => {
-                    // Red Panda: gật đầu + vung 2 chân trước ủng hộ!
+                    // Red Panda: nodding + waving both front paws in encouragement!
                     p.legs[0][1][1] += 0.10 * bounce;
                     p.legs[1][1][1] += 0.10 * bounce;
                 }
                 10 => {
-                    // Axolotl: nổi bồng bềnh gật đầu rung mang hồng!
+                    // Axolotl: bobbing afloat nodding and fluttering its pink gills!
                     p.lift += 0.05 + 0.04 * nod;
                     p.ear = 0.35 * nod;
                 }
                 3 => {
-                    // Draco Ferret: thân dẻo nhún gật lém lỉnh!
+                    // Draco Ferret: supple noodle body bobbing in a cheeky nod!
                     p.hp = 0.36 * nod;
                     p.c[1] += 0.04 * bounce;
                 }
                 _ => {
-                    // Gấu / Cam / Tom: gật đầu rõ nhịp kèm vẫy đuôi vui vẻ!
+                    // Black Cat / Orange Cat / Tom: crisp rhythmic nod with a happy tail wag!
                     p.hr = 0.06 * nod;
                 }
             }
             p
         }
         "double_right" => {
-            // 2 nhịp tương tác chuột phải nối tiếp dứt khoát tại đúng điểm vừa click đúp!
+            // 2 crisp consecutive right-click reactions right at the double-clicked point!
             let t2 = (t * 2.0).fract();
             let beat2 = bump(0.46, 0.96, t);
             let mut p = eval_skin_clip(skin, "right", t2);
@@ -1678,12 +1678,12 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
             p.blush = p.blush.max(0.95);
             match sk {
                 12 => {
-                    // Cinnamoroll: đập tai phải 2 nhịp liên hoàn "BỘP-BỘP!" kèm nhún bật vui!
+                    // Cinnamoroll: double right-ear 'BOP-BOP!' combo with a happy bounce!
                     p.lift += 0.04 * beat2;
                     p.eye = 2.0;
                 }
                 11 => {
-                    // Gojo Cat: xoay cổ tay vẩy dao 360° hai vòng liên tiếp + hé Lục Nhãn ở nhịp 2!
+                    // Gojo Cat: double consecutive 360° wrist knife spins + Six Eyes peek on beat 2!
                     p.fan = p.fan.max(0.75 * beat2);
                 }
                 _ => {
@@ -1694,7 +1694,7 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
             p
         }
         "right_drag" => {
-            // Giữ & kéo chuột phải: ghì người ngả về sau trụ chân kéo căng dây neo chuột phải!
+            // Hold & drag right button: lean back and plant feet pulling the right-drag anchor tether taut!
             let tug = (a * 2.0).sin();
             let mut p = eval_skin_clip(skin, "idle", 0.0);
             p.rx -= 0.24 + 0.06 * tug;
@@ -1710,13 +1710,13 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
             p.legs[1][1][1] += 0.06 - 0.04 * tug;
             match sk {
                 12 => {
-                    // Cinnamoroll: KHÔNG đụng `grump` (vì là tai trái) — dang tai cánh quạt ngược ghì dây neo!
+                    // Cinnamoroll: DO NOT touch `grump` (that drives the left ear) — flare wing-ears backward bracing the tether!
                     p.fan = 0.48 + 0.22 * tug;
                     p.lift = 0.14 + 0.03 * tug.abs();
                     p.blush = 1.0;
                 }
                 11 => {
-                    // Gojo Cat: trụ thế kê dao giữ căng dây neo + hé kính Lục Nhãn!
+                    // Gojo Cat: braced stance holding the knife against the taut tether + peeking Six Eyes!
                     p.ear = 0.72 + 0.16 * tug;
                     p.grump = 0.70;
                     p.fan = 0.45;
@@ -1733,11 +1733,11 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
             p
         }
         "hroll" => {
-            // Cuộn ngang / vuốt 2 ngón ngang: xoay/lăn ngang 360° liên tục đúng hướng cuộn (khác trục với cuộn dọc `roll`)!
+            // Horizontal scroll / 2-finger horizontal swipe: continuous 360° lateral spin/roll matching scroll direction (orthogonal to vertical `roll`)!
             let mut p = eval_skin_clip(skin, "idle", 0.0);
             match sk {
                 12 => {
-                    // Cinnamoroll: cuộn dọc là barrel-roll (`rz`), nên cuộn ngang là xoay trực thăng tai cánh 360° (`ry`)!
+                    // Cinnamoroll: vertical scroll is barrel-roll (`rz`), so horizontal scroll is a 360° wing-ear helicopter spin (`ry`)!
                     p.ry = a;
                     p.rx = 0.10;
                     p.lift = 0.22 + 0.025 * (a * 2.0).sin();
@@ -1747,7 +1747,7 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
                     p.shadow = 0.58;
                 }
                 11 => {
-                    // Gojo Cat: cuộn dọc tách đôi xoay `ry`, cuộn ngang lộn bánh xe Vô Hạn 360° (`rz`) + Lục Nhãn rực sáng!
+                    // Gojo Cat: vertical scroll splits Go/Jo spinning `ry`, horizontal scroll does a 360° Infinity cartwheel (`rz`) + glowing Six Eyes!
                     p.rz = a;
                     p.piv = 0.54;
                     p.lift = 0.16 + 0.025 * (a * 2.0).sin();
@@ -1756,7 +1756,7 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
                     p.shadow = 0.62;
                 }
                 3 => {
-                    // Draco Ferret: thân dài lốc xoáy ngang 360° (`ry`) gọn trong khung không bao giờ chạm biên!
+                    // Draco Ferret: long body spins in a tight 360° horizontal tornado (`ry`) staying cleanly inside the frame!
                     p.ry = a;
                     p.piv = 0.56;
                     p.lift = 0.16 + 0.025 * (a * 2.0).sin();
@@ -1771,7 +1771,7 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
                     p.shadow = 0.65;
                 }
                 _ => {
-                    // Các loài còn lại (Gấu, Cam, Tom, Capybara, Corgi, Bunny, Red Panda, Axolotl): lăn tròn ngang 360° (`rz`) siêu vui mắt!
+                    // Remaining species (Black Cat, Orange Cat, Tom, Capybara, Corgi, Bunny, Red Panda, Axolotl): fun 360° sideways barrel roll (`rz`)!
                     p.rz = a;
                     p.piv = 0.56;
                     p.lift = 0.16 + 0.025 * (a * 2.0).sin();
@@ -1783,7 +1783,7 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
             p
         }
         "corner" => {
-            // Rúc vào góc màn hình: ngồi gọn thu người, thò đầu nghiêng ngó trái-phải tò mò "?"!
+            // Tucked in a screen corner: sit compactly and tilt head peeking curiously left-right with '?'!
             let mut p = eval_skin_clip(skin, "sit", t);
             p.lift = (p.lift - 0.03).max(-0.02) + 0.015 * a.sin();
             p.rx += 0.12;
@@ -1792,12 +1792,12 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
             p.blush = p.blush.max(0.85);
             match sk {
                 11 => {
-                    // Gojo Cat: hạ nhẹ kính râm ngó nghiêng từ góc màn hình!
+                    // Gojo Cat: lower sunglasses slightly peeking out from the screen corner!
                     p.fan = 0.52 + 0.15 * a.sin().abs();
                     p.ear = -0.15;
                 }
                 12 => {
-                    // Cinnamoroll (kèm bé Milk trên đầu từ `sit`!): rủ nhẹ đôi tai thò đầu ngó ra!
+                    // Cinnamoroll (with Baby Milk riding on head from `sit`!): droop ears gently while peeking out!
                     p.fan = -0.16 + 0.14 * a.sin().abs();
                 }
                 _ => {}
@@ -1808,7 +1808,7 @@ fn eval_extra_clip(sk: i32, skin: f32, name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh riêng cho Capybara (chuột lang nước béo tròn chill đội quả quýt lò xo trên đầu).
+/// Dedicated 27-animation set for Capybara (chubby chill capybara balancing a spring-physics tangerine on its head).
 pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -1856,7 +1856,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p.legs[i][1][2] += sw * amp;
             p.legs[i][1][1] += lv * lift_h;
         }
-        // Dáng đi lạch bạch béo tròn cực thư thái, quả quýt trên đầu nảy nhẹ theo nhịp bước
+        // Ultra-relaxed chubby waddle, tangerine bouncing softly on its head with each step
         p.rz = 0.095 * a.sin();
         let b = (a * 2.0).sin().abs();
         p.c[1] += b * if fast { 0.055 } else { 0.028 };
@@ -1880,11 +1880,11 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
         "walk" => waddle(0.18, 0.075, false),
         "run" => waddle(0.28, 0.115, true),
         "sit" => {
-            // Ngồi thiền ngâm suối nước nóng siêu zen + quả quýt thăng bằng hoàn hảo
+            // Ultra-zen hot-spring meditation sit + perfectly balanced tangerine
             let mut p = sit();
             let br = a.sin();
             p.c[1] += 0.018 * br; p.h[1] += 0.014 * br;
-            p.eye = 1.0; p.blush = 0.75; p.morph = 1.0; // morph=1.0 hiện hơi ấm suối nước nóng
+            p.eye = 1.0; p.blush = 0.75; p.morph = 1.0; // morph=1.0 enables rising hot-spring steam
             p
         }
         "lie" => { let mut p = mix(&stand(), &lie(), quintic(t)); p.blink = sm(0.55, 0.95, t); p }
@@ -1901,19 +1901,19 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Tung hứng quả quýt 3D trên đỉnh đầu bằng những cú hất mũi siêu cute!
+            // Juggling the 3D tangerine on top of its head with adorable nose boops!
             let mut p = sit();
             let bounce = (a * 2.0).sin().abs();
             let nudge = bump(0.0, 0.16, (t * 2.0) % 1.0);
             p.hp = -0.22 * nudge + 0.06 * bounce;
             p.h[1] += 0.06 * nudge;
-            p.fan = 0.92 * bounce; // Quả quýt 3D nảy cao tít trên đầu rồi rơi đúng đỉnh đầu!
+            p.fan = 0.92 * bounce; // 3D tangerine bounces high above the head then lands right back on top!
             p.eye = 2.0; p.blush = 0.85; p.open = 0.25 * nudge;
             p.legs[0][1][1] += 0.12 * bounce; p.legs[1][1][1] += 0.12 * bounce;
             p
         }
         "left" => {
-            // Click trái: Cúi đầu húc nhẹ nảy quả quýt trên đầu lên rồi đỡ lại cực chill!
+            // Left-click: gentle headbutt popping the tangerine up and catching it super chill!
             let mut p = stand();
             let k = bump(0.10, 0.80, t);
             p.rx = 0.18 * k; p.hp = 0.32 * k;
@@ -1923,7 +1923,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "right" => {
-            // Click phải: Ngáp thư giãn nghiêng đầu vẩy tai siêu vô tri (kèm khói onsen nhẹ!)
+            // Right-click: relaxed deadpan yawn tilting head and flicking ears (with light onsen steam!)
             let mut p = stand();
             let k = bump(0.10, 0.86, t);
             p.hr = 0.26 * k; p.hp = -0.14 * k;
@@ -1932,7 +1932,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" | "double" => {
-            // Double-click: Nhảy bật tung quả quýt lên thật cao rồi đỡ gọn bằng đầu!
+            // Double-click: hop up tossing the tangerine super high and catching it cleanly on its head!
             let mut p = stand();
             let k = bump(0.10, 0.86, t);
             p.lift = 0.28 * bump(0.08, 0.58, t);
@@ -1947,7 +1947,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "drag" | "file" => {
-            // Capybara ôm chặt tài liệu / quả quýt bằng 2 chân trước, 2 chân sau lạch bạch bước tới!
+            // Capybara hugs the document / tangerine tightly with both front paws, waddling forward on hind legs!
             let mut p = stand();
             p.p = [0.0, 0.42, -0.44]; p.c = [0.0, 0.38, 0.02]; p.h = [0.0, 0.64, 0.24];
             p.hp = 0.14; p.hr = 0.08 * a.sin(); p.fan = 0.10 * (a * 2.0).sin().abs();
@@ -1961,7 +1961,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Capybara: Ngâm bồn gỗ suối nước nóng Onsen XOÁY NƯỚC XOAY VÒNG 360° (ry = a) siêu chill + 2 quả quýt trôi xoay quanh!
+            // Capybara: Soaking in a wooden Onsen hot-spring tub with a 360° SWIRLING VORTEX (ry = a) super chill + 2 orbiting tangerines!
             let mut p = sit();
             p.c[1] -= 0.12; p.p[1] -= 0.10; p.h[1] -= 0.10;
             p.lift = 0.05 + 0.03 * (a * 2.0).sin();
@@ -1990,7 +1990,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "rage" => {
-            // Bị chọc điên vẫn giữ thần thái vô tri, chỉ phồng má và hơi rùng mình!
+            // Even when provoked, keeps its deadpan zen face — only puffs cheeks and shivers slightly!
             let mut p = stand();
             let k = bump(0.08, 0.90, t);
             p.r[0] += 0.055 * k; p.r[1] += 0.055 * k;
@@ -2029,7 +2029,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh riêng cho Corgi (chân ngắn, mông bánh mì lắc dẻo, lưỡi hồng hớn hở, ngủ nằm sấp sploot).
+/// Dedicated 27-animation set for Corgi (stubby legs, wiggly loaf butt, happy pink tongue, belly-flat sploot sleep).
 pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -2059,7 +2059,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
         p.fan = 0.85; p.blush = 0.6;
         p
     };
-    // Dáng nằm sấp SPLOOT thương hiệu của Corgi: 2 chân sau duỗi thẳng tắp về phía sau mông bánh mì!
+    // Signature Corgi SPLOOT lie-down: both hind legs stretched straight back behind the loaf butt!
     let sploot = || -> Pose3D {
         let mut p = stand();
         p.p = [0.0, 0.22, -0.34]; p.c = [0.0, 0.24, 0.22]; p.r = [0.295, 0.275]; p.h = [0.0, 0.48, 0.48];
@@ -2078,7 +2078,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p.legs[i][1][2] += sw * amp;
             p.legs[i][1][1] += lv * lift_h;
         }
-        // ĐẶC SẢN CORGI: mông bánh mì lắc mạnh sang 2 bên + lưỡi hồng hớn hở vẫy theo nhịp chạy!
+        // CORGI SIGNATURE: vigorous side-to-side loaf-butt wiggle + happy pink tongue wagging while running!
         let wiggle = a.sin();
         p.p[0] = wiggle * if fast { 0.13 } else { 0.10 };
         p.rz = -wiggle * if fast { 0.11 } else { 0.085 };
@@ -2088,7 +2088,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
         p.p[1] += b * if fast { 0.075 } else { 0.035 };
         p.h[1] += b * if fast { 0.045 } else { 0.020 };
         p.ear = 0.24 * b;
-        p.fan = 1.0; // thè lưỡi hớn hở khi chạy
+        p.fan = 1.0; // happy panting tongue out while running
         if fast { p.lift = 0.09 * b; p.rx = 0.07; }
         p
     };
@@ -2097,7 +2097,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             let mut p = stand();
             let pant = (a * 3.0).sin();
             p.c[1] += 0.016 * pant; p.h[1] += 0.012 * pant;
-            p.fan = 0.78 + 0.18 * pant; // thở hổn hển thè lưỡi dễ thương
+            p.fan = 0.78 + 0.18 * pant; // cute panting with tongue out
             let wag = (a * 4.0).sin();
             p.p[0] = 0.035 * wag;
             for pt in &mut p.tail { pt[0] += 0.08 * wag; }
@@ -2122,7 +2122,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "wake" => {
-            // Vươn vai kiểu chó play-bow (mông chổng cao, ngực hạ thấp duỗi 2 chân trước!)
+            // Doggy play-bow wake-up stretch (butt high up, chest low, both front legs stretched forward!)
             let mut p = stand();
             let bow = bump(0.18, 0.72, t);
             p.c[1] -= 0.16 * bow; p.h[1] -= 0.18 * bow; p.p[1] += 0.12 * bow;
@@ -2131,7 +2131,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Hào hứng vờn bóng tennis nảy tưng tưng: cúi play-bow + nhảy vồ + lắc mông tít mù!
+            // Excitedly chasing a bouncing tennis ball: play-bow + pounce + frantic butt wiggle!
             let mut p = stand();
             let hop = (a * 2.0).sin().abs();
             let sway = (a * 2.0).sin();
@@ -2141,7 +2141,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Click trái: Giơ chân trước đập boop hớn hở + thè lưỡi cười tít mắt!
+            // Left-click: enthusiastic front-paw boop + happy squinting smile with tongue out!
             let mut p = stand();
             let k = bump(0.10, 0.80, t);
             p.rx = 0.18 * k; p.hp = 0.16 * k;
@@ -2151,7 +2151,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "right" => {
-            // Click phải: LẮC MÔNG BÁNH MÌ ĐỘC QUYỀN CORGI (quay nhẹ hông + rung mông trái tim cực dẻo)!
+            // Right-click: EXCLUSIVE CORGI LOAF-BUTT WIGGLE (slight hip turn + ultra-wiggly heart butt)!
             let mut p = stand();
             let k = bump(0.06, 0.88, t);
             let wag = (a * 4.0).sin();
@@ -2163,7 +2163,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" | "double" => {
-            // Double-click: Cú nhảy Zoomie cực cao + sủa vui lè lưỡi!
+            // Double-click: sky-high Zoomie leap + happy bark with tongue out!
             let mut p = stand();
             let k = bump(0.08, 0.86, t);
             p.lift = 0.38 * bump(0.06, 0.62, t);
@@ -2174,14 +2174,14 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hold" => {
-            // Tư thế play-bow rình vồ bóng cực đặc trưng của chó Corgi!
+            // Iconic Corgi play-bow stance ready to pounce!
             let mut p = stand();
             p.c[1] -= 0.14; p.h[1] -= 0.14; p.p[1] += 0.10;
             p.p[0] = 0.12 * (a * 3.0).sin(); p.fan = 1.0; p.ear = 0.25;
             p
         }
         "drag" | "file" => {
-            // Corgi kéo khúc xương / tha tờ tài liệu bằng 2 chân trước, mông bánh mì lắc hớn hở phía sau!
+            // Corgi tugging a bone / carrying a document with both front paws, loaf butt wagging happily behind!
             let mut p = stand();
             p.p = [0.07 * a.sin(), 0.40, -0.46]; p.c = [0.0, 0.34, 0.04]; p.h = [0.0, 0.62, 0.24];
             p.hp = 0.12; p.hr = 0.09 * a.sin(); p.fan = if name == "file" { 0.0 } else { 0.85 };
@@ -2195,7 +2195,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Corgi: LƯỚT VÁN TRƯỢT XOAY 360° (Kick-Spin ry = a)! Đứng nhún siêu ngầu, ván trượt 3D & mông bánh mì xoay tít cùng chiều lăn chuột!
+            // Corgi: 360° SKATEBOARD KICK-SPIN (ry = a)! Cool crouched stance, 3D skateboard & loaf butt spinning in sync with scroll!
             let mut p = stand();
             let carve = a.sin();
             p.lift = 0.28 + 0.025 * (a * 2.0).sin();
@@ -2214,7 +2214,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "purr" => {
-            // Vui sướng lắc mông bánh mì siêu nhanh + mắt cười ^ ^
+            // Overjoyed turbo loaf-butt wiggle + happy ^ ^ eyes
             let mut p = sit();
             let wag = (a * 5.0).sin();
             p.p[0] = 0.10 * wag; p.rz = 0.10 * wag; p.eye = 2.0; p.blush = 0.95; p.fan = 1.0;
@@ -2263,7 +2263,7 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh riêng cho Thỏ Tai Cụp (Holland Lop Bunny: nhảy bật lò xo, tai cụp bay phấp phới, rửa mặt bằng 2 tay, giậm chân thump).
+/// Dedicated 27-animation set for Lop Bunny (Holland Lop: springy hops, fluttering lop ears, 2-paw face wash, hind-foot thump).
 pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -2290,7 +2290,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
         p.blush = 0.78;
         p
     };
-    // Dáng ngủ "bánh bao thỏ" (bunny loaf): cuộn tròn xoe như cục mochi!
+    // 'Bunny loaf' sleep pose: curled up round like a mochi ball!
     let loaf = || -> Pose3D {
         let mut p = stand();
         p.p = [0.0, 0.28, -0.16]; p.c = [0.0, 0.30, 0.14]; p.r = [0.365, 0.32]; p.h = [0.0, 0.56, 0.34];
@@ -2301,10 +2301,10 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
         p.hp = 0.12; p.blush = 0.75;
         p
     };
-    // ĐẶC SẢN THỎ: nhảy bật lò xo 2 chân đồng bộ (hop-hop) + đôi tai cụp dài bay văng theo quán tính!
+    // BUNNY SIGNATURE: synchronized springy 2-leg hop-hop + long lop ears flying out from inertia!
     let bunny_hop = |height: f32, stretch: f32| -> Pose3D {
         let mut p = stand();
-        // 0..0.18: nén lấy đà; 0.18..0.76: bật bay vòng cung; 0.76..1.0: tiếp đất êm
+        // 0..0.18: crouch anticipation; 0.18..0.76: airborne arc; 0.76..1.0: soft landing
         let air = bump(0.14, 0.80, t);
         let sq = bump(0.0, 0.20, t) + bump(0.76, 1.0, t) * 0.7;
         p.lift = height * air;
@@ -2312,18 +2312,18 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
         p.r[0] += 0.035 * sq - 0.025 * air; p.r[1] += 0.025 * sq - 0.020 * air;
         p.c[2] += stretch * air; p.p[2] -= stretch * 0.8 * air;
         p.rx = if t < 0.48 { -0.22 * air } else { 0.18 * air };
-        // Chân trước vươn tới, chân sau đạp bung ra sau khi ở trên không
+        // Front paws reach forward, hind legs kick out behind while airborne
         p.legs[0][1][2] += 0.26 * air; p.legs[1][1][2] += 0.26 * air;
         p.legs[0][1][1] += 0.12 * air; p.legs[1][1][1] += 0.12 * air;
         p.legs[2][1][2] -= 0.30 * air; p.legs[3][1][2] -= 0.30 * air;
         p.legs[2][1][1] += 0.08 * air; p.legs[3][1][1] += 0.08 * air;
-        // Tai cụp bay phấp phới bật tung ra hai bên khi nhảy và lắc nhẹ khi đáp!
+        // Lop ears flare wide outward during the jump and sway softly on landing!
         p.fan = (air * 0.95 + sq * 0.20).clamp(0.0, 1.0);
         p
     };
     match name {
         "idle" => {
-            // Đứng thở nhẹ + định kỳ giơ 2 tay nhỏ lên rửa mặt siêu dễ thương!
+            // Gentle breathing idle + periodic adorable 2-paw face washing!
             let mut p = stand();
             let wash = bump(0.55, 0.92, t);
             let rub = (t * TAU * 7.0).sin() * wash;
@@ -2360,13 +2360,13 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Nhảy tưng tưng bắt dâu tây & cà rốt mini, tai cụp bay phấp phới!
+            // Bouncing playfully to catch mini strawberries & carrots with fluttering lop ears!
             let mut p = bunny_hop(0.26, 0.09);
             p.hy = 0.36 * (a * 2.0).sin(); p.eye = 2.0; p.blush = 0.9; p.fan = (0.35 + 0.65 * (a * 2.0).sin().abs()).min(1.0);
             p
         }
         "hop" => {
-            // BINKY JUMP: cú nhảy xoắn giữa không trung nổi tiếng của thỏ khi siêu vui!
+            // BINKY JUMP: famous joyful midair twist leap of a super-happy bunny!
             let mut p = bunny_hop(0.46, 0.14);
             let air = bump(0.15, 0.85, t);
             p.ry = 0.65 * (a * 2.0).sin() * air;
@@ -2375,7 +2375,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Click trái: Nhún boop nhẹ + bật bung đôi tai cụp lên cực cute!
+            // Left-click: light bouncy boop + adorable lop-ear pop!
             let mut p = stand();
             let k = bump(0.10, 0.80, t);
             p.rx = 0.18 * k; p.hr = 0.14 * k;
@@ -2385,7 +2385,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "right" => {
-            // Click phải: Cú GIẬM CHÂN SAU "THUMP!" đặc trưng của thỏ + bung đôi tai cụp!
+            // Right-click: signature bunny hind-foot 'THUMP!' + flaring lop ears!
             let mut p = stand();
             let k = bump(0.08, 0.84, t);
             let stomp = bump(0.28, 0.72, t);
@@ -2397,7 +2397,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" | "double" => {
-            // Double-click: Cú nhảy "BINKY JUMP" xoắn người bung đôi tai ngang đặc trưng của thỏ vui sướng!
+            // Double-click: joyful midair twisting 'BINKY JUMP' flaring both ears wide!
             let mut p = bunny_hop(0.42, 0.16);
             let k = bump(0.08, 0.88, t);
             p.rz = 0.38 * (a * 2.0).sin() * k;
@@ -2411,7 +2411,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "drag" | "file" => {
-            // Thỏ Tai Cụp ôm cà rốt / tờ tài liệu bằng 2 tay trước, nhún nhảy lúp xúp đáng yêu!
+            // Lop Bunny hugging a carrot / document with both front paws, hopping along adorably!
             let mut p = stand();
             let hop = (a * 2.0).sin().abs();
             p.p = [0.0, 0.36, -0.34]; p.c = [0.0, 0.42, 0.04]; p.h = [0.0, 0.72, 0.20];
@@ -2425,7 +2425,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Thỏ Tai Cụp: TRỰC THĂNG TAI CỤP! Dang rộng 2 tai dài quay vù vù nâng cả người bay bổng giữa cánh hoa anh đào!
+            // Lop Bunny: LOP-EAR HELICOPTER! Spreads both long ears spinning like rotors lifting off amid cherry blossoms!
             let mut p = sit();
             p.lift = 0.46 + 0.06 * (a * 2.0).sin();
             p.ry = a;
@@ -2446,7 +2446,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "rage" => {
-            // ĐẶC SẢN THỎ GIẬN: Giậm chân sau cái RẦM (bunny thump!) + phồng má!
+            // ANGRY BUNNY SIGNATURE: Heavy hind-foot THUMP! + puffed cheeks!
             let mut p = stand();
             let thump = bump(0.12, 0.38, t) + bump(0.54, 0.80, t);
             p.legs[2][1][1] += 0.26 * bump(0.05, 0.24, t) + 0.26 * bump(0.46, 0.66, t);
@@ -2484,7 +2484,7 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh riêng cho Red Panda (Gấu trúc đỏ đuôi xù sọc cam-nâu + chiêu đứng 2 chân giơ 2 tay lên trời "dọa" siêu cute!).
+/// Dedicated 27-animation set for Red Panda (fluffy orange-brown ringed tail + iconic upright 2-paw 'threat' pose!).
 pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -2517,7 +2517,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
         ];
         p
     };
-    // CHIÊU THƯƠNG HIỆU NGOÀI ĐỜI CỦA RED PANDA: Đứng thẳng tắp trên 2 chân sau, GIƠ CAO 2 TAY LÊN TRỜI "DỌA" (nhưng lại cưng xỉu!)
+    // REAL-LIFE SIGNATURE RED PANDA MOVE: Standing bolt upright on hind legs with BOTH ARMS RAISED HIGH to 'intimidate' (actually unbearably cute!)
     let tpose_threat = || -> Pose3D {
         let mut p = stand();
         p.p = [0.0, 0.42, -0.18]; p.c = [0.0, 0.92, -0.02]; p.r = [0.33, 0.29]; p.h = [0.0, 1.30, 0.08];
@@ -2529,7 +2529,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
         p.blush = 0.85; p.open = 0.65;
         p
     };
-    // Ngủ cuộn tròn lấy chiếc đuôi sọc khổng lồ đắp làm chăn qua mũi!
+    // Curled up asleep using its giant ringed tail wrapped across its nose as a blanket!
     let blanket_sleep = || -> Pose3D {
         let mut p = stand();
         p.p = [0.0, 0.28, -0.22]; p.c = [0.0, 0.30, 0.16]; p.r = [0.34, 0.30]; p.h = [0.06, 0.48, 0.38];
@@ -2596,7 +2596,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Đứng 2 chân vồ bắt lá phong đỏ rơi từ trên cao!
+            // Standing on 2 legs batting at falling red autumn maple leaves!
             let mut p = mix(&sit(), &tpose_threat(), 0.72);
             let reach = (a * 2.0).sin();
             p.legs[0][1][1] += 0.18 * reach.max(0.0);
@@ -2605,7 +2605,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "rage" => {
-            // CHIÊU TỦ ĐỂ ĐỜI: Đứng dựng thẳng 2 chân giơ 2 tay lên trời "dọa" kèm lắc qua lắc lại siêu cưng!
+            // ICONIC MOVE: Standing upright on 2 legs raising both paws to 'intimidate' while swaying adorably!
             let k = sm(0.05, 0.18, t) * (1.0 - sm(0.86, 0.98, t));
             let mut p = mix(&stand(), &tpose_threat(), k);
             p.rz = 0.14 * (a * 4.0).sin() * k;
@@ -2615,14 +2615,14 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "double" | "both" => {
-            // Double-click: Đứng bật lên 2 chân giơ 2 tay dọa RAWR! đầy uy lực + bật nhảy!
+            // Double-click: Pop upright on hind legs raising both paws in a mighty RAWR! + hop!
             let k = bump(0.10, 0.86, t);
             let mut p = mix(&stand(), &tpose_threat(), k * 0.96);
             p.lift = 0.24 * bump(0.12, 0.58, t);
             p
         }
         "left" => {
-            // Click trái: Cào chân trước sắc nét + nghiêng thân tung lá phong!
+            // Left-click: Crisp front-paw swipe + body lean scattering maple leaves!
             let mut p = stand();
             let k = bump(0.10, 0.82, t);
             p.rx = 0.20 * k; p.rz = 0.18 * k;
@@ -2631,7 +2631,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "right" => {
-            // Click phải: Đứng nhổm lên nửa người vẫy tay chào cực đáng yêu!
+            // Right-click: Half-rearing upright with an adorable paw wave!
             let k = bump(0.08, 0.86, t);
             let mut p = mix(&stand(), &tpose_threat(), k * 0.62);
             p.hr = 0.22 * k; p.eye = 2.0; p.blush = 0.94;
@@ -2644,7 +2644,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "drag" | "file" => {
-            // Red Panda đứng hơi chồm tới, 2 chân trước đen ôm chặt tờ tài liệu / lá phong, đuôi sọc vẫy giữ thăng bằng!
+            // Red Panda leaning slightly forward, black front paws hugging the document / maple leaf, ringed tail balancing!
             let mut p = stand();
             p.p = [0.0, 0.42, -0.42]; p.c = [0.0, 0.42, 0.04]; p.h = [0.0, 0.72, 0.22];
             p.hp = 0.14; p.hr = 0.09 * a.sin();
@@ -2663,7 +2663,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // Red Panda cuộn tròn sát người thành quả bóng đuôi sọc lăn nhào tới/lùi LIÊN TỤC 360° (rx = a) giữa lốc lá phong — không giật, không đảo vòng!
+            // Red Panda tucks tightly into a ringed-tail ball rolling forward/backward CONTINUOUSLY 360° (rx = a) in a maple-leaf whirlwind — zero hitch, zero reversal!
             let mut p = stand();
             p.p = [0.0, 0.42, -0.05]; p.c = [0.0, 0.44, 0.06];
             p.r = [0.34, 0.32];
@@ -2672,7 +2672,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
                 [[-0.14, 0.36, 0.10], [-0.12, 0.24, 0.24]], [[0.14, 0.36, 0.10], [0.12, 0.24, 0.24]],
                 [[-0.15, 0.34, -0.08], [-0.14, 0.22, 0.10]], [[0.15, 0.34, -0.08], [0.14, 0.22, 0.10]],
             ];
-            // Đuôi xù 5 khoang sọc quấn ôm sát vòng lưng quả bóng tạo thành cuộn tròn gọn khít!
+            // Fluffy 5-ringed tail wraps snugly along the back forming a compact ball!
             p.tail = [
                 [0.0, 0.42, -0.15], [0.04, 0.54, -0.29], [0.06, 0.68, -0.23],
                 [0.06, 0.76, -0.05], [0.05, 0.75, 0.13], [0.03, 0.66, 0.26], [0.0, 0.54, 0.33],
@@ -2716,7 +2716,7 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh riêng cho Axolotl (kỳ nhông Mexico hồng pastel bơi uốn chữ S trong không khí, mang tua rua rung rinh, ngủ trong bong bóng).
+/// Dedicated 27-animation set for Axolotl (pastel pink Mexican salamander S-swimming in midair, fluttering frilly gills, sleeping in a bubble).
 pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -2760,13 +2760,13 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "sit" => {
-            // Đứng lơ lửng hơi dựng đầu thổi bong bóng xà phòng siêu ngáo!
+            // Hovering upright blowing goofy soap bubbles!
             let mut p = swim(0.04, 1.0, 0.16, 0.0);
             p.rx = -0.18; p.hp = -0.12; p.open = 0.35 * bump(0.25, 0.65, t);
             p
         }
         "lie" | "sleep" => {
-            // Cuộn tròn mềm mại ngủ bồng bềnh bên trong bong bóng nước lớn!
+            // Softly curled up floating asleep inside a giant water bubble!
             let mut p = swim(0.03, 1.0, 0.26, 0.2);
             p.eye = 1.0; p.blush = 0.88; p.rz = 0.16 * a.sin();
             for (i, q) in p.tail.iter_mut().enumerate().skip(1) {
@@ -2782,14 +2782,14 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Bơi lượn nhảy đớp bong bóng phát sáng!
+            // Swimming and darting playfully to chomp glowing bubbles!
             let mut p = swim(0.15, 2.0, 0.30, 0.3);
             let snap = bump(0.20, 0.55, (t * 2.0) % 1.0);
             p.lift += 0.18 * snap; p.hp = -0.26 * snap; p.open = 0.75 * snap; p.eye = 2.0; p.blush = 0.92;
             p
         }
         "left" => {
-            // Click trái: Phồng má phun bong bóng nước "BLUB!" về phía trước!
+            // Left-click: Puff cheeks and blow 'BLUB!' water bubbles forward!
             let mut p = swim(0.10, 1.0, 0.24, 0.15);
             let wind = bump(0.04, 0.34, t);
             let spit = bump(0.28, 0.82, t);
@@ -2799,7 +2799,7 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "right" => {
-            // Click phải: Xòe rộng 6 nhánh mang tua rua hồng + lắc thân chữ S vui vẻ!
+            // Right-click: Flare all 6 pink frilly gills wide + happy S-body wiggle!
             let mut p = swim(0.18, 2.0, 0.28, 0.35);
             let k = bump(0.06, 0.88, t);
             let wig = (a * 3.0).sin();
@@ -2808,7 +2808,7 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" | "double" => {
-            // Double-click: Cú nhảy cá heo lộn vòng 360° tung mưa bong bóng cầu vồng!
+            // Double-click: 360° dolphin flip launching a shower of rainbow bubbles!
             let mut p = swim(0.14, 2.0, 0.28, 0.65);
             let k = bump(0.06, 0.90, t);
             let spin_u = ((t - 0.08) / 0.80).clamp(0.0, 1.0);
@@ -2818,14 +2818,14 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hop" => {
-            // Cú nhảy vòng cung cá heo bung giọt nước lấp lánh!
+            // Arcing dolphin leap spraying sparkling water droplets!
             let mut p = swim(0.10, 1.0, 0.22, 0.8);
             let k = bump(0.10, 0.85, t);
             p.lift += 0.42 * k; p.rx = if t < 0.5 { -0.42 * k } else { 0.36 * k }; p.eye = 2.0;
             p
         }
         "roll" => {
-            // Axolotl xoay ngư lôi LIÊN TỤC 360° mượt đều không giật/khựng khi cuộn chuột liên tục!
+            // Axolotl performs a CONTINUOUS 360° torpedo barrel spin — silky smooth with zero hitch on continuous scroll!
             let mut p = swim(0.10, 2.0, 0.34, 0.95);
             p.rz = a;
             p.fan = 0.65; p.eye = 2.0; p.blush = 0.95;
@@ -2834,7 +2834,7 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
         "purr" => { let mut p = swim(0.14, 2.0, 0.28, 0.1); p.eye = 2.0; p.blush = 0.98; p.rz = 0.18 * (a * 2.0).sin(); p }
         "dizzy" => { let mut p = swim(0.14, 2.0, 0.24, 0.2); p.eye = 3.0; p.ry = a * 2.0; p.rz = 0.28 * (a * 3.0).sin(); p.open = 0.5; p }
         "rage" => {
-            // Xù 6 nhánh mang hồng phồng lên & phồng má thổi bong bóng bực bội!
+            // Puff up all 6 pink gills & puff cheeks blowing annoyed bubbles!
             let mut p = swim(0.06, 2.0, 0.24, 0.0);
             let k = bump(0.08, 0.90, t);
             p.fan = 1.0 * k; p.grump = 0.85 * k; p.r[0] += 0.04 * k; p.r[1] += 0.04 * k; p.open = 0.5 * k;
@@ -2858,7 +2858,7 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
         "no" => { let mut p = swim(0.05, 1.0, 0.22, 0.0); p.hy = 0.44 * (a * 2.0).sin(); p.grump = 0.6; p }
         "hold" => { let mut p = swim(0.08, 2.0, 0.24, 0.2); p.rx = 0.14; p }
         "drag" | "file" => {
-            // Axolotl bơi ôm sát tờ tài liệu / bong bóng trước 2 bàn tay nhỏ xíu!
+            // Axolotl swimming while hugging the document / bubble close with both tiny hands!
             let mut p = swim(0.09, 2.0, 0.26, 0.15);
             p.p[2] -= 0.14; p.c[2] -= 0.14; p.h[2] -= 0.14;
             p.legs[0][1] = [-0.14, 0.34 + 0.04 * a.sin(), 0.42];
@@ -2871,13 +2871,13 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh riêng cho Gojo Cat (mèo trắng lông xù đeo kính râm tròn đen + lè lưỡi hồng + cầm dao bếp tay trái,
-/// và tuyệt chiêu lăn chuột TÁCH ĐÔI CƠ THỂ Go/Jo thành nửa trên + nửa dưới xoay ngược chiều nhau 360°!).
+/// Dedicated 27-animation set for Gojo Cat (fluffy white cat in round black shades + pink blep tongue + left-hand kitchen knife,
+/// plus the signature scroll trick SPLITTING Go/Jo at the waist into upper & lower halves counter-rotating 360°!).
 pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
     let tail_cloud = |amp: f32, freq: f32, lift: f32| -> [[f32; 3]; 7] {
-        // Khung xương đuôi ngắn gọn, bản rộng mềm mại truyền sóng nhẹ (làm trục cho mảng đuôi mây xù rộng chuẩn ảnh gốc!)
+        // Compact, broad tail spine carrying a soft wave (backbone for the wide fluffy cloud-fan tail matching the reference!)
         let mut pts = [[0.0f32; 3]; 7];
         for (i, q) in pts.iter_mut().enumerate() {
             let f = i as f32 / 6.0;
@@ -2893,15 +2893,15 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
         }
         pts
     };
-    // Dáng chuẩn Gojo Cat đứng chibi bông xù (khớp 1-1 ảnh gốc: tay trái giơ cầm dao dựng đứng bên trái màn hình, đuôi mây xù vểnh phải, 2 chân mập choãi vững!)
+    // Standard fluffy chibi Gojo Cat stance (1:1 reference match: left paw holding upright kitchen knife on left, fluffy cloud tail raised right, sturdy wide chibi feet!)
     let stand = || Pose3D {
         p: [0.0, 0.28, -0.05], c: [0.0, 0.52, 0.02], r: [0.27, 0.25],
         h: [0.0, 0.84, 0.06], hy: 0.0, hp: 0.0, hr: 0.0,
         legs: [
-            [[-0.24, 0.50, 0.05], [-0.42, 0.52, 0.14]], // Tay trái giơ cầm dao bếp dựng đứng!
-            [[0.22, 0.48, 0.04],  [0.34, 0.36, 0.10]],  // Tay phải thả bông xù
-            [[-0.18, 0.24, -0.04], [-0.26, 0.08, 0.02]], // Chân trái choãi chibi
-            [[0.18, 0.24, -0.04],  [0.26, 0.08, 0.02]],  // Chân phải choãi chibi
+            [[-0.24, 0.50, 0.05], [-0.42, 0.52, 0.14]], // Left paw holding upright kitchen knife!
+            [[0.22, 0.48, 0.04],  [0.34, 0.36, 0.10]],  // Right fluffy paw relaxed
+            [[-0.18, 0.24, -0.04], [-0.26, 0.08, 0.02]], // Left wide chibi foot
+            [[0.18, 0.24, -0.04],  [0.26, 0.08, 0.02]],  // Right wide chibi foot
         ],
         rl: [0.095, 0.090, 0.105, 0.105],
         tail: tail_cloud(0.14, 1.0, 0.0),
@@ -2909,7 +2909,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
         rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.46, lift: 0.0, shadow: 1.0, morph: 0.0, fan: 0.0,
     };
     let sit = || {
-        // Ngồi thiền bay lơ lửng kiểu "Thiên thượng thiên hạ, duy ngã độc tôn"!
+        // Levitating meditation pose: 'Throughout Heaven and Earth, I alone am the honored one'!
         let mut p = stand();
         p.lift = 0.20 + 0.045 * a.sin();
         p.legs[0][1] = [-0.42, 0.56 + 0.04 * a.sin(), 0.16];
@@ -2927,7 +2927,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
         p.rx = if fast { 0.20 } else { 0.07 };
         p.rz = 0.08 * s1;
         p.hr = -0.06 * s1;
-        // Tay cầm dao nhún theo nhịp bước (chạy nhanh ngả dao chéo ra sau cực ngầu!)
+        // Knife paw bobs with the stride (tilts knife back at a cool angle while sprinting!)
         p.legs[0][1] = [-0.44, if fast { 0.60 } else { 0.54 } + 0.06 * s1, if fast { 0.06 } else { 0.16 }];
         p.legs[1][1] = [0.34, 0.40 - 0.06 * s1, 0.14];
         p.legs[2][1] = [-0.24, 0.09 + s1.max(0.0) * 0.12, 0.02 + s1 * 0.16];
@@ -2950,7 +2950,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
         "walk" => stride(1.0, false),
         "run" => stride(2.0, true),
         "skid" => {
-            // Phanh gấp cắm dao xuống đất tạo tia lửa!
+            // Hard brake stabbing the knife into the ground throwing sparks!
             let mut p = stand();
             let k = bump(0.0, 0.85, t);
             p.rx = -0.24 * k;
@@ -2962,7 +2962,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // VUNG DAO CHẶT DỌC "CHOP!": nhấc cao ngửa dao ra sau lấy đà -> bổ chéo mạnh về trước (+108°) gọn đẹp không chạm đáy!
+            // VERTICAL 'CHOP!': wind knife high overhead -> fierce downward diagonal chop (+108°) staying cleanly above the floor!
             let mut p = stand();
             let wind = bump(0.02, 0.36, t);
             let slash = bump(0.30, 0.78, t);
@@ -2979,7 +2979,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "right" => {
-            // XOAY DAO 360° TRÊN CỔ TAY ("Knife Flip") cực nghệ + nghiêng đầu lè lưỡi cà khịa!
+            // STYLISH 360° WRIST 'Knife Flip' + cocky head tilt with tongue sticking out!
             let mut p = stand();
             let k = bump(0.08, 0.86, t);
             let spin_u = ((t - 0.06) / 0.82).clamp(0.0, 1.0);
@@ -2992,7 +2992,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" | "double" => {
-            // CHÉM CHỮ THẬP "X-SLASH" TRẢM GIỚI: nhảy lên không, tụt kính lộ Lục Nhãn, vung 2 nhát chém chéo liên hoàn!
+            // WORLD-CUTTING 'X-SLASH': leap airborne, drop shades revealing Six Eyes, unleash 2 consecutive diagonal slashes!
             let mut p = stand();
             let k = bump(0.06, 0.88, t);
             let s1 = bump(0.12, 0.48, t);
@@ -3013,7 +3013,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hold" => {
-            // KÊ DAO RÌNH CHẶT: cúi thấp người, mũi dao chĩa gầm gừ rung nhẹ sẵn sàng bổ!
+            // READY CHOP STANCE: crouch low with knife tip pointed forward, rumbling ready to strike!
             let mut p = stand();
             p.c[1] -= 0.06; p.h[1] -= 0.05; p.rx = 0.16;
             let wig = (a * 6.0).sin();
@@ -3024,11 +3024,11 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "rage" => {
-            // HƯ THỨC: TỬ (HOLLOW PURPLE)! Bay lơ lửng, hạ kính râm lộ Lục Nhãn xanh neon rực sáng + giơ dao lên trời tụ cầu năng lượng!
+            // HOLLOW PURPLE! Levitate, drop sunglasses revealing glowing neon-blue Six Eyes + raise knife skyward charging the orb!
             let mut p = stand();
             let k = bump(0.06, 0.92, t);
             p.lift = 0.26 * k + 0.03 * (a * 6.0).sin();
-            p.fan = 0.92 * k; // tụt kính râm lộ Lục Nhãn xanh sáng rực!
+            p.fan = 0.92 * k; // drop sunglasses to reveal glowing blue Six Eyes!
             p.open = 0.65 * k;
             p.grump = 0.85 * k;
             p.legs[0][1] = [-0.46, 0.68 + 0.04 * (a * 8.0).sin(), 0.22];
@@ -3040,7 +3040,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Tung hứng 2 quả cầu Chú Lực Đỏ (Aka) & Xanh (Ao) + lắc lưỡi dao theo nhịp!
+            // Juggling Red (Aka) & Blue (Ao) cursed energy orbs + rhythmic knife sway!
             let mut p = stand();
             let w = (a * 2.0).sin();
             p.lift = 0.12 + 0.05 * w.abs();
@@ -3061,7 +3061,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "file" => {
-            // Ôm tờ tài liệu rõ nét ngay trước bụng, tay dao hơi mở sang bên để không bao giờ che tờ giấy!
+            // Holding the document clearly in front of the belly, knife paw angled outward so it never obscures the paper!
             let mut p = stand();
             p.p[2] -= 0.12; p.c[2] -= 0.12; p.h[2] -= 0.12;
             p.legs[0][1] = [-0.44, 0.54, 0.10];
@@ -3070,8 +3070,8 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // TUYỆT CHIÊU LĂN CHUỘT ĐỘC QUYỀN GO/JO: TÁCH ĐÔI CƠ THỂ RA NỬA TRÊN (Go) + NỬA DƯỚI (Jo) RỒI XOAY NGƯỢC CHIỀU NHAU 360° LIÊN TỤC!
-            // p.morph = 1.0 kích hoạt lát cắt ngang eo trong shader SDF; p.ry = a xoay nửa trên 360°; p.fan = a xoay nửa dưới ngược chiều -a!
+            // EXCLUSIVE GO/JO SCROLL TRICK: SPLIT BODY AT THE WAIST INTO UPPER (Go) + LOWER (Jo) COUNTER-ROTATING 360° CONTINUOUSLY!
+            // p.morph = 1.0 activates the waist slice in the SDF shader; p.ry = a spins the upper half 360°; p.fan = a counter-spins the lower half -a!
             let mut p = stand();
             p.morph = 1.0;
             p.ry = a;
@@ -3086,7 +3086,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hop" => {
-            // Nhảy búng ăn mừng + xoay dao 360° trên không!
+            // Celebratory spring hop + midair 360° knife flip!
             let mut p = stand();
             let k = bump(0.10, 0.84, t);
             let spin_u = ((t - 0.10) / 0.76).clamp(0.0, 1.0);
@@ -3105,7 +3105,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
         }
         "dizzy" => {
             let mut p = stand();
-            p.eye = 3.0; p.fan = 0.85; // tụt kính lộ mắt X X chóng mặt!
+            p.eye = 3.0; p.fan = 0.85; // drop sunglasses revealing dizzy X X eyes!
             p.rz = 0.30 * (a * 3.0).sin(); p.hr = 0.28 * (a * 2.0).cos();
             p.ear = 0.65 * (a * 3.0).cos();
             p.open = 0.45;
@@ -3113,7 +3113,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
         }
         "sit" => sit(),
         "lie" | "sleep" => {
-            // Ngủ bồng bềnh trong vòng Vô Hạn (Infinity), hạ dao gọn gàng
+            // Floating asleep inside Infinity with the knife tucked neatly down
             let mut p = stand();
             p.p = [0.0, 0.22, -0.08]; p.c = [0.0, 0.34, 0.06]; p.h = [0.0, 0.56, 0.18];
             p.legs[0][1] = [-0.28, 0.18, 0.28];
@@ -3133,7 +3133,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "meow" => {
-            // Cười khẩy "Nah, I'd win!" + hất nhẹ lưỡi dao tự tin
+            // Smug smirk 'Nah, I'd win!' + confident flick of the knife
             let mut p = stand();
             let k = bump(0.12, 0.84, t);
             p.hp = -0.18 * k; p.hr = 0.14 * k; p.open = 0.55 * k; p.fan = 0.42 * k;
@@ -3142,14 +3142,14 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hand" => {
-            // Thủ ấn Lãnh Địa Triển Khai (Unlimited Void) bằng tay phải + tụt kính hé Lục Nhãn!
+            // Domain Expansion (Unlimited Void) hand sign with right paw + lowering shades to peek Six Eyes!
             let mut p = stand();
             p.legs[1][1] = [0.30, 0.80 + 0.05 * (a * 2.0).sin(), 0.32];
             p.hr = -0.10; p.fan = 0.72; p.ear = 0.32;
             p
         }
         "no" => {
-            // Lắc đầu chắn bằng Vô Hạn + vẩy dao từ chối!
+            // Shake head blocking with Infinity + dismissive knife wave!
             let mut p = stand();
             p.hy = 0.42 * (a * 2.0).sin(); p.grump = 0.5;
             p.ear = 0.50 * (a * 2.0).sin();
@@ -3163,7 +3163,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "chase" => {
-            // Xoay cuồng phong vung dao ngang chém gió!
+            // Cyclone spin slashing horizontally through the air!
             let mut p = stride(2.0, true);
             p.ry = a; p.rz = 0.22; p.ear = 1.48;
             p
@@ -3177,7 +3177,7 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
     }
 }
 
-/// Bộ 27 hoạt ảnh riêng cho Cinnamoroll (cún mây trắng tai cánh dài biết bay + đuôi xoắn bánh quế + bé Milk cưỡi đầu + ngôi sao vàng!).
+/// Dedicated 27-animation set for Cinnamoroll (fluffy white cloud pup with flying long wing-ears + cinnamon-roll tail + Baby Milk on head + gold star!).
 pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
     let t = t.clamp(0.0, 1.0);
     let a = t * TAU;
@@ -3185,13 +3185,13 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
         [-0.22, 0.24, -0.10], [-0.26, 0.25, -0.12], [-0.28, 0.26, -0.13], [-0.30, 0.27, -0.14],
         [-0.31, 0.27, -0.14], [-0.32, 0.28, -0.15], [-0.33, 0.28, -0.15],
     ];
-    // Dáng chuẩn Cinnamoroll kẹo bông trắng mũm mĩm (khớp 1-1 ảnh gốc: đầu tròn rộng, 2 tay nhỏ áp ngực đáng yêu, 2 chân ngắn, đôi tai cánh dài xòe 2 bên!)
+    // Standard chubby cotton-candy Cinnamoroll stance (1:1 reference match: wide round head, 2 cute paws tucked to chest, stubby feet, long wing-ears splayed out!)
     let stand = || Pose3D {
         p: [0.0, 0.25, -0.04], c: [0.0, 0.44, 0.02], r: [0.24, 0.22],
         h: [0.0, 0.74, 0.06], hy: 0.0, hp: 0.0, hr: 0.0,
         legs: [
-            [[-0.17, 0.43, 0.06], [-0.11, 0.42, 0.24]], // Tay trái nhỏ áp trước ngực chuẩn ảnh gốc!
-            [[0.17, 0.43, 0.06],  [0.11, 0.42, 0.24]],  // Tay phải nhỏ áp trước ngực chuẩn ảnh gốc!
+            [[-0.17, 0.43, 0.06], [-0.11, 0.42, 0.24]], // Tiny left paw tucked against chest matching reference!
+            [[0.17, 0.43, 0.06],  [0.11, 0.42, 0.24]],  // Tiny right paw tucked against chest matching reference!
             [[-0.15, 0.20, -0.02], [-0.17, 0.08, 0.06]],
             [[0.15, 0.20, -0.02],  [0.17, 0.08, 0.06]],
         ],
@@ -3201,7 +3201,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
         rx: 0.0, ry: 0.0, rz: 0.0, piv: 0.42, lift: 0.04, shadow: 0.92, morph: 0.0, fan: 0.0,
     };
     let sit_milk = || {
-        // Ngồi ngoan cho bé Milk cưỡi trên đầu (khớp 1-1 ảnh 2!) — đôi tai rủ mềm tự nhiên theo trọng lực
+        // Sitting sweetly with Baby Milk riding on head (1:1 match!) — ears drooping softly under gravity
         let mut p = stand();
         p.morph = 1.0;
         p.lift = 0.0;
@@ -3214,7 +3214,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
         p
     };
     let flutter = |speed: f32, fast: bool| {
-        // Cinnamoroll vỗ đôi tai cánh dài biên độ LỚN rõ rệt (rủ xuống -> vút cao trên đầu) bay lơ lửng trên mây!
+        // Cinnamoroll flaps its long wing-ears with BIG clear amplitude (drooping down -> soaring overhead) gliding on clouds!
         let mut p = stand();
         let flap = (a * speed).sin();
         let hover = (a * speed - 0.5).sin();
@@ -3232,7 +3232,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
     };
     match name {
         "idle" => {
-            // Đứng yên: đôi tai dài rủ mềm tự nhiên xuống 2 bên má-vai theo trọng lực, khẽ đung đưa êm theo nhịp thở!
+            // Idle: long ears droop softly beside cheeks and shoulders under gravity, swaying gently with each breath!
             let mut p = stand();
             let b = a.sin();
             p.lift = 0.01 + 0.012 * b;
@@ -3245,7 +3245,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
         "walk" => flutter(1.0, false),
         "run" => flutter(2.0, true),
         "skid" => {
-            // Phanh giữa không trung: bung rộng 2 tai lên cao làm cánh phanh + má phồng hồng!
+            // Midair brake: flare both ears high as airbrakes + rosy puffed cheeks!
             let mut p = stand();
             let k = bump(0.0, 0.85, t);
             p.rx = -0.32 * k; p.lift = 0.16 * k;
@@ -3256,7 +3256,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // CLICK TRÁI — LẤY TAI TRÁI ĐẬP "BỘP!": vung cao tai trái lên trời lấy đà -> quất đập mạnh xuống về phía trước trúng điểm click!
+            // LEFT-CLICK — LEFT-EAR 'BOP!': wind left ear high into the air -> whip it sharply forward onto the click point!
             let mut p = stand();
             let wind = bump(0.02, 0.36, t);
             let slam = bump(0.30, 0.80, t);
@@ -3265,7 +3265,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p.rz = -0.18 * wind + 0.24 * slam;
             p.hr = -0.14 * wind + 0.20 * slam;
             p.fan = -0.04;
-            p.grump = 1.08 * wind - 1.02 * slam; // riêng tai trái vung cao -> đập phập về trước!
+            p.grump = 1.08 * wind - 1.02 * slam; // left ear winds high -> whips forward to bop!
             p.legs[0][1] = [-0.14, 0.46 + 0.08 * wind - 0.06 * slam, 0.28];
             p.legs[1][1] = [0.14, 0.42, 0.24];
             p.eye = if slam > 0.25 { 2.0 } else { 0.0 };
@@ -3273,7 +3273,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "right" => {
-            // CLICK PHẢI — LẤY TAI PHẢI ĐẬP "BỘP!": vung cao tai phải lên trời lấy đà -> quất đập mạnh xuống về phía trước!
+            // RIGHT-CLICK — RIGHT-EAR 'BOP!': wind right ear high into the air -> whip it sharply forward onto the click point!
             let mut p = stand();
             let wind = bump(0.02, 0.36, t);
             let slam = bump(0.30, 0.80, t);
@@ -3282,7 +3282,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p.rz = 0.18 * wind - 0.24 * slam;
             p.hr = 0.14 * wind - 0.20 * slam;
             p.fan = -0.04;
-            p.ear = 1.08 * wind - 1.02 * slam; // riêng tai phải vung cao -> đập phập về trước!
+            p.ear = 1.08 * wind - 1.02 * slam; // right ear winds high -> whips forward to bop!
             p.legs[0][1] = [-0.14, 0.42, 0.24];
             p.legs[1][1] = [0.14, 0.46 + 0.08 * wind - 0.06 * slam, 0.28];
             p.eye = if slam > 0.25 { 2.0 } else { 0.0 };
@@ -3290,7 +3290,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "both" | "double" => {
-            // DOUBLE-CLICK — NHẢY BẬT VUNG CẢ 2 TAI ĐẬP MẠNH XUỐNG + BÙNG MƯA SAO VÀNG & TIM HỒNG!
+            // DOUBLE-CLICK — SPRING HOP SLAPPING BOTH EARS DOWN + SHOWER OF GOLD STARS & PINK HEARTS!
             let mut p = stand();
             let wind = bump(0.04, 0.42, t);
             let slam = bump(0.36, 0.86, t);
@@ -3306,7 +3306,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "hold" => {
-            // Ôm chặt ngôi sao vàng phát sáng trước ngực, 2 tai khẽ đung đưa nhịp nhàng!
+            // Hugging the glowing gold star tightly against chest, both ears swaying gently in rhythm!
             let mut p = stand();
             let w = (a * 3.0).sin();
             p.lift = 0.08 + 0.03 * w;
@@ -3318,7 +3318,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "rage" => {
-            // DỖI PHỒNG MÁ "PUFF!": vỗ ĐẬP TAI TRÁI–PHẢI LUÂN PHIÊN liên hoàn siêu đáng yêu!
+            // POUTY PUFFED CHEEKS 'PUFF!': adorable alternating LEFT–RIGHT ear-slap combo!
             let mut p = stand();
             let k = bump(0.06, 0.92, t);
             let alt = (a * 5.0).sin();
@@ -3333,7 +3333,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "play" => {
-            // Bay lượn hình số 8 ôm & tung hứng ngôi sao vàng lấp lánh (chuẩn ảnh 3!)
+            // Figure-8 aerial glide hugging & juggling the sparkling gold star!
             let mut p = stand();
             let w = (a * 2.0).sin();
             p.lift = 0.18 + 0.07 * (a * 2.0).cos();
@@ -3355,7 +3355,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "file" => {
-            // Ôm lá thư xanh pastel gọn gàng trước ngực không bao giờ bị che!
+            // Holding the pastel-blue letter neatly in front of chest, never occluded!
             let mut p = stand();
             p.p[2] -= 0.10; p.c[2] -= 0.10; p.h[2] -= 0.10;
             p.lift = 0.10 + 0.03 * a.sin();
@@ -3365,7 +3365,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "roll" => {
-            // TUYỆT CHIÊU LĂN CHUỘT ĐỘC QUYỀN CINNAMOROLL: DANG RỘNG TAI CÁNH LƯỢN NHÀO LỘN TRÊN MÂY 360° LIÊN TỤC!
+            // EXCLUSIVE CINNAMOROLL SCROLL TRICK: SPREAD WING-EARS WIDE FOR A CONTINUOUS 360° CLOUD BARREL ROLL!
             let mut p = stand();
             p.rz = a;
             p.lift = 0.24 + 0.035 * (a * 2.0).sin();
@@ -3386,7 +3386,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "purr" => {
-            // Quấn quýt hạnh phúc cùng bé Milk trên đầu + tim hồng bay đầy trời!
+            // Snuggling happily with Baby Milk on head + pink hearts filling the sky!
             let mut p = sit_milk();
             p.rz = 0.10 * (a * 2.0).sin(); p.hr = 0.14 * (a * 2.0).sin();
             p.fan = 0.26 * (a * 2.0).sin();
@@ -3406,7 +3406,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "lie" | "sleep" => {
-            // Ngủ êm ái trên mây cùng bé Milk cuộn tròn trên đầu + mắt nhắm cười êm ái!
+            // Sleeping peacefully on a cloud with Baby Milk curled on head + gentle closed-eye smile!
             let mut p = sit_milk();
             p.p = [0.0, 0.20, -0.06]; p.c = [0.0, 0.34, 0.04]; p.h = [0.0, 0.58, 0.12];
             p.legs[0][1] = [-0.20, 0.18, 0.24];
@@ -3414,7 +3414,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p.legs[2][1] = [-0.16, 0.10, -0.10];
             p.legs[3][1] = [0.16, 0.10, -0.10];
             p.eye = 1.0; p.blush = 0.92;
-            p.fan = -0.35 + 0.05 * a.sin(); // 2 tai cụp mềm ôm lấy thân khi ngủ
+            p.fan = -0.35 + 0.05 * a.sin(); // both ears fold softly around the body while sleeping
             p.lift = 0.10 + 0.03 * a.sin();
             p
         }
@@ -3439,7 +3439,7 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "no" => {
-            // Ngại ngùng lấy tai che má + lắc đầu "NOPE!"
+            // Bashfully hiding cheeks behind ears + shaking head 'NOPE!'
             let mut p = stand();
             p.hy = 0.40 * (a * 2.0).sin();
             p.fan = -0.42; p.blush = 1.0;
@@ -3504,7 +3504,7 @@ impl Placement {
     }
 }
 
-/// Catmull-Rom 7 -> 19 điểm đuôi.
+/// Catmull-Rom 7 -> 19 tail points.
 pub fn tail_pts(pts: &[[f32; 3]; 7]) -> [f32; 57] {
     let mut out = [0.0f32; 57];
     let mut k = 0;
@@ -3541,7 +3541,7 @@ mod tests {
             }
             let (blended, _) = b.step(c, 0.25, 0.03);
             assert!(blended.h[1].is_finite());
-            // Kiểm tra toàn bộ 26 động tác của cả 3 model mèo & Draco Ferret không bao giờ đứt đuôi hay lệch khớp chân
+            // Verify all 26 animations of all 3 cat models & Draco Ferret never detach tails or misalign leg joints
             for i in 0..=4 {
                 let cp = eval_clip(c, i as f32 / 4.0);
                 let ctd = ((cp.tail[0][0] - cp.p[0]).powi(2) + (cp.tail[0][1] - cp.p[1]).powi(2) + (cp.tail[0][2] - cp.p[2]).powi(2)).sqrt();
@@ -3563,8 +3563,8 @@ mod tests {
                 assert!(bl.h[1].is_finite() && bl.r[0] > 0.0, "blend skin={skin} {c}");
             }
         }
-        // Kiểm tra tính mượt liên tục khi cuộn dọc ("roll") và cuộn ngang ("hroll") cho TẤT CẢ 11 model built-in:
-        // Không bị giật khung giữa t=0 và t=1, không bị rớt/nhảy lên xuống lặp lại, và model xoay 360° phải quay đều không khựng!
+        // Verify continuous smoothness for vertical ('roll') and horizontal ('hroll') scroll across ALL 11 built-in models:
+        // No seam jump between t=0 and t=1, no repeated vertical bounce, and 360° spinning models must rotate steadily without stalling!
         let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
         for clip in ["roll", "hroll"] {
             for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
@@ -3576,7 +3576,7 @@ mod tests {
                 let min_l = samples.iter().map(|s| s.lift).fold(f32::MAX, f32::min);
                 let max_l = samples.iter().map(|s| s.lift).fold(f32::MIN, f32::max);
                 assert!(max_l - min_l < 0.18, "skin {skin} {clip} bobs too much vertically ({min_l}..{max_l}) when scrolling continuously");
-                // Nếu model quay trọn vòng 360° ở trục rx/ry/rz thì mỗi bước 10% phải quay đều >= 0.40 rad (không bị khựng đứng!)
+                // If a model rotates a full 360° on rx/ry/rz, each 10% step must advance steadily >= 0.40 rad (no mid-loop stall!)
                 let mut full_spin = false;
                 for (axis, get) in [("rx", (|s: &Pose3D| s.rx) as fn(&Pose3D) -> f32), ("ry", |s| s.ry), ("rz", |s| s.rz)] {
                     let sweep = (get(&p1) - get(&p0)).abs();
@@ -3593,8 +3593,8 @@ mod tests {
                 }
             }
         }
-        // Kiểm tra hồi quy lỗi đảo vòng khi bắt đầu cuộn ngược (t=0.97) hoặc dừng cuộn (t=0.75 -> idle):
-        // PoseBlender PHẢI đi cung ngắn nhất (lerp_ang), không bao giờ quay ngược 350°!
+        // Regression check for spin-reversal bug when starting reverse scroll (t=0.97) or stopping scroll (t=0.75 -> idle):
+        // PoseBlender MUST take the shortest angular arc (lerp_ang), never spinning backward 350°!
         let mut rb = PoseBlender::new();
         let _ = rb.step_for(9.0, "idle", 0.0, 0.016);
         let (mid_up, _) = rb.step_for(9.0, "roll", 0.97, 0.05);

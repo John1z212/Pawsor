@@ -1,4 +1,4 @@
-//! Gói model: pack.json + các tấm ảnh động. Đọc, import (zip hoặc một ảnh) và nén khung hình trong RAM.
+//! Model packs: pack.json + sprite sheets. Handles reading, importing (zip or single image), and in-RAM frame compression.
 use image::{codecs::{gif::GifDecoder, webp::WebPDecoder}, AnimationDecoder, ImageFormat, ImageReader, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::{Cursor, Read}, path::Path};
@@ -42,8 +42,8 @@ pub fn builtin_sound(model: &str, name: &str) -> Option<&'static [u8]> {
 
 pub fn builtin_pack(id: &str) -> Option<Pack> {
     let name = match id {
-        "gau" => "Gấu", "cam" => "Mèo Cam", "tom" => "Chinese Tom", "draco" => "Draco Ferret",
-        "capybara" => "Capybara", "corgi" => "Corgi", "bunny" => "Thỏ Tai Cụp",
+        "gau" => "Gau", "cam" => "Orange Cat", "tom" => "Chinese Tom", "draco" => "Draco Ferret",
+        "capybara" => "Capybara", "corgi" => "Corgi", "bunny" => "Lop Bunny",
         "redpanda" => "Red Panda", "axolotl" => "Axolotl", "gojo" => "Gojo Cat", "cinna" => "Cinnamoroll",
         _ => return None,
     };
@@ -76,7 +76,7 @@ pub struct Pack {
 fn one() -> u32 { 1 }
 
 impl Pack {
-    /// Trả về mã skin GPU 3D (0..10) nếu là model 3D thời gian thực (tích hợp hoặc gói nhập ngoài gắn `gpu_skin`).
+    /// Returns the 3D GPU skin ID (0..12) for real-time 3D models (built-in or custom packs declaring `gpu_skin`).
     pub fn gpu_skin_id(&self) -> Option<f32> {
         match self.gpu_skin.as_deref() {
             Some("gau") => Some(0.0),
@@ -97,7 +97,7 @@ impl Pack {
     }
 
     pub fn open(dir: &Path) -> Result<Pack, String> {
-        let mut p: Pack = serde_json::from_slice(&fs::read(dir.join("pack.json")).map_err(|_| "Không đọc được pack.json")?).map_err(|e| format!("pack.json sai định dạng: {e}"))?;
+        let mut p: Pack = serde_json::from_slice(&fs::read(dir.join("pack.json")).map_err(|_| "Could not read pack.json")?).map_err(|e| format!("Invalid pack.json format: {e}"))?;
         if p.gpu_skin_id().is_some() {
             p.frame = 320;
             p.anchor = [160, 262];
@@ -114,20 +114,20 @@ impl Pack {
 
     fn check(&self) -> Result<(), String> {
         let bad = |m: &str| Err(m.to_string());
-        if self.format != 1 { return bad("Gói này dành cho phiên bản Pawsor khác (cần \"format\": 1)"); }
-        if self.gpu_skin.is_some() && self.gpu_skin_id().is_none() { return bad("gpu_skin không được hỗ trợ"); }
-        if !(16..=512).contains(&self.frame) || !matches!(self.directions, 1 | 8) { return bad("\"frame\" phải từ 16 đến 512, \"directions\" phải là 1 hoặc 8"); }
-        if self.anchor.iter().any(|a| !(0..=self.frame as i32).contains(a)) { return bad("\"anchor\" nằm ngoài khung hình"); }
+        if self.format != 1 { return bad("This pack targets a different Pawsor version (requires \"format\": 1)"); }
+        if self.gpu_skin.is_some() && self.gpu_skin_id().is_none() { return bad("Unsupported gpu_skin"); }
+        if !(16..=512).contains(&self.frame) || !matches!(self.directions, 1 | 8) { return bad("\"frame\" must be between 16 and 512, and \"directions\" must be 1 or 8"); }
+        if self.anchor.iter().any(|a| !(0..=self.frame as i32).contains(a)) { return bad("\"anchor\" is outside the frame bounds"); }
         let f = self.frame as f32;
         if self.reach.iter().enumerate().any(|(i, &r)| !r.is_finite() || r < 0. || self.anchor[i] as f32 - r < 0. || self.anchor[i] as f32 + r > f) {
-            return bad("\"reach\" vượt ngoài khung hình");
+            return bad("\"reach\" extends outside the frame bounds");
         }
-        if self.gpu_skin_id().is_none() && !self.clips.contains_key("idle") { return bad("Gói thiếu động tác \"idle\""); }
-        if self.clips.len() > 64 || self.sounds.len() > 16 { return bad("Gói có quá nhiều file"); }
+        if self.gpu_skin_id().is_none() && !self.clips.contains_key("idle") { return bad("Pack is missing the required \"idle\" clip"); }
+        if self.clips.len() > 64 || self.sounds.len() > 16 { return bad("Pack contains too many files"); }
         for (n, c) in &self.clips {
-            if !(1..=160).contains(&c.frames) || !(50..=20_000).contains(&c.ms) { return Err(format!("Động tác \"{n}\": số khung phải từ 1 đến 160, thời gian từ 50 đến 20000 ms")); }
+            if !(1..=160).contains(&c.frames) || !(50..=20_000).contains(&c.ms) { return Err(format!("Clip \"{n}\": frame count must be 1..160 and duration 50..20000 ms")); }
         }
-        if self.files().any(|f| !plain(f)) { return bad("Tên file trong gói không hợp lệ"); }
+        if self.files().any(|f| !plain(f)) { return bad("Invalid file name inside pack"); }
         Ok(())
     }
 
@@ -136,7 +136,7 @@ impl Pack {
         sheets.into_iter().chain(self.sounds.values().map(String::as_str))
     }
 
-    /// Động tác gần nhất mà model này có.
+    /// Closest available clip in this model.
     pub fn nearest(&self, clip: &str) -> &str {
         let mut c = clip;
         while !self.clips.contains_key(c) {
@@ -148,47 +148,47 @@ impl Pack {
         self.clips.get_key_value(c).unwrap().0
     }
 
-    /// Cắt một tấm ảnh thành khung hình đã thu về cỡ `px`, xếp theo hướng rồi tới thứ tự khung.
+    /// Slices a sprite sheet into frames scaled to `px`, ordered by direction then frame index.
     pub fn frames(&self, dir: &Path, clip: &str, px: u32) -> Result<Vec<Frame>, String> {
         let c = &self.clips[clip];
-        let img = decode(&fs::read(dir.join(&c.sheet)).map_err(|_| format!("Thiếu file {}", c.sheet))?)?;
+        let img = decode(&fs::read(dir.join(&c.sheet)).map_err(|_| format!("Missing file {}", c.sheet))?)?;
         let want = (self.frame * c.frames, self.frame * self.directions);
-        if img.dimensions() != want { return Err(format!("{}: ảnh phải đúng {}×{} px", c.sheet, want.0, want.1)); }
+        if img.dimensions() != want { return Err(format!("{}: image must be exactly {}x{} px", c.sheet, want.0, want.1)); }
         Ok((0..self.directions).flat_map(|d| (0..c.frames).map(move |i| (i, d))).map(|(i, d)| Frame::cut(&img, i * self.frame, d * self.frame, self.frame, px)).collect())
     }
 }
 
-/// Tên file trần, không có đường dẫn: chặn gói xấu ghi ra ngoài thư mục model.
+/// Plain file name without path separators: prevents malicious packs from writing outside the models directory.
 pub fn plain(n: &str) -> bool { !n.is_empty() && n.len() < 100 && !n.starts_with('.') && n.chars().all(|c| c.is_alphanumeric() || "-_. ".contains(c)) }
 
-fn fold_vi(c: char) -> char {
-    match c {
-        'à'|'á'|'ạ'|'ả'|'ã'|'â'|'ầ'|'ấ'|'ậ'|'ẩ'|'ẫ'|'ă'|'ằ'|'ắ'|'ặ'|'ẳ'|'ẵ' => 'a',
-        'è'|'é'|'ẹ'|'ẻ'|'ẽ'|'ê'|'ề'|'ế'|'ệ'|'ể'|'ễ' => 'e',
-        'ì'|'í'|'ị'|'ỉ'|'ĩ' => 'i',
-        'ò'|'ó'|'ọ'|'ỏ'|'õ'|'ô'|'ồ'|'ố'|'ộ'|'ổ'|'ỗ'|'ơ'|'ờ'|'ớ'|'ợ'|'ở'|'ỡ' => 'o',
-        'ù'|'ú'|'ụ'|'ủ'|'ũ'|'ư'|'ừ'|'ứ'|'ự'|'ử'|'ữ' => 'u',
-        'ỳ'|'ý'|'ỵ'|'ỷ'|'ỹ' => 'y',
-        'đ' => 'd',
+fn fold_latin(c: char) -> char {
+    match c as u32 {
+        0x00E0..=0x00E5 | 0x0103 | 0x1EA0..=0x1EB7 => 'a',
+        0x00E8..=0x00EB | 0x1EB8..=0x1EC7 => 'e',
+        0x00EC..=0x00EF | 0x1EC8..=0x1ECB => 'i',
+        0x00F2..=0x00F6 | 0x01A1 | 0x1ECC..=0x1EE3 => 'o',
+        0x00F9..=0x00FC | 0x01B0 | 0x1EE4..=0x1EF1 => 'u',
+        0x00FD | 0x00FF | 0x1EF2..=0x1EF9 => 'y',
+        0x0111 => 'd',
         _ => c,
     }
 }
 
 fn slug(s: &str) -> String {
-    let s: String = s.to_lowercase().chars().map(fold_vi).map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let s: String = s.to_lowercase().chars().map(fold_latin).map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-").chars().take(40).collect()
 }
 
 fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
-    Ok(ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|e| format!("Ảnh hỏng hoặc không hỗ trợ: {e}"))?.into_rgba8())
+    Ok(ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|e| format!("Corrupted or unsupported image: {e}"))?.into_rgba8())
 }
 
-/// Một khung hình: phần có nội dung, màu BGRA nhân sẵn alpha, nén theo đoạn (số lượng << 1 | có phải dữ liệu thô).
+/// A single frame: cropped bounding box, premultiplied BGRA pixels, run-length encoded (`(len << 1) | is_raw`).
 pub struct Frame { pub x: u32, pub y: u32, pub w: u32, data: Box<[u32]> }
 
 impl Frame {
     fn cut(img: &RgbaImage, x0: u32, y0: u32, src: u32, px: u32) -> Frame {
-        // trung bình theo diện tích, tách ngang rồi dọc: thu nhỏ mượt, không răng cưa
+        // separable horizontal then vertical area average: smooth downscaling with no aliasing
         let n = px as usize;
         let k = src as f32 / px as f32;
         let spans: Vec<Vec<(usize, f32)>> = (0..n).map(|i| {
@@ -239,10 +239,10 @@ impl Frame {
         Frame { x: x0 as u32, y: y0 as u32, w: (x1 - x0) as u32, data: data.into() }
     }
 
-    /// Vẽ vào vùng `out` rộng `n` điểm đã xoá trắng.
+    /// Draws into a cleared `out` buffer of width `n`.
     pub fn draw(&self, out: &mut [u32], n: usize) { self.draw_at(out, n, 0, 0); }
 
-    /// Vẽ vào vùng `out` (bề rộng hàng `stride`) tại vị trí bù `(ox, oy)`.
+    /// Draws into `out` (row width `stride`) at offset `(ox, oy)`.
     pub fn draw_at(&self, out: &mut [u32], stride: usize, ox: usize, oy: usize) {
         let (w, mut at, mut i) = (self.w as usize, 0, 0);
         while i < self.data.len() {
@@ -257,7 +257,7 @@ impl Frame {
     }
 }
 
-/// Gấu & Mèo Cam dựng thời gian thực trên GPU nên không cần bung file sprite ra ổ đĩa.
+/// Built-in 3D models render in real time on the GPU, so no sprite sheets need to be unpacked to disk.
 pub fn install_builtin(_models: &Path) -> Result<(), String> { Ok(()) }
 
 pub fn list(models: &Path) -> Vec<Pack> {
@@ -269,9 +269,9 @@ pub fn list(models: &Path) -> Vec<Pack> {
     v
 }
 
-/// Import một file người dùng chọn. Kiểm tra xong hết mới đặt vào thư mục model.
+/// Imports a user-selected file. Moves it into the models directory only after full validation succeeds.
 pub fn import(name: &str, bytes: &[u8], models: &Path) -> Result<String, String> {
-    let io = |e: std::io::Error| format!("Không ghi được file: {e}");
+    let io = |e: std::io::Error| format!("Could not write file: {e}");
     let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = models.join(".import");
     let _ = fs::remove_dir_all(&tmp);
@@ -282,10 +282,10 @@ pub fn import(name: &str, bytes: &[u8], models: &Path) -> Result<String, String>
         if is_builtin(&p.id) { p.id = format!("{}-2", p.id); }
         fs::write(tmp.join("pack.json"), serde_json::to_vec_pretty(&p).unwrap()).map_err(io)?;
         if p.gpu_skin_id().is_none() {
-            for c in p.clips.keys() { p.frames(&tmp, c, 16)?; } // giải mã thử toàn bộ
+            for c in p.clips.keys() { p.frames(&tmp, c, 16)?; } // dry-run decode all clips
         }
         let to = models.join(&p.id);
-        if to.exists() { fs::remove_dir_all(&to).map_err(io)?; } // import lại cùng id = cập nhật
+        if to.exists() { fs::remove_dir_all(&to).map_err(io)?; } // re-importing the same ID updates it
         fs::rename(&tmp, to).map_err(io)?;
         Ok(p.id)
     })();
@@ -294,23 +294,23 @@ pub fn import(name: &str, bytes: &[u8], models: &Path) -> Result<String, String>
 }
 
 fn unzip(bytes: &[u8], to: &Path) -> Result<Pack, String> {
-    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "File zip bị hỏng")?;
-    let json = z.file_names().find(|n| *n == "pack.json" || n.ends_with("/pack.json")).ok_or("Trong zip không có pack.json")?.to_string();
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "Corrupted zip file")?;
+    let json = z.file_names().find(|n| *n == "pack.json" || n.ends_with("/pack.json")).ok_or("Missing pack.json inside zip")?.to_string();
     let root = json.trim_end_matches("pack.json").to_string();
     let mut read = |n: &str| -> Result<Vec<u8>, String> {
-        let f = z.by_name(&format!("{root}{n}")).map_err(|_| format!("Gói thiếu file {n}"))?;
+        let f = z.by_name(&format!("{root}{n}")).map_err(|_| format!("Pack is missing file {n}"))?;
         let mut v = Vec::new();
-        f.take(MAX_FILE + 1).read_to_end(&mut v).map_err(|_| format!("File {n} bị hỏng"))?;
-        if v.len() as u64 > MAX_FILE { return Err(format!("File {n} quá lớn")); }
+        f.take(MAX_FILE + 1).read_to_end(&mut v).map_err(|_| format!("File {n} is corrupted"))?;
+        if v.len() as u64 > MAX_FILE { return Err(format!("File {n} is too large")); }
         Ok(v)
     };
-    let p: Pack = serde_json::from_slice(&read("pack.json")?).map_err(|e| format!("pack.json sai định dạng: {e}"))?;
+    let p: Pack = serde_json::from_slice(&read("pack.json")?).map_err(|e| format!("Invalid pack.json format: {e}"))?;
     p.check()?;
     for f in p.files() { fs::write(to.join(f), read(f)?).map_err(|e| e.to_string())?; }
     if let Ok(i) = read("icon.png") {
         fs::write(to.join("icon.png"), i).map_err(|e| e.to_string())?;
     } else if let Some(idle) = p.clips.get("idle") {
-        // Tự cắt khung đầu tiên của clip idle làm icon.png nếu gói .zip không đính kèm icon
+        // Automatically crop the first frame of the idle clip as icon.png if the zip has no icon
         if let Ok(img) = fs::read(to.join(&idle.sheet)).ok().and_then(|b| decode(&b).ok()).ok_or(()) {
             let f = p.frame.min(img.width()).min(img.height()).max(1);
             let _ = image::imageops::crop_imm(&img, 0, 0, f, f).to_image().save(to.join("icon.png"));
@@ -319,9 +319,9 @@ fn unzip(bytes: &[u8], to: &Path) -> Result<Pack, String> {
     Ok(p)
 }
 
-/// Một ảnh tĩnh hoặc ảnh động -> model chỉ có động tác đứng yên, chân ảnh đặt đúng điểm bấm.
+/// Converts a single static or animated image into an idle-only model anchored at its bottom edge.
 fn from_image(stem: &str, bytes: &[u8], to: &Path) -> Result<Pack, String> {
-    let broken = |e: image::ImageError| format!("Ảnh hỏng hoặc không hỗ trợ: {e}");
+    let broken = |e: image::ImageError| format!("Corrupted or unsupported image: {e}");
     let (mut imgs, mut ms) = (vec![], 0);
     let mut collect = |frames: image::Frames| -> Result<(), String> {
         for f in frames.take(128) {
@@ -332,7 +332,7 @@ fn from_image(stem: &str, bytes: &[u8], to: &Path) -> Result<Pack, String> {
         }
         Ok(())
     };
-    match image::guess_format(bytes).map_err(|_| "Chỉ nhận file .zip, .png, .webp hoặc .gif")? {
+    match image::guess_format(bytes).map_err(|_| "Only .zip, .png, .webp, or .gif files are supported")? {
         ImageFormat::Gif => collect(GifDecoder::new(Cursor::new(bytes)).map_err(broken)?.into_frames())?,
         ImageFormat::WebP => { let d = WebPDecoder::new(Cursor::new(bytes)).map_err(broken)?; if d.has_animation() { collect(d.into_frames())? } }
         _ => {}
@@ -341,7 +341,7 @@ fn from_image(stem: &str, bytes: &[u8], to: &Path) -> Result<Pack, String> {
     let (w, h) = imgs[0].dimensions();
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
     for i in &imgs { for (x, y, p) in i.enumerate_pixels() { if p[3] > 8 { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x + 1); y1 = y1.max(y + 1); } } }
-    if x1 == 0 { return Err("Ảnh trong suốt hoàn toàn, không có gì để hiện".into()); }
+    if x1 == 0 { return Err("Image is completely transparent with nothing to display".into()); }
     const F: u32 = 320;
     let k = (240. / (y1 - y0) as f32).min(300. / (x1 - x0) as f32);
     let (tw, th) = ((((x1 - x0) as f32 * k) as u32).max(1), (((y1 - y0) as f32 * k) as u32).max(1));
@@ -354,7 +354,7 @@ fn from_image(stem: &str, bytes: &[u8], to: &Path) -> Result<Pack, String> {
     sheet.save(to.join("idle.png")).map_err(broken)?;
     image::imageops::crop_imm(&sheet, 0, 0, F, F).to_image().save(to.join("icon.png")).map_err(broken)?;
     let clip = Clip { sheet: "idle.png".into(), frames: imgs.len() as u32, ms: ms.clamp(50, 20_000), looped: true };
-    Ok(Pack { format: 1, id: String::new(), name: if stem.is_empty() { "Model mới".into() } else { stem.into() }, author: String::new(), frame: F, anchor: [160, 262], reach: [0., 0.], directions: 1, gpu_skin: None, clips: [("idle".into(), clip)].into(), sounds: BTreeMap::new() })
+    Ok(Pack { format: 1, id: String::new(), name: if stem.is_empty() { "New Model".into() } else { stem.into() }, author: String::new(), frame: F, anchor: [160, 262], reach: [0., 0.], directions: 1, gpu_skin: None, clips: [("idle".into(), clip)].into(), sounds: BTreeMap::new() })
 }
 
 #[cfg(test)]
@@ -369,18 +369,18 @@ pub mod tests {
         for (n, b) in files { z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(b).unwrap(); }
         z.finish().unwrap().into_inner()
     }
-    fn json(sheet: &str, frames: u32) -> Vec<u8> { format!(r#"{{"format":1,"id":"Mèo Cam","name":"Mèo Cam","frame":32,"anchor":[16,30],"clips":{{"idle":{{"sheet":"{sheet}","frames":{frames},"ms":500,"loop":true}}}}}}"#).into_bytes() }
+    fn json(sheet: &str, frames: u32) -> Vec<u8> { format!(r#"{{"format":1,"id":"Orange Cat","name":"Orange Cat","frame":32,"anchor":[16,30],"clips":{{"idle":{{"sheet":"{sheet}","frames":{frames},"ms":500,"loop":true}}}}}}"#).into_bytes() }
 
     #[test] fn builtin_has_all_26_moves_in_8_directions_and_heals() {
         let p = builtin_pack("gau").unwrap();
-        assert_eq!(p.name, "Gấu");
+        assert_eq!(p.name, "Gau");
         assert!(p.reach[0] > 0. && p.reach[1] > 0.);
-        assert_eq!(builtin_pack("cam").unwrap().name, "Mèo Cam");
+        assert_eq!(builtin_pack("cam").unwrap().name, "Orange Cat");
         assert_eq!(builtin_pack("tom").unwrap().name, "Chinese Tom");
         assert_eq!(builtin_pack("draco").unwrap().name, "Draco Ferret");
         assert_eq!(builtin_pack("capybara").unwrap().name, "Capybara");
         assert_eq!(builtin_pack("corgi").unwrap().name, "Corgi");
-        assert_eq!(builtin_pack("bunny").unwrap().name, "Thỏ Tai Cụp");
+        assert_eq!(builtin_pack("bunny").unwrap().name, "Lop Bunny");
         assert_eq!(builtin_pack("redpanda").unwrap().name, "Red Panda");
         assert_eq!(builtin_pack("axolotl").unwrap().name, "Axolotl");
         assert_eq!(builtin_pack("gojo").unwrap().name, "Gojo Cat");
@@ -404,27 +404,27 @@ pub mod tests {
     }
     #[test] fn imports_zip_flat_or_in_a_folder_and_updates_same_id() {
         let d = tmp("zip"); let s = png(64, 32);
-        assert_eq!(import("a.zip", &zip_of(&[("pack.json", &json("i.png", 2)), ("i.png", &s)]), &d).unwrap(), "meo-cam");
+        assert_eq!(import("a.zip", &zip_of(&[("pack.json", &json("i.png", 2)), ("i.png", &s)]), &d).unwrap(), "orange-cat");
         import("a.zip", &zip_of(&[("x/pack.json", &json("i.png", 2)), ("x/i.png", &s)]), &d).unwrap();
-        let l = list(&d); assert_eq!(l.len(), BUILTINS.len() + 1); assert_eq!((l[BUILTINS.len()].name.as_str(), l[BUILTINS.len()].nearest("sleep")), ("Mèo Cam", "idle"));
+        let l = list(&d); assert_eq!(l.len(), BUILTINS.len() + 1); assert_eq!((l[BUILTINS.len()].name.as_str(), l[BUILTINS.len()].nearest("sleep")), ("Orange Cat", "idle"));
     }
     #[test] fn imports_single_image_and_gif() {
         let d = tmp("img");
-        assert_eq!(import("Mèo vàng.png", &png(50, 90), &d).unwrap(), "meo-vang");
+        assert_eq!(import("Golden Cat.png", &png(50, 90), &d).unwrap(), "golden-cat");
         let mut g = vec![]; { let mut e = image::codecs::gif::GifEncoder::new(&mut g); for c in [0u8, 120, 250] { e.encode_frame(image::Frame::from_parts(RgbaImage::from_pixel(30, 20, image::Rgba([c, 9, 9, 255])), 0, 0, image::Delay::from_numer_denom_ms(100, 1))).unwrap(); } }
-        let id = import("quay.gif", &g, &d).unwrap(); let p = Pack::open(&d.join(id)).unwrap();
+        let id = import("spin.gif", &g, &d).unwrap(); let p = Pack::open(&d.join(id)).unwrap();
         assert_eq!((p.clips["idle"].frames, p.clips["idle"].ms), (3, 300));
-        assert_eq!(import("Gấu.png", &png(9, 9), &d).unwrap(), "gau-2", "không được đè Gấu gốc");
+        assert_eq!(import("Gau.png", &png(9, 9), &d).unwrap(), "gau-2", "must not overwrite built-in Gau");
     }
     #[test] fn rejects_bad_packs_and_leaves_nothing_behind() {
         let d = tmp("bad"); let s = png(64, 32); let z = zip_of(&[("pack.json", &json("i.png", 2)), ("i.png", &s)]);
         let cases: Vec<(&str, Vec<u8>)> = vec![
-            ("rỗng", vec![]), ("rác", b"hello world".to_vec()), ("zip cụt", z[..z.len() / 2].to_vec()), ("thiếu json", zip_of(&[("i.png", &s)])),
-            ("json hỏng", zip_of(&[("pack.json", b"{")])), ("thiếu ảnh", zip_of(&[("pack.json", &json("i.png", 2))])),
-            ("sai cỡ", zip_of(&[("pack.json", &json("i.png", 3)), ("i.png", &s)])), ("ảnh hỏng", zip_of(&[("pack.json", &json("i.png", 2)), ("i.png", b"PNG?")])),
-            ("0 khung", zip_of(&[("pack.json", &json("i.png", 0)), ("i.png", &s)])),
-            ("thoát thư mục", zip_of(&[("pack.json", &json("../../x.png", 2)), ("../../x.png", &s)])), ("ổ đĩa", zip_of(&[("pack.json", &json("C:x.png", 2)), ("C:x.png", &s)])),
-            ("trong suốt", { let mut b = Cursor::new(vec![]); RgbaImage::new(8, 8).write_to(&mut b, ImageFormat::Png).unwrap(); b.into_inner() }),
+            ("empty", vec![]), ("junk", b"hello world".to_vec()), ("truncated zip", z[..z.len() / 2].to_vec()), ("missing json", zip_of(&[("i.png", &s)])),
+            ("broken json", zip_of(&[("pack.json", b"{")])), ("missing image", zip_of(&[("pack.json", &json("i.png", 2))])),
+            ("wrong size", zip_of(&[("pack.json", &json("i.png", 3)), ("i.png", &s)])), ("broken image", zip_of(&[("pack.json", &json("i.png", 2)), ("i.png", b"PNG?")])),
+            ("zero frames", zip_of(&[("pack.json", &json("i.png", 0)), ("i.png", &s)])),
+            ("path traversal", zip_of(&[("pack.json", &json("../../x.png", 2)), ("../../x.png", &s)])), ("drive letter", zip_of(&[("pack.json", &json("C:x.png", 2)), ("C:x.png", &s)])),
+            ("transparent", { let mut b = Cursor::new(vec![]); RgbaImage::new(8, 8).write_to(&mut b, ImageFormat::Png).unwrap(); b.into_inner() }),
         ];
         for (n, b) in cases { assert!(import("x.zip", &b, &d).is_err(), "{n}"); assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "{n}"); }
     }

@@ -1,4 +1,4 @@
-//! Con mèo trên màn hình: một cửa sổ trong suốt nhỏ bám theo chuột, chạy trong luồng riêng.
+//! On-screen pet overlay: a small transparent window that follows the cursor on its own thread.
 use crate::{behavior::{Brain, Btn, Ev, Sense, Shape}, cursor, pack::{self, Frame, Pack}, pointer::{self, PointerCache, ScaledPointer}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::Settings, sound};
 use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::{Instant, SystemTime}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK}, Gdi::*}, System::{LibraryLoader::*, Threading::{CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
@@ -6,11 +6,11 @@ use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::{DwmFlush, DwmSetW
 pub enum Msg { Apply(Settings), Volume, Quit }
 
 pub static HOTKEY_OK: AtomicBool = AtomicBool::new(true);
-static RELOADED: AtomicBool = AtomicBool::new(false); // Windows vừa đổi theme/màn hình, có thể đã nạp lại con trỏ
-static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // nhận cuộn chuột dọc từ mọi nguồn
-static HWHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // nhận cuộn chuột ngang (tilt-wheel / lướt 2 ngón ngang)
+static RELOADED: AtomicBool = AtomicBool::new(false); // Windows changed theme/display and may have reloaded the cursor
+static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // vertical wheel delta collected from all sources
+static HWHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // horizontal wheel delta (tilt-wheel / two-finger horizontal swipe)
 static WHEEL_TID: AtomicU32 = AtomicU32::new(0);
-const BLANK_HOT: (i32, i32) = (7, 23); // điểm bấm lạ để nhận ra con trỏ trống của mình
+const BLANK_HOT: (i32, i32) = (7, 23); // unusual hotspot ratio used to recognize our own blank cursor
 
 pub struct Cat { tx: Sender<Msg>, thread: u32, join: std::thread::JoinHandle<()> }
 
@@ -21,7 +21,7 @@ impl Cat {
         let active = Arc::new(AtomicBool::new(false));
         let (vol, active_w) = (tx.clone(), active.clone());
         let join = std::thread::Builder::new().name("cat".into()).spawn(move || unsafe {
-            let ov = Overlay::new(models, active).expect("không tạo được cửa sổ overlay");
+            let ov = Overlay::new(models, active).expect("failed to create overlay window");
             let _ = id_tx.send(GetCurrentThreadId());
             ov.run(rx, on_hotkey);
         }).unwrap();
@@ -46,7 +46,7 @@ type Loaded = (u64, String, Vec<Frame>);
 type Shown = (*const Frame, Option<(i32, i32)>, (i32, i32));
 type PtrKey = (String, u32, u32, Option<SystemTime>, Option<SystemTime>);
 type PtrDraw<'a> = ((i32, i32), f32, &'a str, Option<&'a ScaledPointer>);
-/// Bộ ảnh đang dùng là của model nào, cỡ nào, pack.json ghi lúc nào (import lại cùng id thì giờ ghi đổi).
+/// Cache key identifying the active model ID, size, DPI, and pack.json mtime (re-importing the same ID bumps mtime).
 type Key = (String, u32, u32, Option<SystemTime>);
 
 struct Overlay {
@@ -74,11 +74,11 @@ impl Overlay {
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: w!("PawsorPet"), ..Default::default() });
         let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("PawsorPet"), w!("idle"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None)?;
-        // Loại trừ cửa sổ overlay khỏi Windows Aero Peek (rê vào ảnh xem trước trên taskbar/dock không bao giờ làm ẩn pet)
+        // Exclude overlay window from Windows Aero Peek so hovering taskbar previews never hides the pet
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, &TRUE as *const BOOL as *const _, size_of::<BOOL>() as u32);
         HOTKEY_OK.store(RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M' as u32).is_ok(), Relaxed);
         let blank = CreateCursor(Some(inst), BLANK_HOT.0, BLANK_HOT.1, 32, 32, [0xffu8; 128].as_ptr().cast(), [0u8; 128].as_ptr().cast())?;
-        // hàm không có trong tài liệu: cho biết cửa sổ nằm ở tầng nào (menu Start ở tầng cao hơn mọi app thường)
+        // undocumented API: reports the window's Z-order band (e.g. Start Menu sits above normal apps)
         let band = GetProcAddress(GetModuleHandleW(w!("user32.dll"))?, s!("GetWindowBand")).map(|f| std::mem::transmute(f));
         let hid_get_val = LoadLibraryW(w!("hid.dll")).ok()
             .and_then(|m| GetProcAddress(m, s!("HidP_GetUsageValue")))
@@ -113,7 +113,7 @@ impl Overlay {
             }
             let wd = WHEEL_DELTA.swap(0, Relaxed);
             if wd != 0 && self.s.enabled {
-                // Tránh đếm trùng cùng 1 lần cuộn nếu RAWINPUT chuột hoặc Touchpad HID vừa nhận trong 35 ms
+                // Avoid double-counting the same scroll if mouse RAWINPUT or Touchpad HID already fired within 35 ms
                 let now = self.now();
                 if should_accept_hook_wheel(now, self.last_raw_wheel, self.last_tp_wheel) {
                     self.event(Ev::Wheel(wd));
@@ -151,7 +151,7 @@ impl Overlay {
             self.active.store(self.s.enabled, Relaxed);
             let dev = |page, usage, flags, hwnd| RAWINPUTDEVICE { usUsagePage: page, usUsage: usage, dwFlags: flags, hwndTarget: hwnd };
             let devs = if self.s.enabled {
-                // Đăng ký cả Chuột (0x01/0x02) lẫn Precision Touchpad (0x0D/0x05) để bắt cuộn 2 ngón trong Chrome/Facebook/Zalo (Direct Manipulation)
+                // Register both Mouse (0x01/0x02) and Precision Touchpad (0x0D/0x05) to catch two-finger scrolls in Chrome/Direct Manipulation apps
                 [dev(0x01, 0x02, RIDEV_INPUTSINK, self.hwnd), dev(0x0D, 0x05, RIDEV_INPUTSINK, self.hwnd)]
             } else {
                 [dev(0x01, 0x02, RIDEV_REMOVE, HWND::default()), dev(0x0D, 0x05, RIDEV_REMOVE, HWND::default())]
@@ -178,7 +178,7 @@ impl Overlay {
         if self.s.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.s.pointer.as_str() }
     }
 
-    /// Đồng bộ ảnh con trỏ tuỳ chỉnh & dựng lại con trỏ phần cứng khi đổi kiểu, cỡ, ảnh hoặc điểm bấm mà không nạp lại model.
+    /// Syncs the custom pointer image and rebuilds hardware cursors when style, size, image, or hotspot changes without reloading the model.
     unsafe fn sync_pointer(&mut self) {
         let mt = if self.s.pointer == "custom" { pointer::mtimes(&self.data_dir) } else { (None, None) };
         let prev_mt = self.ptr_key.as_ref().map(|k| (k.3, k.4));
@@ -194,7 +194,7 @@ impl Overlay {
         }
     }
 
-    /// Dựng lại con trỏ phần cứng Windows (<= 64 px, dùng khi đè lên Start Menu / cửa sổ Admin hoặc ở chế độ đuổi theo Laser) cho cả model tích hợp lẫn model nhập ngoài.
+    /// Rebuilds the Windows hardware cursor (<= 64 px, used over Start Menu / elevated windows or in Free Chase mode) for both built-in and custom models.
     unsafe fn rebuild_hw_cursor(&mut self) {
         let eff = self.effective_pointer().to_string();
         let prev_look = self.look;
@@ -214,8 +214,8 @@ impl Overlay {
                 let px = self.rt_px;
                 let cpx = px.min(64);
                 let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
-                // Render trực tiếp bằng đúng kích thước FBO hiện tại (self.rt_px) rồi thu nhỏ CPU về 64px trong ~0.04ms
-                // -> TUYỆT ĐỐI KHÔNG thu nhỏ rồi phóng lại OpenGL FBO (206 -> 64 -> 206) gây lag GPU mỗi lần đổi model!
+                // Render directly at the current FBO size (self.rt_px) and downscale on CPU to 64px (~0.04ms)
+                // to avoid resizing the OpenGL FBO back and forth (206 -> 64 -> 206) when switching models.
                 let mut buf = if let Some(canvas) = &mut self.canvas {
                     let full_n = canvas.cat_n;
                     let idle_pose = rig::eval_skin_clip(skin, "idle", 0.0);
@@ -312,14 +312,9 @@ impl Overlay {
                 self.look(Look::Native);
                 if !self.gl_warned {
                     self.gl_warned = true;
-                    let vi = self.s.lang == "vi";
                     std::thread::spawn(move || unsafe {
-                        let title = if vi { w!("Pawsor - Không hỗ trợ OpenGL 3.3") } else { w!("Pawsor - OpenGL 3.3 unavailable") };
-                        let body = if vi {
-                            w!("Máy tính hoặc phiên Remote Desktop hiện tại không hỗ trợ OpenGL 3.3 để dựng model 3D tích hợp.\n\nCon trỏ Windows gốc vẫn được giữ nguyên. Bạn có thể cập nhật driver đồ họa hoặc dùng model ảnh (.zip / .png / .gif) trong Cài đặt.")
-                        } else {
-                            w!("This display adapter or Remote Desktop session does not support OpenGL 3.3 required for built-in 3D models.\n\nYour native Windows cursor has been kept intact. Update your GPU driver or import a sprite model (.zip / .png / .gif) in Settings.")
-                        };
+                        let title = w!("Pawsor - OpenGL 3.3 unavailable");
+                        let body = w!("This display adapter or Remote Desktop session does not support OpenGL 3.3 required for built-in 3D models.\n\nYour native Windows cursor has been kept intact. Update your GPU driver or import a sprite model (.zip / .png / .gif) in Settings.");
                         let _ = MessageBoxW(None, body, title, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
                     });
                 }
@@ -327,7 +322,7 @@ impl Overlay {
             let px = (self.s.size * self.dpi / 96).clamp(64, 448);
             self.rt_skin = Some(skin);
             self.rt_px = px;
-            // Tái sử dụng GDI Canvas khi kích thước/DPI không đổi (tránh hủy & cấp phát lại DIBSection mỗi lần đổi model!)
+            // Reuse the GDI Canvas when size and DPI are unchanged (avoids recreating the DIBSection on model switch)
             let pad = ptr_pad(self.dpi);
             if self.canvas.as_ref().is_none_or(|c| c.cat_n != px as usize || c.pad != pad) {
                 self.canvas = Canvas::new(px as usize, pad);
@@ -361,7 +356,7 @@ impl Overlay {
     unsafe fn loaded(&mut self, clip: String, frames: Vec<Frame>) {
         if let Some(p) = &mut self.pending { p.clips.insert(clip, frames); } else if let Some(s) = &mut self.sheets { s.clips.insert(clip, frames); }
         if !self.pending.as_ref().is_some_and(|p| p.clips.contains_key("idle")) { return; }
-        // bộ mới đã có dáng đứng: thay bộ cũ
+        // new pack has its idle clip ready: swap out the old one
         let new = self.pending.take().unwrap();
         let n = new.px as usize;
         self.canvas = Canvas::new(n, ptr_pad(self.dpi));
@@ -377,7 +372,7 @@ impl Overlay {
 
     fn load_sounds(&mut self) {
         if !self.sounds.is_empty() {
-            unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); } // dừng tiếng đang phát rồi mới giải phóng
+            unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); } // stop playback before freeing buffers
             for (_, old) in self.sounds.drain() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
         }
         if !self.s.sound { return; }
@@ -392,7 +387,7 @@ impl Overlay {
         let dir = self.models.join(&self.s.model);
         let Ok(p) = Pack::open(&dir) else { return };
         for (k, f) in p.sounds { if let Ok(w) = std::fs::read(dir.join(f)) { self.sounds.insert(k, Box::leak(sound::scaled(w, self.s.volume).into_boxed_slice())); } }
-        // Nếu gói tự import (vd. ảnh PNG/GIF đơn) chưa kèm âm thanh riêng thì dùng bộ âm mặc định để phản hồi đầy đủ như model tích hợp
+        // If a custom imported pack (e.g. single PNG/GIF) has no sounds of its own, fall back to the default sound set
         if self.sounds.is_empty() {
             for k in ["meow", "rage", "purr"] {
                 if let Some(w) = pack::builtin_sound(pack::BUILTIN, k) {
@@ -454,8 +449,8 @@ impl Overlay {
         }
     }
 
-    /// Đọc báo cáo HID trực tiếp từ Windows Precision Touchpad (UsagePage 0x0D / Usage 0x05):
-    /// bắt chính xác cử chỉ cuộn 2 ngón ngay cả trên Chrome, Facebook, Zalo, Antigravity (Direct Manipulation).
+    /// Reads raw HID reports directly from Windows Precision Touchpads (UsagePage 0x0D / Usage 0x05)
+    /// to accurately detect two-finger scrolling even in Chrome and other Direct Manipulation apps.
     unsafe fn touchpad_hid(&mut self, hdev: HANDLE, off: usize, sz: usize, cnt: usize) {
         let Some(get_val) = self.hid_get_val else { return };
         if sz == 0 || cnt == 0 || off + sz * cnt > self.hid_buf.len() { return; }
@@ -475,7 +470,7 @@ impl Overlay {
             let rep = self.hid_buf.as_ptr().add(off + i * sz);
             let mut fingers = 0u32;
             // HidP_Input = 0, Digitizer = 0x0D, ContactCount = 0x54
-            // Theo chuẩn Microsoft Precision Touchpad (Hybrid mode): fingers == 0 là gói nối tiếp của ngón thứ 2 trong cùng khung hình -> KHÔNG xóa tp_last!
+            // Per Microsoft Precision Touchpad spec (Hybrid mode): fingers == 0 is a continuation packet for contact #2 in the same frame -> do NOT clear tp_last
             let ok_cnt = get_val(0, 0x0D, 0, 0x54, &mut fingers, ppd_ptr, rep, sz as u32) >= 0;
             if !ok_cnt || fingers == 0 { continue; }
             if fingers < 2 {
@@ -483,7 +478,7 @@ impl Overlay {
                 continue;
             }
             let (mut x, mut y) = (0u32, 0u32);
-            // Đọc tọa độ ngón thứ 1 (LinkCollection = 1, fallback 0): GenericDesktop 0x01, X=0x30, Y=0x31
+            // Read contact #1 coordinates (LinkCollection = 1, fallback 0): GenericDesktop 0x01, X=0x30, Y=0x31
             let ok_y = get_val(0, 0x01, 1, 0x31, &mut y, ppd_ptr, rep, sz as u32) >= 0
                 || get_val(0, 0x01, 0, 0x31, &mut y, ppd_ptr, rep, sz as u32) >= 0;
             let ok_x = get_val(0, 0x01, 1, 0x30, &mut x, ppd_ptr, rep, sz as u32) >= 0
@@ -508,18 +503,18 @@ impl Overlay {
         }
     }
 
-    /// Một nhịp. Trả về số ms được nghỉ; 0 = chờ nhịp màn hình kế tiếp.
+    /// One simulation/render step. Returns ms to sleep, or 0 to wait for the next display vblank.
     unsafe fn step(&mut self) -> u32 {
         let now = self.now();
         let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
-        if GetCursorInfo(&mut ci).is_err() { self.hide(); self.look(Look::Native); return 200; } // màn hình khoá, UAC Secure Desktop
+        if GetCursorInfo(&mut ci).is_err() { self.hide(); self.look(Look::Native); return 200; } // lock screen or UAC Secure Desktop
         let pos = (ci.ptScreenPos.x, ci.ptScreenPos.y);
         let step_dx = (pos.0 - self.pos.0) as f32;
         let step_dy = (pos.1 - self.pos.1) as f32;
         let step_dist = step_dx.hypot(step_dy);
         if pos != self.pos { self.moved = now; }
 
-        // tay vẫn đẩy mà con trỏ đứng im ở mép màn hình
+        // user keeps pushing while the cursor is pinned against a monitor edge
         let raw = std::mem::take(&mut self.raw);
         let wall = |x: i32, y: i32| MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_invalid();
         let push = |r: i32, still: bool, x: i32, y: i32| if r != 0 && still && wall(pos.0 + x, pos.1 + y) { r } else { 0 };
@@ -527,7 +522,7 @@ impl Overlay {
         if (dx, dy) != (0, 0) { self.event(Ev::Push(dx, dy)); }
         self.pos = pos;
 
-        // lỡ mất tín hiệu nhả chuột (cửa sổ quyền admin) thì tự nhả
+        // release button state if an up event was missed (e.g. over an elevated window)
         let key_l = if self.swap_btn { VK_RBUTTON } else { VK_LBUTTON };
         let key_r = if self.swap_btn { VK_LBUTTON } else { VK_RBUTTON };
         if self.left && GetAsyncKeyState(key_l.0 as i32) >= 0 { self.left = false; self.event(Ev::Up(Btn::Left)); }
@@ -537,7 +532,7 @@ impl Overlay {
         self.last_step = now;
         let dpi_s = self.dpi.max(96) as f32 / 96.0;
 
-        // Chế độ đuổi theo chuột tự do (Free Chase / Laser): thú cưng có tọa độ & vận tốc riêng để tăng tốc, bo cua vòng cung và dừng cạnh con trỏ
+        // Free Chase mode: the pet tracks its own position and velocity to accelerate, curve, and stop beside the cursor
         let (draw_pos, pet_step_dist, chasing) = if self.s.chase {
             if !self.chase_active {
                 self.pet_pos = (pos.0 as f32, pos.1 as f32);
@@ -602,7 +597,7 @@ impl Overlay {
             if dx != self.dpi { self.dpi = dx; self.sync_pointer(); self.load(); }
         }
 
-        // Chỉ phân loại HCURSOR (gọi LoadCursorW / GetIconInfo) khi con trỏ hệ thống thực sự đổi handle -> tiết kiệm ~18 syscall/khung hình!
+        // Only reclassify HCURSOR (LoadCursorW / GetIconInfo) when the system cursor handle actually changes (~18 syscalls saved per frame)
         if ci.hCursor != self.last_hcur {
             self.last_hcur = ci.hCursor;
             let is = |id| LoadCursorW(None, id).is_ok_and(|c| c == ci.hCursor);
@@ -623,7 +618,7 @@ impl Overlay {
         let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag, allow_idle_play: !self.last_real, corner });
         if let Some(s) = snd { self.play(s); }
 
-        // xoay mượt góc điểm bấm quanh chấm chuột theo hướng mặt (360° liên tục cho GPU, 8 hướng cho sprite)
+        // Smoothly rotate hotspot offset around the pointer according to facing direction (continuous 360 deg for GPU, 8-way for sprites)
         let target = if self.rt_skin.is_some() { pose.want_yaw } else { pose.dir as f32 * std::f32::consts::FRAC_PI_4 };
         let diff = (target - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         let tau = if self.rt_skin.is_some() { 0.055 } else { 0.040 };
@@ -631,7 +626,7 @@ impl Overlay {
 
         let band_above = self.band.is_some_and(|f| { let mut b = 0; !over.is_invalid() && f(over, &mut b).as_bool() && b > 1 });
         let mut above = !band_above && is_above_overlay(self.hwnd, over);
-        // Nếu bị cửa sổ topmost thường (dock/thanh trên cùng) đè lên, chủ động nâng lại ngay (tối đa 3 lần/cửa sổ) trước khi hạ sang con trỏ nhỏ
+        // If covered by a normal topmost window (dock/top bar), proactively re-raise up to 3 times per window before falling back to the hardware cursor
         if above {
             if over != self.raise_over { self.raise_over = over; self.raise_tries = 0; }
             if self.raise_tries < 3 {
@@ -652,8 +647,8 @@ impl Overlay {
         let mouse_still = now.saturating_sub(self.moved) >= 180;
         let real = resolve_real_cursor(raw_real, self.last_real, showing, !ci.hCursor.is_invalid(), app_blank, mouse_still);
         self.last_real = real;
-        // Ẩn pet sau 450 ms khi app cố ý đặt con trỏ trong suốt (video/game `cursor: none`)
-        // hoặc khi hệ thống giấu con trỏ trong app toàn màn hình (không ẩn vì tính năng "Hide pointer while typing" ở cửa sổ thường).
+        // Hide the pet after 450 ms when an app intentionally sets a transparent cursor (video/game `cursor: none`)
+        // or when Windows hides the cursor inside a fullscreen app (avoiding hiding during normal "Hide pointer while typing").
         let hide_signal = app_blank || (!showing && self.in_fullscreen);
         let cursor_hidden = hide_signal && !real;
         let hide_for_cursor = if cursor_hidden {
@@ -674,7 +669,7 @@ impl Overlay {
         let dodge_tau = if real { 0.055 } else { 0.030 };
         let dodging = if (target_dodge - self.dodge).abs() < 0.005 { self.dodge = target_dodge; false } else { self.dodge += (target_dodge - self.dodge) * (1. - (-dt / dodge_tau).exp()); true };
 
-        // Đầu liếc trước & nghiêng nhẹ kiểu tò mò bằng lò xo giảm chấn; ở chế độ đuổi theo khi đứng cạnh chấm Laser thì dán mắt dõi theo chấm đỏ!
+        // Spring-damped curious head look-ahead & tilt; in chase mode while resting beside the pointer, gaze toward the cursor
         let active_look = now - self.moved < 240 || chasing;
         let (look_target, roll_target) = if self.s.chase && !chasing {
             let (gx, gy) = (pos.0 as f32 - self.pet_pos.0, pos.1 as f32 - self.pet_pos.1);
@@ -719,8 +714,8 @@ impl Overlay {
         let (ox, oy) = if self.s.chase {
             (0, 0)
         } else if pose.clip == "corner" {
-            // Khi rúc vào bất kỳ góc nào trong 4 góc màn hình (đặc biệt 2 góc trên), dịch nhẹ pet vào trong khung màn hình
-            // để đầu pet & bong bóng "?" luôn hiện rõ 100%, trong khi điểm bấm con trỏ vẫn neo chuẩn ở đúng góc!
+            // When tucked into any screen corner (especially top corners), nudge the pet inward
+            // so the head & "?" bubble remain fully visible while the click hotspot stays pinned to the corner.
             let cx = if left_w { (52.0 * dpi_s).round() as i32 } else if right_w { (-48.0 * dpi_s).round() as i32 } else { 0 };
             let cy = if top_w { (96.0 * dpi_s).round() as i32 } else if bot_w { (-12.0 * dpi_s).round() as i32 } else { 0 };
             (cx, cy)
@@ -734,9 +729,9 @@ impl Overlay {
         };
         let want_look = if use_native_ptr { Look::Native } else if self.s.chase { Look::PtrCursor } else { Look::Blank };
 
-        // ---- Nhánh GPU thời gian thực (Gấu, Mèo Cam, Chinese Tom, Draco Ferret): đúng tần số quét màn hình + 360° + bước theo quãng đường ----
+        // ---- Real-time GPU path (built-in 3D models & gpu_skin packs): native refresh rate + 360 deg + distance-driven stride ----
         if let Some(skin) = self.rt_skin {
-            // Tự khôi phục OpenGL nếu mất ngữ cảnh sau khi máy ngủ hoặc driver GPU khởi động lại
+            // Automatically recover the OpenGL context after sleep or a GPU driver reset
             if self.gpu.as_ref().is_some_and(|g| !g.ensure_current()) {
                 self.gpu = GpuRig::new_wgl();
             }
@@ -748,14 +743,14 @@ impl Overlay {
             let spec = rig::clip_spec(pose.clip);
             let phase = if spec.looped && matches!(pose.clip, "walk" | "run") {
                 if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
-                // Bước chân bám quãng đường thực tế + chặn trần tần suất (walk <= 3.0, run <= 4.2 vòng/s) để chạy nhanh bật bước dài rõ nét, không rung chân nhỏ
+                // Drive footsteps by actual distance traveled and cap frequency (walk <= 3.0, run <= 4.2 cycles/s) for crisp strides without jitter
                 let (stride_u, max_rate) = if pose.clip == "run" { (2.0, 4.2) } else { (1.05, 3.0) };
                 let stride_px = (stride_u * rig::PX * (self.rt_px as f32 / rig::F)).max(36.0);
                 let loops = (pet_step_dist / stride_px).clamp(dt * 0.45, dt * max_rate);
                 self.phase_ms = (self.phase_ms + loops * spec.ms as f32) % spec.ms as f32;
                 self.phase_ms
             } else if spec.looped && matches!(pose.clip, "roll" | "hroll") {
-                // Tích phân pha cuộn dọc/ngang liên tục theo dt và chiều cuộn: đổi chiều quay ngược mượt từ đúng góc hiện tại, tuyệt đối không nhảy cóc 180°!
+                // Continuously integrate scroll roll phase over dt and direction so reversing never jumps 180 deg
                 let ms = spec.ms.max(1) as f32;
                 if self.phase_clip != pose.clip { self.phase_clip = pose.clip; self.phase_ms = 0.; }
                 let dir = if pose.reverse { -1.0 } else { 1.0 };
@@ -785,7 +780,7 @@ impl Overlay {
                 if !self.s.pet_name.is_empty() && matches!(pose.clip, "idle" | "sit") {
                     crate::rig_gl::draw_name_tag(&mut canvas.rt_buf, cat_n, &self.s.pet_name, true);
                 }
-                // Mượn trực tiếp ảnh con trỏ đã thu nhỏ trong ptr_cache (0 clone, 0 cấp phát heap mỗi khung hình!)
+                // Borrow scaled custom pointer directly from ptr_cache (0 clones, 0 heap allocations per frame)
                 let custom_sp = if ptr_style == Some("custom") { self.ptr_cache.scaled(ptr_k, true) } else { None };
                 canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp)));
             }
@@ -797,7 +792,7 @@ impl Overlay {
                 else if pose.clip == "sleep" { 50 } else { 33 };
         }
 
-        // ---- Nhánh sprite (model người dùng tự import .zip/.png/.webp/.gif): đầy đủ hiệu ứng comic, bước chân theo quãng đường & độ nảy như model tích hợp ----
+        // ---- Sprite path (user-imported .zip/.png/.webp/.gif models): full comic FX, distance-driven stride, and procedural bounce ----
         let Some(sheets) = &self.sheets else { return 50 };
         let turning = turning && sheets.pack.directions == 8 && sheets.pack.reach != [0., 0.];
         let name = sheets.pack.nearest(pose.clip);
@@ -823,10 +818,10 @@ impl Overlay {
         let frame = &frames[(i + if sheets.pack.directions == 8 { pose.dir as u32 * c.frames } else { 0 }) as usize];
         let mut fx_t = (self.phase_ms / spec.ms.max(1) as f32).clamp(0.0, 1.0);
         if pose.reverse { fx_t = 1.0 - fx_t; }
-        // Chỉ vẽ hiệu ứng 2D bổ sung cho gói ảnh đơn/GIF thiếu clip (tránh vẽ đè 2 lớp lên gói sprite đầy đủ có sẵn hiệu ứng riêng)
+        // Only draw supplemental 2D FX for single-image/GIF packs missing the clip (avoid double-drawing over full sprite packs)
         let has_fx = fallback_motion && !spec.fx.is_empty() && !matches!(spec.fx, "idle" | "walk" | "sit");
         let show_tag = !self.s.pet_name.is_empty() && matches!(pose.clip, "idle" | "sit");
-        // Tạo độ nảy/nhún tự nhiên cho gói ảnh đơn (PNG/GIF) khi nhảy, chạy, bấm chuột, lăn hoặc chóng mặt
+        // Add natural procedural bounce for single-image packs (PNG/GIF) during hops, runs, clicks, rolls, and dizzy spins
         let (bx, by) = if fallback_motion {
             let k = sheets.px as f32 / 144.0;
             let a = fx_t * std::f32::consts::TAU;
@@ -870,9 +865,9 @@ impl Overlay {
                 self.shown = Some(next);
             }
         }
-        if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); } // để tests/desktop.py đọc được
+        if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); } // exposed for tests/desktop.py
         if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
-        self.look(want_look); // giữ mũi tên gốc khi tắt điểm ngắm, hoặc con trỏ laser phần cứng khi đuổi tự do
+        self.look(want_look); // keep native arrow when pointer is off, or hardware pointer cursor in Free Chase mode
         if now - self.moved < 250 || chasing || turning || trailing || dodging || has_fx || fallback_motion && matches!(pose.clip, "walk" | "run" | "hop" | "double" | "both") || step <= 40 { 0 } else { rest }
     }
 
@@ -900,7 +895,7 @@ impl Overlay {
         self.hot = cursor::arrow_hotspot();
         self.last_hcur = HCURSOR::default();
     }
-    /// Luồng riêng siêu nhẹ chỉ bơm GetMessageW cho WH_MOUSE_LL: giữ JoinHandle và chờ luồng cũ thoát hẳn trước khi tạo mới.
+    /// Lightweight dedicated thread that only pumps GetMessageW for WH_MOUSE_LL; keeps its JoinHandle and joins cleanly on stop.
     fn start_wheel_hook(&mut self) {
         if self.wheel_hook.is_some() { return; }
         let (tx, rx) = channel();
@@ -963,8 +958,8 @@ impl Sheets {
     }
 }
 
-/// Kiểm tra xem cửa sổ `over` (chỉ xét cửa sổ thực sự có WS_EX_TOPMOST như UAC không làm tối màn hình
-/// hoặc app Admin Always-on-top) có đang nằm trên `overlay` theo Z-order dù đã gọi HWND_TOPMOST hay không.
+/// Checks whether `over` (only considering true WS_EX_TOPMOST windows such as non-dimmed UAC dialogs
+/// or elevated always-on-top apps) still sits above `overlay` in Z-order even after setting HWND_TOPMOST.
 unsafe fn is_above_overlay(overlay: HWND, over: HWND) -> bool {
     if over.is_invalid() || over == overlay { return false; }
     if GetWindowLongW(over, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 { return false; }
@@ -978,7 +973,7 @@ unsafe fn is_above_overlay(overlay: HWND, over: HWND) -> bool {
     false
 }
 
-/// App toàn màn hình (game, video, trình chiếu) đang nằm dưới con trỏ. Cửa sổ phóng to bình thường vẫn có thanh tiêu đề.
+/// Detects a fullscreen app (game, video, presentation) under the cursor. Maximized windows still have a caption bar.
 unsafe fn fullscreen_at(p: POINT) -> bool {
     let w = GetForegroundWindow();
     let (mut r, mut mi) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
@@ -987,7 +982,7 @@ unsafe fn fullscreen_at(p: POINT) -> bool {
     if r.left > m.left || r.top > m.top || r.right < m.right || r.bottom < m.bottom || GetWindowLongW(w, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 { return false; }
     let mut name = [0u16; 64];
     let n = GetClassNameW(w, &mut name) as usize;
-    // nền desktop, Alt+Tab, Task View cũng phủ kín màn hình nhưng không phải app (so sánh trực tiếp UTF-16, 0 cấp phát heap!)
+    // Desktop wallpaper, Alt+Tab, and Task View also cover the monitor but are not fullscreen apps (direct UTF-16 comparison, 0 allocations)
     !is_desktop_shell_class(&name[..n])
 }
 
@@ -1004,8 +999,8 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
-/// Hook mức thấp cực nhẹ (~50ns, không lock/cấp phát): chỉ bắt cuộn chuột dọc & ngang từ mọi nguồn
-/// (chuột rời, touchpad 2 ngón, driver cuộn mượt Logitech/Razer, Chrome/Zalo/Facebook) mà RAWINPUT có thể bỏ sót.
+/// Ultra-light low-level mouse hook (~50ns, lock-free, allocation-free): captures vertical & horizontal scroll events
+/// from every source (mice, two-finger touchpads, smooth-scroll drivers, browsers) that RAWINPUT might miss.
 extern "system" fn wheel_hook_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code >= 0 && matches!(w.0 as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
         let info = unsafe { &*(l.0 as *const MSLLHOOKSTRUCT) };
@@ -1049,7 +1044,7 @@ impl Canvas {
     unsafe fn present_gpu(&mut self, hwnd: HWND, at: POINT, ptr: Option<PtrDraw<'_>>) {
         let _ = GdiFlush();
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
-        // Nếu khung trước và khung này đều không vẽ con trỏ ra vùng lề pad -> bỏ qua xóa trắng lề (~65% băng thông RAM!)
+        // If neither the previous nor current frame draws a pointer into the pad margin, skip clearing margins (~65% RAM bandwidth saved)
         if self.dirty_margins || ptr.is_some() {
             px.fill(0);
         }
@@ -1079,8 +1074,8 @@ fn is_pawsor_blank_hot(x: i32, y: i32) -> bool {
     x >= 1 && y >= 2 * x && (x * BLANK_HOT.1 - y * BLANK_HOT.0).abs() <= 30
 }
 
-/// Phân loại `hcur`: có hình (`Visible`), con trỏ trống của Pawsor (`PawsorBlank`: trong suốt + hotspot đúng tỉ lệ 7:23),
-/// hay con trỏ trong suốt do app khác tự đặt để giấu chuột (`AppBlank`).
+/// Classifies `hcur` as `Visible`, `PawsorBlank` (transparent + 7:23 hotspot ratio),
+/// or `AppBlank` (transparent cursor set by another app to hide the pointer).
 unsafe fn classify_blank_cursor(hcur: HCURSOR) -> BlankKind {
     if hcur.is_invalid() { return BlankKind::Visible; }
     let mut info = ICONINFO::default();
@@ -1113,7 +1108,7 @@ unsafe fn classify_blank_cursor(hcur: HCURSOR) -> BlankKind {
             }
         }
     } else if !info.hbmColor.is_invalid() {
-        // Trường hợp Windows Accessibility Pointer Size > 1 hoặc app chuyển con trỏ trống sang 32-bit ARGB (toàn bộ alpha == 0)
+        // Handle Windows Accessibility Pointer Size > 1 or apps converting blank cursors to 32-bit ARGB (all alpha == 0)
         let mut bm = BITMAP::default();
         if GetObjectW(info.hbmColor.into(), size_of::<BITMAP>() as i32, Some((&raw mut bm).cast())) != 0
             && bm.bmBitsPixel == 32 && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmWidthBytes > 0
@@ -1134,15 +1129,15 @@ unsafe fn classify_blank_cursor(hcur: HCURSOR) -> BlankKind {
     else { BlankKind::AppBlank }
 }
 
-/// Con trỏ thật cần giữ nguyên (không vẽ chồng mũi tên mèo): gồm con trỏ chính xác (chữ I/kéo giãn khi bật keep_shapes)
-/// VÀ mọi con trỏ tùy biến của ứng dụng ngoài (bàn tay Google Maps/Figma, cọ vẽ...).
+/// Real cursors that should stay visible (without drawing the pet pointer on top):
+/// precision system cursors (I-beam / resize when keep_shapes is on) AND custom third-party app cursors (e.g. Figma/Maps/brushes).
 fn is_real_cursor(valid: bool, replaced_sys: bool, precise_sys: bool, keep_shapes: bool) -> bool {
     let foreign = valid && !replaced_sys && !precise_sys;
     foreign || (keep_shapes && precise_sys)
 }
 
-/// Giữ ổn định trạng thái né con trỏ thật khi đang gõ chữ (chuột đứng yên): tránh pet giật lên xuống
-/// khi Windows tạm tắt CURSOR_SHOWING, trả hCursor=NULL, hoặc app chớp qua lại giữa I-beam và mũi tên theo từng phím gõ.
+/// Stabilizes real-cursor dodging while typing (cursor still): prevents the pet from bouncing
+/// when Windows clears CURSOR_SHOWING, reports hCursor=NULL, or an app flickers between I-beam and arrow on keystrokes.
 fn resolve_real_cursor(raw_real: bool, prev_real: bool, showing: bool, valid_hcur: bool, app_blank: bool, mouse_still: bool) -> bool {
     if raw_real { return true; }
     if app_blank { return false; }
@@ -1150,7 +1145,7 @@ fn resolve_real_cursor(raw_real: bool, prev_real: bool, showing: bool, valid_hcu
     false
 }
 
-/// Chỉ nhận sự kiện cuộn từ WH_MOUSE_LL nếu RAWINPUT chuột và Touchpad HID không vừa ghi nhận trong 35 ms.
+/// Accepts a WH_MOUSE_LL wheel event only if neither mouse RAWINPUT nor Touchpad HID fired within the last 35 ms.
 fn should_accept_hook_wheel(now: u64, last_raw: u64, last_tp: u64) -> bool {
     now.saturating_sub(last_raw) > 35 && now.saturating_sub(last_tp) > 35
 }
@@ -1161,18 +1156,18 @@ mod tests {
 
     #[test]
     fn foreign_and_precise_cursors_avoid_double_pointer() {
-        assert!(!is_real_cursor(true, true, false, true)); // mũi tên chuẩn đã bị Pawsor thay -> vẽ mũi tên mèo
-        assert!(is_real_cursor(true, false, true, true));  // chữ I / kéo giãn khi bật keep_shapes -> con trỏ thật
-        assert!(!is_real_cursor(true, false, true, false)); // chữ I khi tắt keep_shapes -> đã bị Pawsor thay
-        assert!(is_real_cursor(true, false, false, true)); // con trỏ lạ (Figma/Maps/cọ vẽ) -> con trỏ thật
-        assert!(is_real_cursor(true, false, false, false)); // con trỏ lạ vẫn là con trỏ thật kể cả khi tắt keep_shapes
-        assert!(!is_real_cursor(false, false, false, true)); // handle rỗng -> không coi là con trỏ lạ
-        // Đang đứng ở ô gõ chữ (prev_real=true) mà gõ phím làm CURSOR_SHOWING=0 / hCursor=NULL / chớp mũi tên lúc chuột đứng yên -> giữ nguyên real=true, không giật lên xuống
+        assert!(!is_real_cursor(true, true, false, true)); // standard arrow replaced by Pawsor -> draw pet pointer
+        assert!(is_real_cursor(true, false, true, true));  // I-beam / resize with keep_shapes on -> real cursor
+        assert!(!is_real_cursor(true, false, true, false)); // I-beam with keep_shapes off -> replaced by Pawsor
+        assert!(is_real_cursor(true, false, false, true)); // foreign app cursor (Figma/Maps/brush) -> real cursor
+        assert!(is_real_cursor(true, false, false, false)); // foreign cursor stays real even when keep_shapes is off
+        assert!(!is_real_cursor(false, false, false, true)); // null handle -> not treated as foreign cursor
+        // While stationary in a text field (prev_real=true), keystrokes causing CURSOR_SHOWING=0 / hCursor=NULL / arrow flicker keep real=true
         assert!(resolve_real_cursor(false, true, false, false, false, false));
         assert!(resolve_real_cursor(false, true, true, true, false, true));
-        // Khi người dùng thực sự di chuột rời khỏi ô chữ -> nhả ngay về false
+        // Once the user actually moves the mouse out of the text field -> immediately release back to false
         assert!(!resolve_real_cursor(false, true, true, true, false, false));
-        // App đặt con trỏ trong suốt (video/game) -> không giữ real=true để còn tự ẩn sau 450ms
+        // App sets a transparent cursor (video/game) -> do not hold real=true so auto-hide triggers after 450ms
         assert!(!resolve_real_cursor(false, true, true, true, true, true));
     }
 
@@ -1180,10 +1175,10 @@ mod tests {
     fn blank_cursor_copy_is_recognized_without_gdi_leak() {
         use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS};
         for (x, y) in [(7, 23), (5, 15), (11, 35), (14, 46)] {
-            assert!(is_pawsor_blank_hot(x, y), "({x},{y}) phải là hotspot của Pawsor");
+            assert!(is_pawsor_blank_hot(x, y), "({x},{y}) should match Pawsor blank hotspot");
         }
         for (x, y) in [(0, 0), (1, 1), (16, 16)] {
-            assert!(!is_pawsor_blank_hot(x, y), "({x},{y}) không phải hotspot của Pawsor");
+            assert!(!is_pawsor_blank_hot(x, y), "({x},{y}) should not match Pawsor blank hotspot");
         }
         unsafe {
             let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
@@ -1213,7 +1208,7 @@ mod tests {
             let g0 = GetGuiResources(proc, GR_GDIOBJECTS);
             for _ in 0..200 { assert_eq!(classify_blank_cursor(scaled_blank), BlankKind::PawsorBlank); }
             let g1 = GetGuiResources(proc, GR_GDIOBJECTS);
-            assert!(g1 <= g0 + 2, "classify_blank_cursor không được rò rỉ GDI: {g0} -> {g1}");
+            assert!(g1 <= g0 + 2, "classify_blank_cursor must not leak GDI handles: {g0} -> {g1}");
             let _ = DestroyCursor(blank);
             let _ = DestroyCursor(copy);
             let _ = DestroyCursor(scaled_blank);

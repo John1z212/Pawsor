@@ -1,19 +1,19 @@
-//! Đổi con trỏ hệ thống. Chỉ đổi trong phiên hiện tại, không ghi registry, nên luôn trả lại được.
+//! System cursor replacement. Modifies only the current session without touching the registry, so it can always be restored.
 use windows::Win32::{Foundation::CloseHandle, Graphics::Gdi::*, System::Threading::*, UI::WindowsAndMessaging::*};
 
 const PLAIN: [SYSTEM_CURSOR_ID; 7] = [OCR_NORMAL, OCR_WAIT, OCR_UP, OCR_NO, OCR_HAND, OCR_APPSTARTING, SYSTEM_CURSOR_ID(32651)];
-/// Chữ I, dấu cộng, kéo giãn: cần độ chính xác nên mặc định giữ nguyên.
+/// I-beam, crosshair, and resize arrows need precision, so they are kept intact by default.
 const PRECISE: [SYSTEM_CURSOR_ID; 7] = [OCR_IBEAM, OCR_CROSS, OCR_SIZENWSE, OCR_SIZENESW, OCR_SIZEWE, OCR_SIZENS, OCR_SIZEALL];
 
 pub fn restore() { unsafe { let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); } }
 
 pub fn replace(with: HCURSOR, keep_shapes: bool) {
     for id in PLAIN.iter().chain(PRECISE.iter().filter(|_| !keep_shapes)) {
-        unsafe { if let Ok(c) = CopyIcon(HICON(with.0)) { let _ = SetSystemCursor(HCURSOR(c.0), *id); } } // SetSystemCursor huỷ bản được đưa vào nên phải chép
+        unsafe { if let Ok(c) = CopyIcon(HICON(with.0)) { let _ = SetSystemCursor(HCURSOR(c.0), *id); } } // SetSystemCursor destroys the handle passed in, so copy it first
     }
 }
 
-/// Ảnh BGRA nhân sẵn alpha -> con trỏ.
+/// Converts premultiplied BGRA pixels into a hardware cursor.
 pub fn make(px: &[u32], n: i32, hot: (i32, i32)) -> Option<HCURSOR> {
     unsafe {
         let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
@@ -32,7 +32,7 @@ pub fn make(px: &[u32], n: i32, hot: (i32, i32)) -> Option<HCURSOR> {
     }
 }
 
-/// Điểm bấm của mũi tên hiện tại: dùng để phát hiện Windows tự nạp lại con trỏ gốc.
+/// Hotspot of the current arrow cursor: used to detect when Windows reloads the default system cursor.
 pub fn arrow_hotspot() -> Option<(i32, i32)> {
     unsafe {
         let mut i = ICONINFO::default();
@@ -43,7 +43,7 @@ pub fn arrow_hotspot() -> Option<(i32, i32)> {
     }
 }
 
-/// Tiến trình canh: Gau chết kiểu gì thì con trỏ gốc cũng quay về.
+/// Watchdog process: restores the original system cursor no matter how Pawsor exits.
 pub fn watchdog(pid: u32) {
     unsafe { if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(h, INFINITE); let _ = CloseHandle(h); } }
     restore();

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::{Cursor, Read}, path::Path};
 
 pub const BUILTIN: &str = "gau";
-pub const BUILTINS: [&str; 9] = ["gau", "cam", "tom", "draco", "capybara", "corgi", "bunny", "redpanda", "axolotl"];
+pub const BUILTINS: [&str; 11] = ["gau", "cam", "tom", "draco", "capybara", "corgi", "bunny", "redpanda", "axolotl", "gojo", "cinna"];
 static GAU_ICON: &[u8] = include_bytes!("../../packs/gau/icon.png");
 static CAM_ICON: &[u8] = include_bytes!("../../packs/cam/icon.png");
 static TOM_ICON: &[u8] = include_bytes!("../../packs/tom/icon.png");
@@ -14,6 +14,8 @@ static CORGI_ICON: &[u8] = include_bytes!("../../packs/corgi/icon.png");
 static BUNNY_ICON: &[u8] = include_bytes!("../../packs/bunny/icon.png");
 static REDPANDA_ICON: &[u8] = include_bytes!("../../packs/redpanda/icon.png");
 static AXOLOTL_ICON: &[u8] = include_bytes!("../../packs/axolotl/icon.png");
+static GOJO_ICON: &[u8] = include_bytes!("../../packs/gojo/icon.png");
+static CINNA_ICON: &[u8] = include_bytes!("../../packs/cinna/icon.png");
 static MEOW_WAV: &[u8] = include_bytes!("../../packs/gau/meow.wav");
 static HISS_WAV: &[u8] = include_bytes!("../../packs/gau/hiss.wav");
 static PURR_WAV: &[u8] = include_bytes!("../../packs/gau/purr.wav");
@@ -27,12 +29,12 @@ pub fn builtin_icon(id: &str) -> Option<&'static [u8]> {
     match id {
         "gau" => Some(GAU_ICON), "cam" => Some(CAM_ICON), "tom" => Some(TOM_ICON), "draco" => Some(DRACO_ICON),
         "capybara" => Some(CAPYBARA_ICON), "corgi" => Some(CORGI_ICON), "bunny" => Some(BUNNY_ICON),
-        "redpanda" => Some(REDPANDA_ICON), "axolotl" => Some(AXOLOTL_ICON),
+        "redpanda" => Some(REDPANDA_ICON), "axolotl" => Some(AXOLOTL_ICON), "gojo" => Some(GOJO_ICON), "cinna" => Some(CINNA_ICON),
         _ => None,
     }
 }
 pub fn builtin_sound(model: &str, name: &str) -> Option<&'static [u8]> {
-    if matches!(model, "draco" | "capybara" | "corgi" | "bunny" | "redpanda" | "axolotl") {
+    if matches!(model, "draco" | "capybara" | "corgi" | "bunny" | "redpanda" | "axolotl" | "cinna") {
         return match name { "meow" => Some(DRACO_DOOK_WAV), "rage" => Some(DRACO_HISS_WAV), "purr" => Some(DRACO_CHUCKLE_WAV), _ => None };
     }
     match name { "meow" => Some(MEOW_WAV), "rage" => Some(HISS_WAV), "purr" => Some(PURR_WAV), _ => None }
@@ -42,7 +44,7 @@ pub fn builtin_pack(id: &str) -> Option<Pack> {
     let name = match id {
         "gau" => "Gấu", "cam" => "Mèo Cam", "tom" => "Chinese Tom", "draco" => "Draco Ferret",
         "capybara" => "Capybara", "corgi" => "Corgi", "bunny" => "Thỏ Tai Cụp",
-        "redpanda" => "Red Panda", "axolotl" => "Axolotl",
+        "redpanda" => "Red Panda", "axolotl" => "Axolotl", "gojo" => "Gojo Cat", "cinna" => "Cinnamoroll",
         _ => return None,
     };
     let clips = crate::rig::ALL_CLIPS.into_iter().map(|c| {
@@ -88,6 +90,8 @@ impl Pack {
             Some("bunny") => Some(8.0),
             Some("redpanda") => Some(9.0),
             Some("axolotl") => Some(10.0),
+            Some("gojo") => Some(11.0),
+            Some("cinna") => Some(12.0),
             _ => None,
         }
     }
@@ -379,6 +383,7 @@ pub mod tests {
         assert_eq!(builtin_pack("bunny").unwrap().name, "Thỏ Tai Cụp");
         assert_eq!(builtin_pack("redpanda").unwrap().name, "Red Panda");
         assert_eq!(builtin_pack("axolotl").unwrap().name, "Axolotl");
+        assert_eq!(builtin_pack("gojo").unwrap().name, "Gojo Cat");
         for m in BUILTINS {
             assert!(builtin_icon(m).is_some(), "missing icon for {m}");
             assert!(builtin_pack(m).and_then(|pk| pk.gpu_skin_id()).is_some(), "missing gpu_skin for {m}");

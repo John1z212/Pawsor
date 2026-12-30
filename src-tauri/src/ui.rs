@@ -839,6 +839,8 @@ impl eframe::App for AppUi {
                                             "bunny" => Color32::from_rgb(0xfc, 0xf1, 0xf3),
                                             "redpanda" => Color32::from_rgb(0xfd, 0xf0, 0xe8),
                                             "axolotl" => Color32::from_rgb(0xfd, 0xee, 0xf5),
+                                            "gojo" => Color32::from_rgb(0xef, 0xf2, 0xfb),
+                                            "cinna" => Color32::from_rgb(0xea, 0xf4, 0xfd),
                                             _ => CARD,
                                         };
                                         let stroke = if active { Stroke::new(1.8_f32, INK) } else if resp.hovered() { Stroke::new(1.2_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };

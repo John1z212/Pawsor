@@ -84,18 +84,21 @@ Tài liệu này tổng hợp toàn bộ bài học kỹ thuật và thẩm mỹ
 
 ---
 
-## 7. Quy Trình Kiểm Chứng Bắt Buộc Trước Khi Báo Xong (Zero-Shortcut QA)
+## 7. Quy Trình Kiểm Chứng Bắt Buộc Trước Khi Báo Xong (Zero-Shortcut Live QA)
 
-Không bao giờ giao bản sửa chưa tự kiểm chứng để người dùng phải tự đi tìm lỗi ngách:
+Không bao giờ giao bản sửa chưa tự chạy thử thật để người dùng phải tự đi tìm lỗi ngách, và **tuyệt đối không chỉ soi ảnh tĩnh `snap_yaw`**:
 
-1. **Test đầy đủ**: chạy `cargo test -- --test-threads=1` — phải pass 100% (bao gồm test vật lý từng loài, test `roll` liên tục, test `±90°` không cắt biên, test ma trận hiển thị FX, test updater).
+1. **Test tự động đầy đủ (bao gồm mô phỏng chuyển động thực)**:
+   - Chạy `cargo test -- --test-threads=1` — phải pass 100% (vật lý từng loài, `roll` liên tục, `±90°` không cắt biên, ma trận hiển thị FX, updater).
+   - Bắt buộc có bước kiểm tra **chuyển động sống có lò xo thật** (`dt = 16ms`, `set_motion(spd, omega)` cho vẩy chuột gắt, quặt chữ U 180°, phanh gấp, chạy ngang, xoay đuôi, ngủ, kéo thả) kèm kiểm tra **liên thông hình khối (`connected components == 1`)** để đảm bảo đuôi/tai/chi không bao giờ bị kéo dãn đứt rời khi lia chuột mạnh.
 2. **Clippy sạch tuyệt đối**: chạy `cargo clippy --all-targets -- -D warnings` — 0 warning.
-3. **Soi ảnh render thật bằng mắt (`PAWSOR_DUMP_DIR`)**:
-   - Xuất và mở ảnh độ phân giải cao kiểm tra các góc nhìn + 4 pha `roll` + `"file"` cho model vừa sửa/thêm.
-   - Kiểm tra cụ thể: viền có mịn không, đuôi có bị cụt/gập không, đạo cụ có che sai lớp hay lộ đáy (như mông thò dưới đáy bồn Onsen) không.
-4. **Dựng release & tự khởi chạy lại sạch**:
-   - Build `cargo build --release`.
-   - Tự dừng `Pawsor.exe` cũ, phục hồi con trỏ Windows (`SPI_SETCURSORS`), ghi đè `D:\Pawsor\Pawsor.exe`, và mở lại ứng dụng để người dùng kiểm tra trực tiếp.
+3. **Soi ảnh render độ phân giải cao (`PAWSOR_DUMP_DIR`)**:
+   - Xuất và mở ảnh HD (`>= 288×288/ô`) kiểm tra đa góc nhìn + 8 pha chuyển động thật + 4 pha `roll` + `"file"` cho model vừa sửa/thêm.
+   - Kiểm tra cụ thể: viền có mịn không, đuôi có bị cụt/đứt/gập không, đạo cụ có che sai lớp hay lộ đáy không.
+4. **BẮT BUỘC mở `Pawsor.exe` thật & tự test rê chuột toàn bộ chức năng trên máy**:
+   - Build `cargo build --release`, dừng `Pawsor.exe` cũ, phục hồi con trỏ Windows (`SPI_SETCURSORS`), ghi đè `D:\Pawsor\Pawsor.exe`, và khởi chạy thật trên desktop.
+   - **Tự thực hiện test chuột thật trực tiếp trên model vừa làm**: đứng yên, lia nhanh trái/phải, quặt chữ U đột ngột, lăn chuột lên/xuống (`roll`), click/giữ/kéo và các tương tác chính (trả con trỏ về vị trí cũ sau khi test).
+   - Chụp ảnh trực tiếp cửa sổ lớp phủ `PawsorPet` đang chạy thật (dùng `SetProcessDpiAwarenessContext(-4)` + `BitBlt` với `CAPTUREBLT`), mở ảnh lên soi kỹ bằng mắt để tự phát hiện và sửa triệt để mọi điểm bất hợp lý / mất tự nhiên trước khi bàn giao cho người dùng.
 5. **Chính sách phát hành GitHub**:
    - Chỉ commit/push/tạo Release khi người dùng xác nhận.
    - Luôn tăng số phiên bản đồng bộ ở `src-tauri/Cargo.toml` và `src-tauri/app.manifest`, và không bao giờ đưa pack riêng tư vào git hay Release.

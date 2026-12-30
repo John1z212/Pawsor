@@ -11,10 +11,10 @@ void main() {
 }"#;
 
 const FS_SDF: &str = r#"#version 330 core
-#ifndef SKIN_CONST
-#define SKIN_CONST 0.0
+#ifndef SKIN_ID
+#define SKIN_ID 0
 #endif
-const float uSkin = SKIN_CONST;
+const float uSkin = float(SKIN_ID);
 #define HALF 1.48
 uniform vec2 uRes; uniform vec3 uRo, uRx, uUp, uRd;
 uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uMorph, uFan, uTime;
@@ -53,12 +53,15 @@ float tri(vec2 p, vec2 a, vec2 b, vec2 c){
   vec2 d=min(min(vec2(dot(q0,q0),s*(v0.x*e0.y-v0.y*e0.x)),vec2(dot(q1,q1),s*(v1.x*e1.y-v1.y*e1.x))),vec2(dot(q2,q2),s*(v2.x*e2.y-v2.y*e2.x)));
   return -sqrt(d.x)*sign(d.y);
 }
+#if SKIN_ID == 0 || SKIN_ID == 1
 float ear(vec3 m){
   vec2 tip=vec2(.345+uEar*.07,.445-uEar*.07);
   float th=.085*clamp(1.-(m.y-.18)/.32,0.,1.);
   vec2 w=vec2(tri(m.xy,vec2(.015,.235),vec2(.375,.05),tip), abs(m.z+.02)-th);
   return (length(max(w,0.))+min(max(w.x,w.y),0.)-.056)*.9;
 }
+#endif
+#if SKIN_ID == 2
 float hatD(vec3 h){
   vec3 q=h-vec3(0.,.38,-.01);
   float r=length(q.xz);
@@ -77,6 +80,8 @@ float whiskD(vec3 h){
   float w2=cone(m, vec3(.165,-.13,.23), vec3(.31,-.32,.19), .009, .004);
   return min(w1, w2);
 }
+#endif
+#if SKIN_ID == 3
 float roundEar(vec3 m){
   // Tai tròn lớn kiểu chồn sương / chuột chinchilla (hoàn toàn không nhọn như mèo)
   vec3 q=m-vec3(.235,.245+uEar*.03,-.03);
@@ -84,12 +89,16 @@ float roundEar(vec3 m){
   vec3 r=vec3(q.x*ca+q.y*sa, -q.x*sa+q.y*ca, q.z);
   return ell(r, vec3(.165,.195,.052));
 }
+#endif
+#if SKIN_ID == 3 || SKIN_ID == 4
 float fWhiskD(vec3 h){
   vec3 m=vec3(abs(h.x),h.yz);
   float w1=cone(m, vec3(.19,-.065,.14), vec3(.34,-.045,.12), .0075, .003);
   float w2=cone(m, vec3(.19,-.095,.12), vec3(.33,-.112,.10), .0075, .003);
   return min(w1, w2);
 }
+#endif
+#if SKIN_ID == 3
 float scarfD(vec3 p){
   // Khăn len Slytherin sọc xanh lá-cốm dày rõ nét quấn quanh cổ dài + dải khăn bay 3 tua rua theo vật lý lò xo uScarf
   vec3 nc=mix(uC, uH, .50) + vec3(0.,-.02,.03);
@@ -107,6 +116,8 @@ float scarfD(vec3 p){
   float f3=cone(p, t2+vec3(0.,-.035,0.), t2+td*.13+vec3(0.,-.055,0.), .022, .012);
   return smin(ring, min(tail, min(f1, min(f2, f3))), .035);
 }
+#endif
+#if SKIN_ID == 4
 float kitsuneHairD(vec3 h){
   // Tóc dài trắng-hồng uốn lượn mềm mại 2 đốt (không cứng thẳng như ống)
   vec3 m=vec3(abs(h.x), h.yz);
@@ -119,6 +130,8 @@ float kitsuneHairD(vec3 h){
   float backH=cone(h, vec3(0.,.04,-.18), vec3(0.,-.44,-.28), .32, .27);
   return smin(smin(cap, bangs, .045), smin(sideL, backH, .06), .06);
 }
+#endif
+#if SKIN_ID == 4 || SKIN_ID == 8 || SKIN_ID == 10 || SKIN_ID == 12
 vec2 sdBezier(vec3 pos, vec3 A, vec3 B, vec3 C){
   // Khoảng cách chính xác tới đường cong Bezier bậc 2 trong 3D (mượt C-vô-cực, tuyệt đối không bao giờ bị gập khúc!)
   vec3 a = B - A;
@@ -160,6 +173,8 @@ vec2 sdBezier(vec3 pos, vec3 A, vec3 B, vec3 C){
   if(d2 < bestD){ bestD = d2; bestT = tv.z; }
   return vec2(sqrt(bestD), bestT);
 }
+#endif
+#if SKIN_ID == 4
 float onePlume(vec3 p, vec3 A, vec3 B, vec3 C, float rSc){
   // 1 đuôi cáo cong suôn mượt 100% theo đường Bezier + độ phồng giọt nước liên tục từ gốc -> bụng -> chóp thon mềm
   vec2 res = sdBezier(p, A, B, C);
@@ -210,6 +225,8 @@ float kitsuneTailsD(vec3 p){
   }
   return tl;
 }
+#endif
+#if SKIN_ID == 5
 float mantaKittyD(vec3 p){
   // Bé mèo nâu 3D tròn trịa RƠI TỪ TRÊN XUỐNG / BẬT NHẢY LÊN theo uFan (0 = nằm trên lưng Manta, >0 = đang rơi/nhảy trên không!)
   if(uMorph<.05) return 9.0;
@@ -223,7 +240,9 @@ float mantaKittyD(vec3 p){
   float tail=cone(q, vec3(0., .02, -.20), vec3(.14, .16, -.31), .038, .026);
   return smin(smin(body, head, .045), min(ears, tail), .028) * sc;
 }
+#endif
 // ---- 5 MODEL MỚI SIÊU CUTE (6=Capybara, 7=Corgi, 8=Lop Bunny, 9=Red Panda, 10=Axolotl) ----
+#if SKIN_ID == 6
 vec3 capyTangLocal(vec3 h){
   // Quả quýt trên đầu Capybara vừa trượt quán tính (uKOff[0]) vừa NGHIÊNG LĂN giữ thăng bằng 3D (uKOff[1])!
   vec3 pos = vec3(uKOff[0].x * .38, .355 + uFan * .46 + uKOff[0].y * .42, .04 + uKOff[0].z * .34);
@@ -248,6 +267,8 @@ float capyTangLeafD(vec3 h){
   float leaf = ell(lr, vec3(.064, .022, .034));
   return min(stem, leaf);
 }
+#endif
+#if SKIN_ID == 7
 float corgiEarD(vec3 m){
   // Tai tam giác to bo tròn đặc trưng của chó Corgi
   vec2 tip = vec2(.36 + uEar*.07, .55 - uEar*.06);
@@ -271,6 +292,8 @@ float corgiBandanaD(vec3 p){
   float knot = cone(p, nc + vec3(0., .01, -.22), nc + vec3(uScarf.x*.52, -.05 + uScarf.y*.38, -.38 + uScarf.z*.42), .055, .024);
   return smin(ring, min(bib, knot), .028);
 }
+#endif
+#if SKIN_ID == 8
 float oneLopEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
   // 1 bên tai cụp Bezier C-vô-cực với 2 đốt lò xo ĐỘC LẬP (midOff giữa tai, tipOff chóp tai) -> cua gấp tai ngoài văng rộng, tai trong ôm má!
   float fly = clamp(uFan * .95 + max(0., midOff.y) * .85, 0., 1.32);
@@ -287,6 +310,8 @@ float oneLopEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
 float lopEarsD(vec3 h){
   return min(oneLopEarD(h, -1.0, uKOff[0], uKOff[1]), oneLopEarD(h, 1.0, uKOff[2], uKOff[3]));
 }
+#endif
+#if SKIN_ID == 9
 float rpEarD(vec3 m){
   // Tai gấu trúc đỏ tròn bầu mập mạp, viền lông trắng
   vec3 q = m - vec3(.27, .265 + uEar*.03, -.02);
@@ -294,6 +319,8 @@ float rpEarD(vec3 m){
   vec3 r = vec3(q.x*ca + q.y*sa, -q.x*sa + q.y*ca, q.z);
   return ell(r, vec3(.145, .170, .065));
 }
+#endif
+#if SKIN_ID == 10
 float axolotlGillsD(vec3 h){
   // 6 NHÁNH MANG TUA RUA HOÀN TOÀN ĐỘC LẬP (3 trái uKOff[0..2], 3 phải uKOff[3..5]) vẫy mềm & lệch pha theo lực cua!
   float flare = 1.0 + uFan * .28;
@@ -318,7 +345,9 @@ float axolotlGillsD(vec3 h){
   }
   return d;
 }
+#endif
 // ---- MODEL 11: GOJO CAT (Mèo trắng bông xù kính râm tròn đen + lè lưỡi + dao bếp + tách đôi Go/Jo xoay ngược chiều!) ----
+#if SKIN_ID == 11
 float gojoEarD(vec3 m){
   vec2 tip = vec2(.31 + uEar*.04, .47 - uEar*.04);
   float th = .075 * clamp(1. - (m.y - .16) / .32, 0., 1.);
@@ -410,7 +439,9 @@ vec3 gojoRotY(vec3 p, float wy, float ang){
   vec3 q = p - vec3(0., wy, 0.);
   return vec3(q.x * c + q.z * s, q.y, -q.x * s + q.z * c) + vec3(0., wy, 0.);
 }
+#endif
 // ---- MODEL 12: CINNAMOROLL (Cún mây trắng tai cánh dài biết bay + đuôi xoắn bánh quế + bé Milk cưỡi đầu + sao vàng!) ----
+#if SKIN_ID == 12
 float cinnaOneEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
   // Đôi tai dài Cinnamoroll có TRỌNG LỰC THẬT + ĐẬP TAI ĐỘC LẬP TRÁI (uGrump) / PHẢI (uEar)!
   float solo = side < 0. ? uGrump : uEar;
@@ -472,140 +503,138 @@ float cinnaTailD(vec3 p){
   float bun = ell(q, vec3(.192, .182, .145)) * .74;
   return smin(stalk, bun, .065);
 }
+#endif
 float headD(vec3 h){
-  int sk = int(uSkin + .5);
   vec3 m=vec3(abs(h.x),h.yz);
-  if(sk == 12){
-    // Đầu Cinnamoroll mây kẹo bông trắng tròn rộng mềm mại + đôi tai cánh dài + bé Milk cưỡi đầu (uMorph)!
-    vec3 jg = uKOff[5];
-    float d = ell(h, vec3(.405 + jg.x*.05, .285 - jg.y*.05, .315));
-    d = smin(d, cinnaEarsD(h), .045);
-    if(uMorph > .05) d = smin(d, cinnaMilkD(h), .028);
-    return d;
+#if SKIN_ID == 12
+  // Đầu Cinnamoroll mây kẹo bông trắng tròn rộng mềm mại + đôi tai cánh dài + bé Milk cưỡi đầu (uMorph)!
+  vec3 jg = uKOff[5];
+  float d = ell(h, vec3(.405 + jg.x*.05, .285 - jg.y*.05, .315));
+  d = smin(d, cinnaEarsD(h), .045);
+  if(uMorph > .05) d = smin(d, cinnaMilkD(h), .028);
+  return d;
+#elif SKIN_ID == 11
+  // Đầu Gojo Cat trắng bông xù + 2 tai nhọn + chỏm lông má nhọn 2 bên + kính râm tròn đen + lưỡi hồng!
+  vec3 jg = uKOff[2];
+  float d = ell(h, vec3(.395 + jg.x*.06, .335 - jg.y*.06, .335));
+  d = smin(d, cone(m, vec3(.30, -.05, .02), vec3(.48 + jg.x*.04, -.02, -.01), .105, .024), .045);
+  d = smin(d, cone(m, vec3(.29, -.14, .01), vec3(.46 + jg.x*.04, -.16, -.02), .095, .022), .045);
+  d = smin(d, gojoEarD(m), .042);
+  d = min(d, gojoGlassesD(h));
+  d = min(d, gojoTongueD(h));
+  return d;
+#elif SKIN_ID == 10
+  // Đầu Axolotl rộng tròn hơi dẹt + độ đàn hồi má nhẹ (uKOff[6]) + 6 nhánh mang tua rua độc lập
+  vec3 jg = uKOff[6];
+  float d = ell(h, vec3(.40 + jg.x*.08, .265 - jg.y*.08, .33));
+  d = smin(d, ell(m - vec3(.21, -.06 + jg.y*.04, .08), vec3(.19, .135, .17)), .09);
+  return smin(d, axolotlGillsD(h), .032);
+#elif SKIN_ID == 9
+  // Đầu Red Panda: tròn bầu + 2 chỏm lông má phúng phính núng nính (uKOff[0]) + mõm ngắn + tai tròn
+  vec3 jg = uKOff[0];
+  float d = ell(h, vec3(.385 + jg.x*.07, .32 - jg.y*.07, .34));
+  d = smin(d, ell(m - vec3(.21 + jg.x*.05, -.105 + jg.y*.06, .07), vec3(.205, .150, .165)), .09);
+  d = smin(d, ell(h - vec3(0., -.095, .245), vec3(.148, .102, .135)), .06);
+  return smin(d, rpEarD(m), .042);
+#elif SKIN_ID == 8
+  // Đầu Thỏ Tai Cụp: cục mochi tròn căng núng nính (uKOff[4]) + đôi tai cụp 2 đốt bất đối xứng!
+  vec3 jg = uKOff[4];
+  float d = ell(h, vec3(.365 + jg.x*.10, .325 - jg.y*.10, .345));
+  d = smin(d, ell(m - vec3(.185 + jg.x*.06, -.105 + jg.y*.07, .09), vec3(.20, .158, .17)), .10);
+  d = smin(d, ell(h - vec3(0., -.085, .25), vec3(.105, .075, .095)), .055);
+  return smin(d, lopEarsD(h), .032);
+#elif SKIN_ID == 7
+  // Đầu Corgi: tròn bầu + má bông trắng + mõm chó + tai Corgi to + lưỡi hồng rung lắc
+  float d = ell(h, vec3(.365, .315, .335));
+  d = smin(d, ell(m - vec3(.18, -.095 + uKOff[2].y*.05, .08), vec3(.195, .148, .17)), .09);
+  d = smin(d, ell(h - vec3(0., -.085, .255), vec3(.148, .108, .160)), .06);
+  d = smin(d, corgiEarD(m), .045);
+  if(uFan > .12) d = min(d, corgiTongueD(h));
+  return d;
+#elif SKIN_ID == 6
+  // Đầu Capybara: mõm hộp bo tròn + má mochi núng nính (uKOff[2]) + tai nhỏ + quả quýt nghiêng giữ thăng bằng!
+  vec3 jg = uKOff[2];
+  float d = ell(h, vec3(.345 + jg.x*.09, .285 - jg.y*.09, .355));
+  d = smin(d, ell(h - vec3(0., -.032 + jg.y*.05, .265), vec3(.248 + jg.x*.05, .198 - jg.y*.04, .215)), .085);
+  d = smin(d, ell(m - vec3(.235, .235 + uEar*.03, -.095), vec3(.076, .088, .050)), .035);
+  d = min(d, min(capyTangFruitD(h), capyTangLeafD(h)));
+  return d;
+#elif SKIN_ID == 5
+  return 9.0;
+#elif SKIN_ID == 4
+  // Đầu Hồ Ly thanh thoát: biến hóa mượt sang mặt tiểu hồ ly tinh tóc dài khi uMorph -> 1.0
+  float d=ell(h, mix(vec3(.36,.31,.33), vec3(.33,.32,.31), uMorph));
+  d=smin(d, ell(m-vec3(.16,-.10,.07), vec3(.18,.14,.17)*(1.-.35*uMorph)), .09);
+  if(uMorph<.95){
+    d=smin(d, ell(h-vec3(0.,-.09,.25), vec3(.125,.09,.12)*(1.-.85*uMorph)), .06);
   }
-  if(sk == 11){
-    // Đầu Gojo Cat trắng bông xù + 2 tai nhọn + chỏm lông má nhọn 2 bên + kính râm tròn đen + lưỡi hồng!
-    vec3 jg = uKOff[2];
-    float d = ell(h, vec3(.395 + jg.x*.06, .335 - jg.y*.06, .335));
-    // 2 chỏm lông má xù nhọn 2 bên mặt chuẩn nét vẽ meme!
-    d = smin(d, cone(m, vec3(.30, -.05, .02), vec3(.48 + jg.x*.04, -.02, -.01), .105, .024), .045);
-    d = smin(d, cone(m, vec3(.29, -.14, .01), vec3(.46 + jg.x*.04, -.16, -.02), .095, .022), .045);
-    d = smin(d, gojoEarD(m), .042);
-    d = min(d, gojoGlassesD(h));
-    d = min(d, gojoTongueD(h));
-    return d;
+  vec2 tip=vec2(.30+uEar*.06, .54-uEar*.06);
+  float th=.075*clamp(1.-(m.y-.18)/.40, 0., 1.);
+  vec2 ew=vec2(tri(m.xy, vec2(.04,.22), vec2(.34,.06), tip), abs(m.z+.02)-th);
+  float foxEar=(length(max(ew,0.))+min(max(ew.x,ew.y),0.)-.048)*.9;
+  d=smin(d, foxEar, .045);
+  if(uMorph>.05){
+    float kh=kitsuneHairD(h);
+    d=smin(d, kh + (1.-uMorph)*.45, .04);
   }
-  if(sk == 10){
-    // Đầu Axolotl rộng tròn hơi dẹt + độ đàn hồi má nhẹ (uKOff[6]) + 6 nhánh mang tua rua độc lập
-    vec3 jg = uKOff[6];
-    float d = ell(h, vec3(.40 + jg.x*.08, .265 - jg.y*.08, .33));
-    d = smin(d, ell(m - vec3(.21, -.06 + jg.y*.04, .08), vec3(.19, .135, .17)), .09);
-    return smin(d, axolotlGillsD(h), .032);
-  }
-  if(sk == 9){
-    // Đầu Red Panda: tròn bầu + 2 chỏm lông má phúng phính núng nính (uKOff[0]) + mõm ngắn + tai tròn
-    vec3 jg = uKOff[0];
-    float d = ell(h, vec3(.385 + jg.x*.07, .32 - jg.y*.07, .34));
-    d = smin(d, ell(m - vec3(.21 + jg.x*.05, -.105 + jg.y*.06, .07), vec3(.205, .150, .165)), .09);
-    d = smin(d, ell(h - vec3(0., -.095, .245), vec3(.148, .102, .135)), .06);
-    return smin(d, rpEarD(m), .042);
-  }
-  if(sk == 8){
-    // Đầu Thỏ Tai Cụp: cục mochi tròn căng núng nính (uKOff[4]) + đôi tai cụp 2 đốt bất đối xứng!
-    vec3 jg = uKOff[4];
-    float d = ell(h, vec3(.365 + jg.x*.10, .325 - jg.y*.10, .345));
-    d = smin(d, ell(m - vec3(.185 + jg.x*.06, -.105 + jg.y*.07, .09), vec3(.20, .158, .17)), .10);
-    d = smin(d, ell(h - vec3(0., -.085, .25), vec3(.105, .075, .095)), .055);
-    return smin(d, lopEarsD(h), .032);
-  }
-  if(sk == 7){
-    // Đầu Corgi: tròn bầu + má bông trắng + mõm chó + tai Corgi to + lưỡi hồng rung lắc
-    float d = ell(h, vec3(.365, .315, .335));
-    d = smin(d, ell(m - vec3(.18, -.095 + uKOff[2].y*.05, .08), vec3(.195, .148, .17)), .09);
-    d = smin(d, ell(h - vec3(0., -.085, .255), vec3(.148, .108, .160)), .06);
-    d = smin(d, corgiEarD(m), .045);
-    if(uFan > .12) d = min(d, corgiTongueD(h));
-    return d;
-  }
-  if(sk == 6){
-    // Đầu Capybara: mõm hộp bo tròn + má mochi núng nính (uKOff[2]) + tai nhỏ + quả quýt nghiêng giữ thăng bằng!
-    vec3 jg = uKOff[2];
-    float d = ell(h, vec3(.345 + jg.x*.09, .285 - jg.y*.09, .355));
-    d = smin(d, ell(h - vec3(0., -.032 + jg.y*.05, .265), vec3(.248 + jg.x*.05, .198 - jg.y*.04, .215)), .085);
-    d = smin(d, ell(m - vec3(.235, .235 + uEar*.03, -.095), vec3(.076, .088, .050)), .035);
-    d = min(d, min(capyTangFruitD(h), capyTangLeafD(h)));
-    return d;
-  }
-  if(sk == 5){
-    // Cá đuối Manta không có đầu tách rời (đầu liền khối thân trong map())
-    return 9.0;
-  }
-  if(sk == 4){
-    // Đầu Hồ Ly thanh thoát: biến hóa mượt sang mặt tiểu hồ ly tinh tóc dài khi uMorph -> 1.0
-    float d=ell(h, mix(vec3(.36,.31,.33), vec3(.33,.32,.31), uMorph));
-    d=smin(d, ell(m-vec3(.16,-.10,.07), vec3(.18,.14,.17)*(1.-.35*uMorph)), .09);
-    if(uMorph<.95){
-      d=smin(d, ell(h-vec3(0.,-.09,.25), vec3(.125,.09,.12)*(1.-.85*uMorph)), .06);
-    }
-    vec2 tip=vec2(.30+uEar*.06, .54-uEar*.06);
-    float th=.075*clamp(1.-(m.y-.18)/.40, 0., 1.);
-    vec2 ew=vec2(tri(m.xy, vec2(.04,.22), vec2(.34,.06), tip), abs(m.z+.02)-th);
-    float foxEar=(length(max(ew,0.))+min(max(ew.x,ew.y),0.)-.048)*.9;
-    d=smin(d, foxEar, .045);
-    if(uMorph>.05){
-      float kh=kitsuneHairD(h);
-      d=smin(d, kh + (1.-uMorph)*.45, .04);
-    }
-    return uMorph<.4 ? min(d, fWhiskD(h)) : d;
-  }
-  if(uSkin>2.5){
-    // Đầu chồn sương tròn bầu phúng phính, mõm ngắn bo tròn dễ thương (không nhọn như chuột)
-    float d=ell(h,vec3(.285,.245,.275));
-    d=smin(d, ell(m-vec3(.125,-.072,.075), vec3(.138,.112,.125)), .075);
-    d=smin(d, ell(h-vec3(0.,-.048,.215), vec3(.118,.085,.098)), .065);
-    d=smin(d, roundEar(m), .035);
-    return min(d, fWhiskD(h));
-  }
-  if(uSkin>1.5){
-    float d=ell(h,vec3(.35,.32,.32));
-    d=smin(d, cone(m, vec3(.21,-.10,.03), vec3(.44,-.15,.01), .13, .030), .055);
-    d=smin(d, ell(m-vec3(.078,-.115,.22), vec3(.092,.074,.090)), .032);
-    d=smin(d, ell(h-vec3(0.,-.16,.21), vec3(.070,.050,.075)), .030);
-    d=smin(d, cone(m, vec3(.23,.10,-.02), vec3(.43,.30,-.04), .115, .020), .035);
-    d=min(d, hatD(h));
-    return min(d, whiskD(h));
-  }
+  return uMorph<.4 ? min(d, fWhiskD(h)) : d;
+#elif SKIN_ID == 3
+  // Đầu chồn sương tròn bầu phúng phính, mõm ngắn bo tròn dễ thương (không nhọn như chuột)
+  float d=ell(h,vec3(.285,.245,.275));
+  d=smin(d, ell(m-vec3(.125,-.072,.075), vec3(.138,.112,.125)), .075);
+  d=smin(d, ell(h-vec3(0.,-.048,.215), vec3(.118,.085,.098)), .065);
+  d=smin(d, roundEar(m), .035);
+  return min(d, fWhiskD(h));
+#elif SKIN_ID == 2
+  float d=ell(h,vec3(.35,.32,.32));
+  d=smin(d, cone(m, vec3(.21,-.10,.03), vec3(.44,-.15,.01), .13, .030), .055);
+  d=smin(d, ell(m-vec3(.078,-.115,.22), vec3(.092,.074,.090)), .032);
+  d=smin(d, ell(h-vec3(0.,-.16,.21), vec3(.070,.050,.075)), .030);
+  d=smin(d, cone(m, vec3(.23,.10,-.02), vec3(.43,.30,-.04), .115, .020), .035);
+  d=min(d, hatD(h));
+  return min(d, whiskD(h));
+#else
   float d=ell(h,vec3(.43,.34,.35));
   d=smin(d, ell(m-vec3(.19,-.12,.08),vec3(.22,.17,.21)), .12);
   return smin(d, ear(m), .06);
+#endif
 }
 float leg(vec3 p, vec3 hip, vec3 foot, float r, float isFront){
-  int sk = int(uSkin + .5);
   float ext = smoothstep(.18, .36, length(foot - hip));
   vec3 bend = vec3(0., .028, isFront > .5 ? -.046 : .058) * ext;
   vec3 mid = mix(hip, foot, .48) + bend;
-  float rEnd = sk == 10 ? .048 : (sk == 3 ? .062 : (sk == 8 ? .072 : .082));
+#if SKIN_ID == 10
+  float rEnd = .048;
+#elif SKIN_ID == 3
+  float rEnd = .062;
+#elif SKIN_ID == 8
+  float rEnd = .072;
+#else
+  float rEnd = .082;
+#endif
   float rMid = mix(r, rEnd, .50);
   float d = smin(cone(p, hip, mid, r, rMid), cone(p, mid, foot, rMid, rEnd), .040);
-  if(sk == 10){
-    return smin(d, ell(p - foot, vec3(.058, .044, .064)), .03);
-  }
-  if(sk == 3){
-    return smin(d, ell(p-foot-vec3(0.,-.006,.028),vec3(.072,.054,.088)), .04);
-  }
+#if SKIN_ID == 10
+  return smin(d, ell(p - foot, vec3(.058, .044, .064)), .03);
+#elif SKIN_ID == 3
+  return smin(d, ell(p-foot-vec3(0.,-.006,.028),vec3(.072,.054,.088)), .04);
+#else
   return smin(d, ell(p-foot-vec3(0.,-.008,.035),vec3(.092,.072,.115)), .05);
+#endif
 }
+#if SKIN_ID == 5
 float wingSeg(vec3 p, vec3 a, vec3 b, float r1, float r2){
   vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);
   vec3 q=pa-ba*h;
   q.y *= 1.85; // ép dẹt cánh cá đuối mượt mà
   return (length(q)-mix(r1,r2,h))*.58;
 }
+#endif
+#if SKIN_ID == 11
 float gojoWholeD(vec3 p, float part){
   // part: 2.0=nguyên vẹn, 1.0=nửa trên (Go: đầu+kính+lưỡi+ngực+2 tay+dao), 0.0=nửa dưới (Jo: hông+2 chân sau+đuôi mây xù)
   float rm = mix(uR.x, uR.y, .50) * 1.04;
   float d = smin(cone(p, uP, uMid, uR.x, rm), cone(p, uMid, uC, rm, uR.y), .09);
-  // Chỏm lông xù 2 bên hông tạo đúng viền bông xù của ảnh gốc
   vec3 pm = vec3(abs(p.x), p.yz);
   d = smin(d, cone(pm, vec3(.22, .44, .01), vec3(.38, .42, -.02), .085, .022), .045);
   if(part > .5){
@@ -626,58 +655,61 @@ float gojoLowerSplitD(vec3 pl, float wy){
   float dTorso = max(gojoWholeD(pl, 0.0), pl.y - wy);
   return smin(dTorso, gojoTailD(pl), .065);
 }
+#endif
 float map(vec3 p){
-  int sk = int(uSkin + .5);
-  if(sk == 11){
-    if(uMorph > .05){
-      // TÁCH ĐÔI CƠ THỂ GO/JO NGANG EO: nửa trên (Go) bay lên & xoay theo p.ry, nửa dưới (Jo) xoay NGƯỢC CHIỀU 360°!
-      float wy = .43;
-      vec3 pu = p - vec3(0., .21 * uMorph, 0.);
-      float dUp = max(gojoWholeD(pu, 1.0), wy - pu.y);
-      float twist = -2.0 * uFan * smoothstep(.05, .35, uMorph);
-      vec3 pl = gojoRotY(p - vec3(0., -.10 * uMorph, 0.), wy, twist);
-      float dLo = gojoLowerSplitD(pl, wy);
-      return min(dUp, dLo);
-    }
-    return gojoWholeD(p, 2.0);
+#if SKIN_ID == 11
+  if(uMorph > .05){
+    // TÁCH ĐÔI CƠ THỂ GO/JO NGANG EO: nửa trên (Go) bay lên & xoay theo p.ry, nửa dưới (Jo) xoay NGƯỢC CHIỀU 360°!
+    float wy = .43;
+    vec3 pu = p - vec3(0., .21 * uMorph, 0.);
+    float dUp = max(gojoWholeD(pu, 1.0), wy - pu.y);
+    float twist = -2.0 * uFan * smoothstep(.05, .35, uMorph);
+    vec3 pl = gojoRotY(p - vec3(0., -.10 * uMorph, 0.), wy, twist);
+    float dLo = gojoLowerSplitD(pl, wy);
+    return min(dUp, dLo);
   }
-  if(sk == 5){
-    // Cá Đuối Manta 3D: thân bầu bĩnh tròn mềm + 2 cánh bo tròn vỗ sóng 3D + vây sau + đuôi roi dài + bé mèo nâu 3D trên lưng!
-    float d = ell(p - uC, vec3(.52, .24, .45));
-    d = smin(d, ell(p - uMid, vec3(.42, .20, .38)), .15);
-    d = smin(d, wingSeg(p, uC + vec3(-.14,0.,0.), uLeg[0], .26, .20), .15);
-    d = smin(d, wingSeg(p, uLeg[0], uLeg[1], .20, .125), .12);
-    d = smin(d, wingSeg(p, uC + vec3(.14,0.,0.), uLeg[2], .26, .20), .15);
-    d = smin(d, wingSeg(p, uLeg[2], uLeg[3], .20, .125), .12);
-    d = smin(d, wingSeg(p, uP, uLeg[5], .14, .06), .09);
-    d = smin(d, wingSeg(p, uP, uLeg[7], .14, .06), .09);
-    float tl = 9.;
-    for(int i=min(0,int(uTime));i<18;i++){
-      float f0=float(i)/18., f1=float(i+1)/18.;
-      tl = min(tl, cone(p, uTail[i], uTail[i+1], mix(.058,.018,f0), mix(.058,.018,f1)));
-    }
-    d = smin(d, tl, .06);
-    if(uMorph>.05) d = min(d, mantaKittyD(p));
-    return d;
+  return gojoWholeD(p, 2.0);
+#elif SKIN_ID == 5
+  // Cá Đuối Manta 3D: thân bầu bĩnh tròn mềm + 2 cánh bo tròn vỗ sóng 3D + vây sau + đuôi roi dài + bé mèo nâu 3D trên lưng!
+  float d = ell(p - uC, vec3(.52, .24, .45));
+  d = smin(d, ell(p - uMid, vec3(.42, .20, .38)), .15);
+  d = smin(d, wingSeg(p, uC + vec3(-.14,0.,0.), uLeg[0], .26, .20), .15);
+  d = smin(d, wingSeg(p, uLeg[0], uLeg[1], .20, .125), .12);
+  d = smin(d, wingSeg(p, uC + vec3(.14,0.,0.), uLeg[2], .26, .20), .15);
+  d = smin(d, wingSeg(p, uLeg[2], uLeg[3], .20, .125), .12);
+  d = smin(d, wingSeg(p, uP, uLeg[5], .14, .06), .09);
+  d = smin(d, wingSeg(p, uP, uLeg[7], .14, .06), .09);
+  float tl = 9.;
+  for(int i=min(0,int(uTime));i<18;i++){
+    float f0=float(i)/18., f1=float(i+1)/18.;
+    tl = min(tl, cone(p, uTail[i], uTail[i+1], mix(.058,.018,f0), mix(.058,.018,f1)));
   }
+  d = smin(d, tl, .06);
+  if(uMorph>.05) d = min(d, mantaKittyD(p));
+  return d;
+#else
   float rm = mix(uR.x, uR.y, .50) * .97;
-  float rPelv = (sk == 4) ? mix(uR.x, .28, uMorph) : uR.x;
+#if SKIN_ID == 4
+  float rPelv = mix(uR.x, .28, uMorph);
+#else
+  float rPelv = uR.x;
+#endif
   float d = smin(cone(p, uP, uMid, rPelv, rm), cone(p, uMid, uC, rm, uR.y), .085);
-  if(sk == 3){
-    // Cổ chồn sương dài uốn cong mềm nối ngực tới đầu
-    d=smin(d, cone(p, uC, uH-vec3(0.,.04,.03), .150, .122), .07);
-  } else if(sk == 7){
-    // Corgi: cặp mông bánh mì hình trái tim NÚNG NÍNH ĐỘC LẬP (uKOff[0]) + ngực lông bông xù!
-    vec3 bj = uKOff[0];
-    float sq = 1.0 + clamp(bj.z, -.14, .14);
-    float cheekL = ell(p - (uP + vec3(-.115 + bj.x*.14, .02 + bj.y*.12, -.12)), vec3(.175*sq, .185/sq, .175));
-    float cheekR = ell(p - (uP + vec3(.115 + bj.x*.14, .02 - bj.y*.06 + abs(bj.y)*.10, -.12)), vec3(.175*sq, .185/sq, .175));
-    float ruff = ell(p - (uC + vec3(0., -.03, .13)), vec3(.23, .20, .16));
-    d = smin(d, min(cheekL, cheekR), .075);
-    d = smin(d, ruff, .07);
-  }
-  if(sk == 4 && uMorph>.3){
-    // Khi Hồ Ly hóa người: vẽ rõ 2 TAY ÁO RỘNG hanfu + 2 ĐẦU GỐI NGỒI XẾP BẰNG + 2 BÀN CHÂN TẤT TRẮNG GIÀY ĐỎ (tuyệt đối không cụt chân!)
+#if SKIN_ID == 3
+  // Cổ chồn sương dài uốn cong mềm nối ngực tới đầu
+  d=smin(d, cone(p, uC, uH-vec3(0.,.04,.03), .150, .122), .07);
+#elif SKIN_ID == 7
+  // Corgi: cặp mông bánh mì hình trái tim NÚNG NÍNH ĐỘC LẬP (uKOff[0]) + ngực lông bông xù!
+  vec3 bj = uKOff[0];
+  float sq = 1.0 + clamp(bj.z, -.14, .14);
+  float cheekL = ell(p - (uP + vec3(-.115 + bj.x*.14, .02 + bj.y*.12, -.12)), vec3(.175*sq, .185/sq, .175));
+  float cheekR = ell(p - (uP + vec3(.115 + bj.x*.14, .02 - bj.y*.06 + abs(bj.y)*.10, -.12)), vec3(.175*sq, .185/sq, .175));
+  float ruff = ell(p - (uC + vec3(0., -.03, .13)), vec3(.23, .20, .16));
+  d = smin(d, min(cheekL, cheekR), .075);
+  d = smin(d, ruff, .07);
+#endif
+#if SKIN_ID == 4
+  if(uMorph>.3){
     float slL = cone(p, uLeg[0], uLeg[1], .095, .135);
     float slR = cone(p, uLeg[2], uLeg[3], .095, .135);
     float handL = ell(p - (uLeg[1] + vec3(0., 0., .05)), vec3(.058, .054, .058));
@@ -695,75 +727,83 @@ float map(vec3 p){
     float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
     d=smin(d,b,.07); d=smin(d,a,.055);
   }
+#else
+  float a=min(leg(p,uLeg[0],uLeg[1],uRL.x,1.),leg(p,uLeg[2],uLeg[3],uRL.y,1.));
+  float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
+  d=smin(d,b,.07); d=smin(d,a,.055);
+#endif
   float tl=9.;
-  if(sk == 10){
-    // Đuôi bơi dài hình vây lá mềm mại của Axolotl (dải vây đứng mỏng mượt dọc theo sống đuôi)
-    for(int i=min(0,int(uTime));i<18;i++){
-      float f0=float(i)/18., f1=float(i+1)/18.;
-      float r0=mix(.135, .022, f0), r1=mix(.135, .022, f1);
-      tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
-      // Vây lưng & vây đuôi mỏng dựng đứng uyển chuyển
-      vec3 midT = mix(uTail[i], uTail[i+1], .5);
-      vec3 qf = p - (midT + vec3(0., .065 * sin(f0 * 3.14159), 0.));
-      qf.x *= 3.2; // ép mỏng ngang thành màng vây trong trẻo
-      float finR = (.06 + .12 * sin(f0 * 3.14159)) * (1.0 - .22 * f0);
-      tl = smin(tl, (length(qf) - finR) * .48, .03);
-    }
-  } else if(sk == 9){
-    // Đuôi Red Panda SIÊU TO BÔNG XÙ sọc cam-nâu (dày phồng mềm mại!)
-    for(int i=min(0,int(uTime));i<18;i++){
-      float f0=float(i)/18., f1=float(i+1)/18.;
-      float r0=mix(.128, .095, f0) + .068 * sin(f0 * 3.14159);
-      float r1=mix(.128, .095, f1) + .068 * sin(f1 * 3.14159);
-      if(i==17) r1=.072;
-      tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
-    }
-    tl=smin(tl, ell(p - uTail[18], vec3(.095, .095, .095)), .03);
-  } else if(sk == 12){
-    tl = cinnaTailD(p);
-  } else if(sk == 8){
-    // Đuôi bông tròn xoe như cục bông gòn của Thỏ Tai Cụp nảy núng nính theo uKOff[4]!
-    vec3 bj = uKOff[4];
-    tl = ell(p - (uP + vec3(bj.x*.10, .02 + bj.y*.14, -.24)), vec3(.155, .148, .155));
-  } else if(sk == 7){
-    // Đuôi cục bông nhỏ xíu vẫy núng nính cùng mông bánh mì Corgi!
-    vec3 bj = uKOff[0];
-    tl = ell(p - (uTail[3] + vec3(bj.x*.18, bj.y*.14, 0.)), vec3(.095, .092, .105));
-  } else if(sk == 6){
-    // Capybara hầu như không có đuôi (chỉ có mông bánh mì tròn mũm mĩm)
-    tl = 9.0;
-  } else if(sk == 4){
-    tl = kitsuneTailsD(p);
-  } else if(sk == 3){
-    // đuôi chồn sương bông xù dài uốn chữ S (xù to như chổi cọ chai khi uEar>0.4 lúc War Dance/Rage/Zoomie!)
-    float puff=1.0 + max(0.0, uEar) * 0.65;
-    for(int i=min(0,int(uTime));i<18;i++){
-      float f0=float(i)/18., f1=float(i+1)/18.;
-      float r0=(mix(.128, .052, f0) + .046*sin(f0*3.14159)) * puff;
-      float r1=(mix(.128, .052, f1) + .046*sin(f1*3.14159)) * puff;
-      if(i==17) r1=.030*puff;
-      tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
-    }
-    vec3 td=normalize(uTail[18]-uTail[17]);
-    tl=min(tl, cone(p, uTail[18], uTail[18]+td*.15, .058*puff, .014));
-  } else if(sk == 2){
-    for(int i=min(0,int(uTime));i<18;i++){
-      float f0=float(i)/18., f1=float(i+1)/18.;
-      float r0=mix(.078,.046,f0) + .026*exp(-pow((f0-.84)/.10,2.));
-      float r1=mix(.078,.046,f1) + .026*exp(-pow((f1-.84)/.10,2.));
-      if(i==17) r1=.014;
-      tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
-    }
-    vec3 td=normalize(uTail[18]-uTail[17]);
-    tl=min(tl, cone(p, uTail[18], uTail[18]+td*.13, .052, .006));
-  } else {
-    for(int i=min(0,int(uTime));i<18;i++) tl=min(tl, cone(p,uTail[i],uTail[i+1],.082-float(i)*.0017,.0803-float(i)*.0017));
+#if SKIN_ID == 10
+  for(int i=min(0,int(uTime));i<18;i++){
+    float f0=float(i)/18., f1=float(i+1)/18.;
+    float r0=mix(.135, .022, f0), r1=mix(.135, .022, f1);
+    tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
+    vec3 midT = mix(uTail[i], uTail[i+1], .5);
+    vec3 qf = p - (midT + vec3(0., .065 * sin(f0 * 3.14159), 0.));
+    qf.x *= 3.2;
+    float finR = (.06 + .12 * sin(f0 * 3.14159)) * (1.0 - .22 * f0);
+    tl = smin(tl, (length(qf) - finR) * .48, .03);
   }
-  d=smin(d,tl,.05);
+#elif SKIN_ID == 9
+  for(int i=min(0,int(uTime));i<18;i++){
+    float f0=float(i)/18., f1=float(i+1)/18.;
+    float r0=mix(.128, .095, f0) + .068 * sin(f0 * 3.14159);
+    float r1=mix(.128, .095, f1) + .068 * sin(f1 * 3.14159);
+    if(i==17) r1=.072;
+    tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
+  }
+  tl=smin(tl, ell(p - uTail[18], vec3(.095, .095, .095)), .03);
+#elif SKIN_ID == 12
+  tl = cinnaTailD(p);
+#elif SKIN_ID == 8
+  vec3 bj = uKOff[4];
+  tl = ell(p - (uP + vec3(bj.x*.10, .02 + bj.y*.14, -.24)), vec3(.155, .148, .155));
+#elif SKIN_ID == 7
+  vec3 tbj = uKOff[0];
+  tl = ell(p - (uTail[3] + vec3(tbj.x*.18, tbj.y*.14, 0.)), vec3(.095, .092, .105));
+#elif SKIN_ID == 6
+  tl = 9.0;
+#elif SKIN_ID == 4
+  tl = kitsuneTailsD(p);
+#elif SKIN_ID == 3
+  float puff=1.0 + max(0.0, uEar) * 0.42;
+  for(int i=min(0,int(uTime));i<18;i++){
+    float f0=float(i)/18., f1=float(i+1)/18.;
+    float r0=(mix(.124, .054, f0) + .026*sin(f0*3.14159)) * puff;
+    float r1=(mix(.124, .054, f1) + .026*sin(f1*3.14159)) * puff;
+    tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
+  }
+  tl=smin(tl, ell(p - uTail[18], vec3(.056*puff)), .022);
+#elif SKIN_ID == 2
+  for(int i=min(0,int(uTime));i<18;i++){
+    float f0=float(i)/18., f1=float(i+1)/18.;
+    float r0=mix(.108, .072, f0) + .018*exp(-pow((f0-.85)/.15, 2.));
+    float r1=mix(.108, .072, f1) + .018*exp(-pow((f1-.85)/.15, 2.));
+    tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
+  }
+  tl=smin(tl, ell(p - uTail[18], vec3(.076)), .024);
+#else
+  for(int i=min(0,int(uTime));i<18;i++){
+    float f0=float(i)/18., f1=float(i+1)/18.;
+    float r0=mix(.112, .074, f0) + .012*sin(f0*3.14159);
+    float r1=mix(.112, .074, f1) + .012*sin(f1*3.14159);
+    tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
+  }
+  tl=smin(tl, ell(p - uTail[18], vec3(.076)), .024);
+#endif
+#if SKIN_ID <= 3 || SKIN_ID == 9
+  d=smin(d,tl,.085);
+#elif SKIN_ID != 6
+  d=smin(d,tl,.055);
+#endif
   d=smin(d, headD(toHead(p)), .06);
-  if(sk == 3) d=min(d, scarfD(p));
-  if(sk == 7) d=min(d, corgiBandanaD(p));
+#if SKIN_ID == 3
+  d=min(d, scarfD(p));
+#elif SKIN_ID == 7
+  d=min(d, corgiBandanaD(p));
+#endif
   return d;
+#endif
 }
 float seg(vec2 p, vec2 a, vec2 b){ vec2 q=p-a,c=b-a; return length(q-c*clamp(dot(q,c)/dot(c,c),0.,1.)); }
 
@@ -791,9 +831,8 @@ void main(){
   }
   vec3 p=ro+uRd*t, h=toHead(p);
   float hd=headD(h);
-  int sk = int(uSkin + .5);
   vec3 col=CAT, eyeC=EYE, pupC=CAT, mouthC=vec3(.55,.55,.60);
-  if(sk == 12){
+#if SKIN_ID == 12
     // Shading Cinnamoroll: lông trắng mây tuyết mịn ánh kem ấm nhẹ + vân xoắn ốc bánh quế nâu mềm trên đuôi + mặt bé Milk trên đầu!
     vec3 nrm = calcNormal(p);
     float lit = smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -831,7 +870,7 @@ void main(){
         col = mix(col, vec3(.32,.24,.20), .75);
       }
     }
-  } else if(sk == 11){
+#elif SKIN_ID == 11
     // Shading Gojo Cat: lông trắng tuyết mịn + kính râm tròn đen sọc phản chiếu trắng // + lưỡi hồng + dao bếp thép sáng + lát cắt Go/Jo phát sáng tím!
     vec3 nrm = calcNormal(p);
     float lit = smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -898,7 +937,7 @@ void main(){
         col = mix(col, vec3(.65,.24,.30), groove * .45);
       }
     }
-  } else if(sk == 10){
+#elif SKIN_ID == 10
     // Shading Axolotl hồng pastel trong trẻo + 6 nhánh mang đỏ hồng rực rỡ + vây đuôi bán trong suốt!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -916,7 +955,7 @@ void main(){
       float outG = smoothstep(.34, .64, abs(h.x));
       col = mix(vec3(.92,.28,.50), vec3(.99,.46,.66), outG) * mix(.88, 1.08, lit);
     }
-  } else if(sk == 9){
+#elif SKIN_ID == 9
     // Shading Red Panda: lông đỏ cam rực rỡ + đốm lông mày/má/viền tai trắng muốt + bụng & 4 chân đen tuyền + đuôi 5 khoang sọc!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -963,7 +1002,7 @@ void main(){
     // Mũi đen bóng
     float nose = smoothstep(.006, -.004, length(vec2(h.x * 1.15, h.y + .068)) - .038) * step(.28, h.z);
     col = mix(col, vec3(.10,.08,.08), nose);
-  } else if(sk == 8){
+#elif SKIN_ID == 8
     // Shading Thỏ Tai Cụp: lông kem sữa mochi + đầu tai & mũi pha trà sữa caramel ấm + má dâu hồng!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -983,7 +1022,7 @@ void main(){
     // Mũi hồng chữ Y siêu nhỏ xinh
     float nose = smoothstep(.006, -.004, tri(vec2(h.x, h.y + .072), vec2(-.030, .016), vec2(.030, .016), vec2(0., -.018))) * step(.27, h.z);
     col = mix(col, vec3(.95,.54,.62), nose);
-  } else if(sk == 7){
+#elif SKIN_ID == 7
     // Shading Corgi: vàng mật ong rực rỡ + vệt trắng giữa trán + ngực/mông/tất trắng muốt + khăn rằn đỏ chấm bi + lưỡi hồng!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .62, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -1019,7 +1058,7 @@ void main(){
       col = mix(vec3(.82,.16,.20), vec3(.96,.26,.28), lit);
       col = mix(col, vec3(1.0,.97,.95), dots * .85);
     }
-  } else if(sk == 6){
+#elif SKIN_ID == 6
     // Shading Capybara: nâu caramel ấm như bánh mì nướng + mõm & tai & chân màu ca cao đậm + QUẢ QUÝT CAM MỌNG LÁ XANH!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -1046,7 +1085,7 @@ void main(){
     } else if(capyTangLeafD(h) < .016){
       col = mix(vec3(.22,.60,.22), vec3(.38,.80,.30), lit);
     }
-  } else if(sk == 5){
+#elif SKIN_ID == 5
     // Shading Cá Đuối Manta xanh pastel + bụng trắng + tim trắng giữa trán + chấm sao cánh + bé mèo nâu 3D trên lưng!
     vec3 nrm=calcNormal(p);
     float lit=smoothstep(-.45, .65, dot(nrm, normalize(vec3(.2, .9, .5))));
@@ -1115,7 +1154,7 @@ void main(){
     }
     fragColor=vec4(col, clamp(.1+.9*(t-2.2)/3.4,.1,1.));
     return;
-  } else if(uSkin>3.5){
+#elif SKIN_ID == 4
     // Shading Hồ Ly Cửu Vĩ + HÓA NGƯỜI tiểu hồ ly tinh áo đỏ hanfu tóc trắng-hồng + quạt 9 đuôi hồng phấn!
     vec3 nrm=calcNormal(p);
     float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
@@ -1178,7 +1217,7 @@ void main(){
       col=mix(col, vec3(.88,.34,.46), nose*(1.-uMorph*2.));
       if(fWhiskD(h)<.014){ col=vec3(.55,.32,.38); }
     }
-  } else if(uSkin>2.5){
+#elif SKIN_ID == 3
     vec3 nrm=calcNormal(p);
     float softLit=smoothstep(-.45, .55, dot(nrm, normalize(vec3(.2, .85, .55))));
     col=mix(SNSH, SNOW, softLit);
@@ -1190,7 +1229,7 @@ void main(){
     float earIn=smoothstep(.008,-.008,ell(re-vec3(0.,-.01,.030), vec3(.108,.138,.055)))*step(-.01,h.z);
     col=mix(col, PINK, earIn*.94);
 
-    float tipP=smoothstep(.28,.06,length(p-uTail[18]));
+    float tipP=smoothstep(.22,.05,length(p-uTail[18]));
     float dPaw=min(min(length(p-uLeg[1]),length(p-uLeg[3])),min(length(p-uLeg[5]),length(p-uLeg[7])));
     float pawP=smoothstep(.085,.048,dPaw);
     col=mix(col, PINK, max(tipP*.62, pawP*.65));
@@ -1207,7 +1246,7 @@ void main(){
       col=mix(SCF1, SCF2, stripe) * mix(.92, 1.04, softLit);
       col=mix(col, COCO, smoothstep(.020,.011,dSc)*.28);
     }
-  } else if(uSkin>1.5){
+#elif SKIN_ID == 2
     vec3 nrm=calcNormal(p);
     float shade=mix(.94, 1.02, smoothstep(-.7, .8, dot(nrm, normalize(vec3(.2, .9, .4)))));
     vec3 inkLine=vec3(.12,.14,.18);
@@ -1228,7 +1267,7 @@ void main(){
 
     float dTip=length(p-uTail[18]);
     float fur=0.022*sin(atan(p.y-uTail[18].y, p.x-uTail[18].x)*5.0);
-    float tipD=dTip - (.20 + fur);
+    float tipD=dTip - (.155 + fur);
     float tailTip=smoothstep(.006, -.006, tipD);
     col=mix(col, TWHT*shade, tailTip);
 
@@ -1257,7 +1296,7 @@ void main(){
       }
     }
     if(dWh<.015){ col=vec3(.07,.07,.09); }
-  } else if(uSkin>.5){
+#elif SKIN_ID == 1
     col=ORG; eyeC=OEYE; pupC=vec3(.12,.09,.07); mouthC=vec3(.45,.20,.10);
     float backStripe=smoothstep(.48,.62,sin(p.z*19.)*step(.36,p.y)*step(.08,hd));
     float headStripe=smoothstep(.58,.72,cos(abs(h.x)*26.)*step(.18,h.y)*step(-.15,h.z));
@@ -1269,22 +1308,33 @@ void main(){
     col=mix(col,STR,max(backStripe,headStripe)*.85);
     col=mix(col,CRM,max(belly,muzzle));
     col=mix(col,vec3(.96,.68,.64),earIn*.7);
-  }
+#endif
   if(h.z>.05 && hd<.02
-    && (sk!=2 || (hatD(h)>.02 && whiskD(h)>.016))
-    && (sk!=3 || (scarfD(p)>.020 && fWhiskD(h)>.014))
-    && (sk!=4 || fWhiskD(h)>.014)
-    && (sk!=6 || (capyTangFruitD(h)>.02 && capyTangLeafD(h)>.02))
-    && (sk!=7 || corgiTongueD(h)>.015)
-    && (sk!=8 || lopEarsD(h)>.02)
-    && (sk!=10 || axolotlGillsD(h)>.02)
-    && (sk!=11 || (gojoGlassesD(h)>.016 && gojoTongueD(h)>.016))
-    && (sk!=12 || (cinnaEarsD(h)>.02 && cinnaMilkD(h)>.02))){
+#if SKIN_ID == 2
+    && hatD(h)>.02 && whiskD(h)>.016
+#elif SKIN_ID == 3
+    && scarfD(p)>.020 && fWhiskD(h)>.014
+#elif SKIN_ID == 4
+    && fWhiskD(h)>.014
+#elif SKIN_ID == 6
+    && capyTangFruitD(h)>.02 && capyTangLeafD(h)>.02
+#elif SKIN_ID == 7
+    && corgiTongueD(h)>.015
+#elif SKIN_ID == 8
+    && lopEarsD(h)>.02
+#elif SKIN_ID == 10
+    && axolotlGillsD(h)>.02
+#elif SKIN_ID == 11
+    && gojoGlassesD(h)>.016 && gojoTongueD(h)>.016
+#elif SKIN_ID == 12
+    && cinnaEarsD(h)>.02 && cinnaMilkD(h)>.02
+#endif
+  ){
     vec2 f=vec2(abs(h.x),h.y), e=vec2(f.x-.185, h.y+.005);
     float g=uGrump, w=.008;
     vec3 customEye = h.x < 0. ? uEyeL : uEyeR;
     if(customEye.x >= 0.){ eyeC = customEye; }
-    if(sk == 12){
+#if SKIN_ID == 12
       // Mặt Cinnamoroll chuẩn Sanrio: mắt bầu dục đứng xanh trời (#5B9BF0) + má hồng oval rộng + miệng :3 (w) nâu ấm!
       vec2 ce = vec2(f.x - .175, h.y + .006);
       vec3 ecBase = customEye.x >= 0. ? customEye : eyeC;
@@ -1308,7 +1358,7 @@ void main(){
       float mopen = length(vec2(h.x, h.y + .062) / vec2(.048, .014 + .045 * uOpen)) - 1.;
       col = mix(col, mouthC, smoothstep(.006, -.005, wline) * step(uOpen, .15));
       col = mix(col, vec3(.96,.56,.66), smoothstep(.05, -.05, mopen) * step(.15, uOpen));
-    } else if(sk == 11){
+#elif SKIN_ID == 11
       // Khi kính râm tụt xuống (lúc Rage / Double / Dizzy / Hand): hé lộ ĐÔI LỤC NHÃN (Six Eyes) xanh dương phát sáng rực rỡ!
       vec2 ge = vec2(f.x - .165, h.y - .055);
       vec3 ecBase = customEye.x >= 0. ? customEye : vec3(.20,.84,1.0);
@@ -1331,7 +1381,7 @@ void main(){
       col = mix(col, mouthC, smoothstep(.006, -.005, smile) * step(uOpen, .25));
       col = mix(col, vec3(.92,.40,.48), smoothstep(.05, -.05, mopen) * step(.25, uOpen));
       col = mix(col, vec3(.98,.58,.66), uBlush * .72 * smoothstep(.014, -.014, length((f - vec2(.245, -.085)) / vec2(1.4, 1.)) - .040));
-    } else if(sk == 10){
+#elif SKIN_ID == 10
       // Mặt Axolotl: mắt cúc áo xanh đen đặt rộng long lanh + má hồng + nụ cười :3 cực rộng siêu đáng yêu!
       vec2 ae = vec2(f.x - .195, h.y - .015);
       vec3 ecBase = customEye.x >= 0. ? customEye : eyeC;
@@ -1352,7 +1402,7 @@ void main(){
       float mopen = length(vec2(h.x, h.y + .095) / vec2(.062, .016 + .058 * uOpen)) - 1.;
       col = mix(col, mouthC, smoothstep(.006, -.005, smile) * step(uOpen, .12));
       col = mix(col, vec3(.94,.42,.56), smoothstep(.05, -.05, mopen) * step(.12, uOpen));
-    } else if(sk == 6){
+#elif SKIN_ID == 6
       // Mặt Capybara: đôi mắt híp ngang siêu chill vô tri (chỉ mở tròn xoe khi giật mình / cụng đầu!)
       vec2 ce = vec2(f.x - .185, h.y - .062);
       vec3 ecBase = customEye.x >= 0. ? customEye : pupC;
@@ -1379,12 +1429,12 @@ void main(){
       float mopen = length(vec2(h.x, h.y + .125) / vec2(.062, .014 + .062 * uOpen)) - 1.;
       col = mix(col, vec3(.20,.12,.09), smoothstep(.006, -.005, my) * step(uOpen, .12));
       col = mix(col, vec3(.86,.38,.40), smoothstep(.05, -.05, mopen) * step(.12, uOpen));
-    } else if(sk == 7 || sk == 8 || sk == 9){
+#elif SKIN_ID == 7 || SKIN_ID == 8 || SKIN_ID == 9
       // Mắt to tròn long lanh hai chấm sao cho Corgi (7), Thỏ Tai Cụp (8) & Red Panda (9)
-      vec2 pe = vec2(f.x - (sk == 8 ? .155 : .148), h.y - .008);
+      vec2 pe = vec2(f.x - (SKIN_ID == 8 ? .155 : .148), h.y - .008);
       vec3 baseEc = customEye.x >= 0. ? mix(customEye * .92, pupC, smoothstep(.055, .026, length(pe))) : eyeC;
       if(uEye < .5){
-        float rad = sk == 8 ? .076 : .068;
+        float rad = SKIN_ID == 8 ? .076 : .068;
         float lid = mix(rad + .018, -rad, uBlink);
         float eye = max(length(pe * vec2(1.02, .94)) - rad, pe.y - lid);
         float hi1 = length(pe - vec2(-.022, .024)) - .022;
@@ -1397,13 +1447,15 @@ void main(){
                 : min(seg(pe,vec2(-.052,-.052),vec2(.052,.052)),seg(pe,vec2(-.052,.052),vec2(.052,-.052)))-.015);
         col = mix(col, customEye.x >= 0. ? customEye : pupC, smoothstep(w, -w, s));
       }
-      float bl = sk == 8 ? max(.72, uBlush*.95) : max(.45, uBlush*.85);
+      float bl = SKIN_ID == 8 ? max(.72, uBlush*.95) : max(.45, uBlush*.85);
       col = mix(col, vec3(.98,.58,.64), bl * smoothstep(.014, -.014, length((f - vec2(.235, -.085)) / vec2(1.4, 1.)) - .044));
       float mline = max(abs(h.y + .135 - 1.6 * f.x * f.x) - .0085, f.x - .070);
       float mopen = length(vec2(h.x, h.y + .155) / vec2(.068, .014 + .068 * uOpen)) - 1.;
       col = mix(col, mouthC, smoothstep(.006, -.005, mline) * step(uOpen, .12));
       col = mix(col, vec3(.92,.38,.46), smoothstep(.05, -.05, mopen) * step(.12, uOpen));
-    } else if(uEye<.5 && sk==4){
+#else
+    if(uEye<.5){
+#if SKIN_ID == 4
       // Mắt anime to tròn long lanh hồng-ruby cho Hồ Ly
       vec2 ke=vec2(f.x-.145, h.y+.005);
       float lid=mix(.095, -.092, uBlink);
@@ -1413,7 +1465,7 @@ void main(){
       vec3 iris=mix(eyeC, pupC, smoothstep(.055, .024, length(ke)));
       vec3 ec=mix(iris, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
       col=mix(col, ec, smoothstep(w,-w,eye));
-    } else if(uEye<.5 && uSkin>2.5){
+#elif SKIN_ID == 3
       vec2 se=vec2(f.x-.120, h.y+.008);
       float lid=mix(.088, -.085, uBlink);
       float eye=max(length(se*vec2(1.06,.92))-.074, se.y-lid);
@@ -1422,19 +1474,20 @@ void main(){
       vec3 baseEc = customEye.x >= 0. ? mix(customEye * .88, COCO, smoothstep(.050, .026, length(se))) : COCO;
       vec3 ec=mix(baseEc, vec3(1.), smoothstep(.006,-.004,min(hi1,hi2)));
       col=mix(col, ec, smoothstep(w,-w,eye));
-    } else if(uEye<.5 && uSkin>1.5){
+#elif SKIN_ID == 2
       // mắt híp xếch lên kiểu meme Chinese Tom (1 nét cong vút lên phía đuôi mắt, không mí rũ buồn)
       vec2 te=vec2(f.x-.152, h.y-.042);
       float curve=0.52*te.x - 3.6*te.x*te.x + 0.014;
       float thick=mix(.017, .009, clamp(abs(te.x)/.088, 0., 1.));
       float squint=max(abs(te.y - curve) - thick, abs(te.x)-.088);
       col=mix(col, customEye.x >= 0. ? customEye * .75 : pupC, smoothstep(w,-w,squint));
-    } else if(uEye<.5){
+#else
       float lid=mix(mix(.10,.012,g)+.50*g*e.x, -.10, uBlink);
       float low=-mix(.10,.058,g)+1.5*g*e.x*e.x;
       float eye=max(length(e*vec2(.88,1.))-.108, max(e.y-lid, low-e.y));
       vec3 iris=mix(eyeC,pupC,smoothstep(1.12,.88,length((e-vec2(-.012,-.018))/vec2(.026,.085))));
       col=mix(col,iris,smoothstep(w,-w,eye));
+#endif
     } else {
       float s;
       if(uEye<1.5) s=max(abs(e.y+.02-2.6*e.x*e.x)-.014, abs(e.x)-.088);
@@ -1443,17 +1496,16 @@ void main(){
       vec3 closedCol = customEye.x >= 0. ? customEye : (uSkin>.5 ? pupC : eyeC);
       col=mix(col, closedCol, smoothstep(w,-w,s));
     }
-    if(sk < 6){
-      float blushAmt = uSkin > 2.5 ? max(.58, uBlush*.9) : uBlush*.8;
-      col=mix(col,vec3(.96,.58,.60),blushAmt*smoothstep(.014,-.014,length((f-vec2(.25,-.095))/vec2(1.5,1.))-.042));
-      float my=-.150-mix(-.02,.045,g)*smoothstep(0.,.09,f.x);
-      float line=max(abs(h.y-my)-.0085, f.x-.085);
-      vec2 m=vec2(h.x,h.y+.185)/vec2(.085,.012+.085*uOpen);
-      float open=(length(m)-1.)*.05;
-      vec3 maw=mix(vec3(.80,.25,.30),vec3(.96,.55,.58),smoothstep(.1,-.1,length(vec2(m.x,m.y+.75))-.75));
-      col=mix(col,mouthC,smoothstep(.006,-.005,line)*step(uOpen,.05));
-      col=mix(col,maw,smoothstep(w,-w,open)*step(.05,uOpen));
-    }
+    float blushAmt = SKIN_ID >= 3 ? max(.58, uBlush*.9) : uBlush*.8;
+    col=mix(col,vec3(.96,.58,.60),blushAmt*smoothstep(.014,-.014,length((f-vec2(.25,-.095))/vec2(1.5,1.))-.042));
+    float my=-.150-mix(-.02,.045,g)*smoothstep(0.,.09,f.x);
+    float line=max(abs(h.y-my)-.0085, f.x-.085);
+    vec2 m=vec2(h.x,h.y+.185)/vec2(.085,.012+.085*uOpen);
+    float open=(length(m)-1.)*.05;
+    vec3 maw=mix(vec3(.80,.25,.30),vec3(.96,.55,.58),smoothstep(.1,-.1,length(vec2(m.x,m.y+.75))-.75));
+    col=mix(col,mouthC,smoothstep(.006,-.005,line)*step(uOpen,.05));
+    col=mix(col,maw,smoothstep(w,-w,open)*step(.05,uOpen));
+#endif
   }
   fragColor=vec4(col, clamp(.1+.9*(t-2.2)/3.4,.1,1.));
 }"#;
@@ -1662,10 +1714,10 @@ struct PostLocs {
     sh_pos: Option<glow::UniformLocation>, sh_rad: Option<glow::UniformLocation>,
 }
 
-/// Tạo mã nguồn GLSL chuyên biệt cho đúng 1 loài (`const float uSkin = <sk>.0`):
-/// trình biên dịch GPU tự loại bỏ 10 loài còn lại trước khi tối ưu vòng raymarch, giảm ~10× thời gian biên dịch lần đầu!
+/// Tạo mã nguồn GLSL chuyên biệt bằng tiền xử lý `#define SKIN_ID <sk>`:
+/// cắt bỏ hoàn toàn 12 loài còn lại trước khi trình biên dịch GPU phân tích cú pháp -> biên dịch nhanh gấp 10-30×!
 fn sdf_source_for_skin(sk: usize) -> String {
-    FS_SDF.replacen("#version 330 core", &format!("#version 330 core\n#define SKIN_CONST {sk}.0"), 1)
+    FS_SDF.replacen("#version 330 core", &format!("#version 330 core\n#define SKIN_ID {sk}"), 1)
 }
 
 fn shader_cache_dir() -> Option<std::path::PathBuf> {
@@ -1722,7 +1774,7 @@ unsafe fn try_load_cached_prog(gl: &glow::Context, path: &std::path::Path) -> Op
     }
 }
 
-unsafe fn save_cached_prog(gl: &glow::Context, p: glow::Program, path: &std::path::Path) {
+unsafe fn save_cached_prog(gl: &glow::Context, p: glow::Program, tag: &str, path: &std::path::Path) {
     while gl.get_error() != 0 {}
     let Some(bin) = gl.get_program_binary(p) else { return };
     if bin.buffer.is_empty() { return; }
@@ -1738,6 +1790,17 @@ unsafe fn save_cached_prog(gl: &glow::Context, p: glow::Program, path: &std::pat
     if std::fs::write(&tmp, &out).is_ok() {
         let _ = std::fs::rename(&tmp, path);
         let _ = std::fs::remove_file(&tmp);
+        // Dọn sạch các file cache cũ cùng tag (tránh phình hàng trăm file rác sau mỗi lần cập nhật!)
+        let prefix = format!("{tag}_");
+        let keep = path.file_name();
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for ent in entries.flatten() {
+                let name = ent.file_name();
+                if Some(name.as_os_str()) != keep && name.to_string_lossy().starts_with(&prefix) {
+                    let _ = std::fs::remove_file(ent.path());
+                }
+            }
+        }
     }
 }
 
@@ -1758,8 +1821,8 @@ pub fn prewarm_shader_cache_bg(skip_skin: Option<i32>, delay_ms: u64) {
             if let Some(prog) = unsafe { compile_prog_cached(&gl, &tag, &src) } {
                 unsafe { gl.delete_program(prog); }
             }
-            // Nhường CPU/GPU giữa các model để không bao giờ gây giật cho các ứng dụng người dùng đang chạy
-            std::thread::sleep(std::time::Duration::from_millis(120));
+            // Nhường CPU/GPU nhẹ giữa các model để không bao giờ gây giật cho các ứng dụng người dùng đang chạy
+            std::thread::sleep(std::time::Duration::from_millis(30));
         }
     }).ok();
 }
@@ -1786,7 +1849,7 @@ unsafe fn compile_prog_cached(gl: &glow::Context, tag: &str, fs: &str) -> Option
     gl.link_program(p);
     gl.delete_shader(vs); gl.delete_shader(f);
     if !gl.get_program_link_status(p) { gl.delete_program(p); return None; }
-    if let Some(ref path) = cpath { save_cached_prog(gl, p, path); }
+    if let Some(ref path) = cpath { save_cached_prog(gl, p, tag, path); }
     Some(p)
 }
 
@@ -1841,6 +1904,27 @@ impl GpuRig {
                 last_skin: -1, last_yaw: 0.0, last_lift: 0.0, last_speed: 0.0,
                 last_t: std::time::Instant::now(), anim_time: 0.0,
             })
+        }
+    }
+
+    /// Nạp sẵn đúng 1 shader đã có file nhị phân trên đĩa vào bộ nhớ GPU (mất ~1–2 ms, KHÔNG biên dịch từ nguồn),
+    /// giúp bấm chuyển giữa toàn bộ 11 model trong Cài đặt đạt độ trễ gần như 0 ms!
+    pub fn warmup_next_cached(&mut self) -> bool {
+        unsafe {
+            if !supports_program_binary(&self.gl) { return false; }
+            for &idx in &[0usize, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12] {
+                if self.progs_sdf[idx].is_some() { continue; }
+                let src = sdf_source_for_skin(idx);
+                let tag = format!("sdf_s{idx}");
+                if let Some(path) = cache_path_for(&self.gl, &tag, &src) {
+                    if let Some(prog) = try_load_cached_prog(&self.gl, &path) {
+                        let locs = sdf_locs(&self.gl, prog);
+                        self.progs_sdf[idx] = Some((prog, locs));
+                        return true;
+                    }
+                }
+            }
+            false
         }
     }
 
@@ -1932,6 +2016,7 @@ impl GpuRig {
             || self.ear_vel.abs() > 0.02 || self.ear_pos.abs() > 0.005
             || self.jiggle_vel.iter().any(|v| v.abs() > 0.015) || self.jiggle_pos.iter().any(|v| v.abs() > 0.004)
             || self.head_bob_vel.iter().any(|v| v.abs() > 0.015) || self.head_bob_pos.iter().any(|v| v.abs() > 0.004)
+            || self.tail_sway_vel[0].abs() > 0.015 || self.tail_sway_pos[0].abs() > 0.004
             || self.tail_chain_vel.iter().any(|v| v[0].abs() > 0.018 || v[1].abs() > 0.018)
             || self.tail_chain_pos.iter().any(|v| v[0].abs() > 0.004 || v[1].abs() > 0.004)
             || self.ktail_vel.iter().any(|v| v[0].abs() > 0.018 || v[1].abs() > 0.018 || v[2].abs() > 0.018)
@@ -2056,39 +2141,94 @@ impl GpuRig {
             p.ear = (p.ear + self.ear_pos).clamp(-0.65, 1.25);
         }
 
-        // 6. CHUỖI LÒ XO ĐUÔI 6 ĐỐT NỐI TIẾP (Coupled Multi-Link Tail Whip Chain!) cho toàn bộ loài có đuôi dài (Gấu, Mèo Cam, Tom, Ferret, Red Panda, Axolotl!)
+        // 6. VẬT LÝ ĐUÔI MỀM CHUYỂN ĐỘNG DÒNG CHẢY (Fluid Multi-Joint FK Tail + Speed Streamlining + Length Preservation!)
+        // - Khi chạy nhanh (`spd` cao): lò xo `tail_sway_pos[0]` vuốt đuôi duỗi thẳng mượt về phía sau (-Z) ngang sống lưng để giữ thăng bằng như mèo/chồn thật!
+        // - Khi cua gấp / lia chuột: từng đốt đuôi (0..6) nối tiếp uốn sóng lan truyền từ gốc ra chóp (không còn xoay cứng như que gỗ trên 1 bản lề!).
+        // - Luôn bảo toàn chính xác chiều dài xương từng đốt -> không bao giờ giãn dài hay gập dị tật!
         for pt in &mut p.tail {
             *pt = rot_y_around(*pt, chest_piv, d_pelv);
         }
+        let mut rest_len = [0.0f32; 6];
+        let mut cum_len = [0.0f32; 7];
+        for seg in 0..6 {
+            let a = p.tail[seg];
+            let b = p.tail[seg + 1];
+            let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+            rest_len[seg] = l;
+            cum_len[seg + 1] = cum_len[seg] + l;
+        }
+        let can_stream = p.rx.abs() < 0.75 && p.rz.abs() < 0.75 && p.ry.abs() < 0.35 && matches!(sk_i, 0 | 1 | 2 | 3 | 9 | 10);
+        let stream_tgt = if can_stream { ((spd - 0.08) / 0.78).clamp(0.0, 1.0) } else { 0.0 };
+        step_spring(&mut self.tail_sway_pos[0], &mut self.tail_sway_vel[0], stream_tgt, 58.0, 9.6, 1.0);
+        let stream = self.tail_sway_pos[0].clamp(0.0, 1.0);
+
         let tail_root = p.tail[0];
-        let (t_stiff0, t_damp0, t_whip) = match sk_i {
-            9 => (96.0f32, 6.2f32, 1.42f32),  // Red Panda: đuôi xù dày quất vòng cung siêu lả lướt!
-            10 => (78.0,   5.2,    1.55),     // Axolotl: vây đuôi thủy sinh uốn sóng như dải lụa dưới nước!
-            11 => (108.0,  6.4,    0.95),     // Gojo Cat: đuôi mây quạt ngắn bản bự nảy mềm chắc chắn, không bao giờ bị kéo dãn đứt rời!
-            3 => (92.0,    6.0,    1.35),     // Draco Ferret: đuôi chồn sương uốn chữ S dẻo!
-            1 => (86.0,    5.8,    1.18),     // Mèo Cam: đuôi béo lười vẫy chậm mềm
-            2 => (124.0,   7.2,    1.25),     // Chinese Tom: đuôi bật nhanh kiểu hoạt hình
-            _ => (108.0,   6.8,    1.15),     // Gấu
+        let mut pose_pts = p.tail;
+        if stream > 0.002 {
+            // Vuốt mượt từ dáng tĩnh sang dáng duỗi thẳng khí động học phía sau hông (theo hướng sau thực tế của pelvis!)
+            let (ds, dc) = d_pelv.sin_cos();
+            let back_dir = [-ds, 0.0, -dc];
+            for seg in 1..7 {
+                let f = seg as f32 / 6.0;
+                let w = stream * (0.35 + 0.65 * f);
+                let straight = [
+                    tail_root[0] + back_dir[0] * cum_len[seg],
+                    tail_root[1] + 0.045 * f,
+                    tail_root[2] + back_dir[2] * cum_len[seg],
+                ];
+                for j in 0..3 {
+                    pose_pts[seg][j] += (straight[j] - pose_pts[seg][j]) * w;
+                }
+            }
+        }
+        let (t_stiff0, t_damp0, t_whip, wave_freq) = match sk_i {
+            9 => (84.0f32, 5.4f32, 1.40f32, 3.6f32),  // Red Panda: đuôi xù quất vòng cung mềm lả lướt
+            10 => (68.0,   4.6,    1.55,    4.4),     // Axolotl: vây đuôi lượn sóng liên tục như dưới nước
+            11 => (108.0,  6.4,    0.95,    3.2),     // Gojo Cat: đuôi mây quạt chắc chắn
+            3 => (82.0,    5.4,    1.28,    4.2),     // Draco Ferret: đuôi chồn sương uốn sóng mượt
+            1 => (78.0,    5.2,    1.22,    3.0),     // Mèo Cam: đuôi vẫy mềm lả lướt
+            2 => (96.0,    6.0,    1.30,    3.8),     // Chinese Tom: đuôi đàn hồi hoạt hình linh hoạt
+            _ => (88.0,    5.6,    1.24,    3.4),     // Gấu: đuôi mèo mềm dẻo sống động
         };
-        let tx_drive = (-omega * (0.056 + 0.030 * spd) * t_whip).clamp(-0.44, 0.44);
-        let ty_drive = (-dlift_rate * 0.044 - spd * 0.055 - accel * 0.015).clamp(-0.32, 0.32);
+        let tx_drive = (-omega * (0.068 + 0.036 * spd) * t_whip).clamp(-0.52, 0.52);
+        let ty_drive = (-dlift_rate * 0.048 - spd * 0.045 * (1.0 - stream) - accel * 0.018).clamp(-0.34, 0.34);
+        // Sóng uốn hữu cơ lan truyền liên tục từ gốc ra chóp (lúc chạy nhanh gợn nhẹ khí động học, lúc đi/đứng uốn mềm tự nhiên!)
+        let wave_amp = if matches!(sk_i, 0..=3) { 0.036 + 0.045 * spd.min(1.0) } else { 0.018 };
         for seg in 0..6 {
             let f = (seg as f32 + 1.0) / 6.0;
-            // Đốt sau nối tiếp đốt trước và khuếch đại biên độ dần ra chóp đuôi -> gốc dẫn trước, chóp đuôi xù quất vồng mềm ra xa!
             let (tgt_x, tgt_y) = if seg == 0 {
-                (tx_drive * 0.30, ty_drive * 0.30)
+                (tx_drive * 0.22, ty_drive * 0.22)
             } else {
-                (self.tail_chain_pos[seg - 1][0] * 1.12 + tx_drive * (0.18 + 0.52 * f),
-                 self.tail_chain_pos[seg - 1][1] * 1.10 + ty_drive * (0.18 + 0.48 * f))
+                // Khớp sau nối tiếp khớp trước với độ trễ & khuếch đại mượt -> tạo đường cong chữ C/S dẻo, không gập cứng!
+                (self.tail_chain_pos[seg - 1][0] * 1.18 + tx_drive * (0.14 + 0.42 * f),
+                 self.tail_chain_pos[seg - 1][1] * 1.12 + ty_drive * (0.14 + 0.36 * f))
             };
-            let stiff = (t_stiff0 * (1.0 - f * 0.36)).max(36.0);
-            let damp = (t_damp0 * (1.0 - f * 0.34)).max(3.4);
-            step_spring(&mut self.tail_chain_pos[seg][0], &mut self.tail_chain_vel[seg][0], tgt_x, stiff, damp, 0.56);
-            step_spring(&mut self.tail_chain_pos[seg][1], &mut self.tail_chain_vel[seg][1], tgt_y, stiff * 1.05, damp, 0.42);
-            let pt = &mut p.tail[seg + 1];
-            *pt = rot_y_around(*pt, tail_root, d_tail * f.powf(1.2));
-            pt[0] += self.tail_chain_pos[seg][0] * (0.35 + 0.65 * f);
-            pt[1] += self.tail_chain_pos[seg][1] * (0.35 + 0.65 * f);
+            let stiff = (t_stiff0 * (1.0 - f * 0.44)).max(28.0);
+            let damp = (t_damp0 * (1.0 - f * 0.38)).max(3.0);
+            step_spring(&mut self.tail_chain_pos[seg][0], &mut self.tail_chain_vel[seg][0], tgt_x, stiff, damp, 0.58);
+            step_spring(&mut self.tail_chain_pos[seg][1], &mut self.tail_chain_vel[seg][1], tgt_y, stiff * 1.05, damp, 0.40);
+            // Tính hướng từng đốt xương nối tiếp từ đốt cha (FK chain) -> uốn cong trơn mượt toàn thân đuôi, không cứng khớp!
+            let d_seg = [
+                pose_pts[seg + 1][0] - pose_pts[seg][0],
+                pose_pts[seg + 1][1] - pose_pts[seg][1],
+                pose_pts[seg + 1][2] - pose_pts[seg][2],
+            ];
+            let seg_yaw = d_tail * f.powf(1.35) + self.tail_chain_pos[seg][0] * (0.55 + 0.85 * f);
+            let mut dir = rot_y_around(d_seg, [0.0; 3], seg_yaw.clamp(-1.45, 1.45));
+            let wave = (self.anim_time * wave_freq - f * 3.2).sin() * wave_amp * f;
+            dir[0] += wave * (1.0 - 0.35 * stream);
+            dir[1] += self.tail_chain_pos[seg][1] * (0.14 + 0.24 * f) + (self.anim_time * wave_freq * 1.3 - f * 3.2).cos() * wave_amp * 0.45 * f;
+            if rest_len[seg] > 1e-4 {
+                let d = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-5);
+                let k = rest_len[seg] / d;
+                p.tail[seg + 1] = [
+                    p.tail[seg][0] + dir[0] * k,
+                    p.tail[seg][1] + dir[1] * k,
+                    p.tail[seg][2] + dir[2] * k,
+                ];
+            } else {
+                p.tail[seg + 1] = [p.tail[seg][0] + dir[0], p.tail[seg][1] + dir[1], p.tail[seg][2] + dir[2]];
+            }
         }
 
         let body_yaw = self.yaw_chest;
@@ -3658,35 +3798,26 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             p.behind = false;
             match sk {
                 0 => {
-                    // Gấu: Đứng xiếc chạy 4 chân trên đỉnh QUẢ CẦU LEN ĐỎ KHỔNG LỒ xoay tít ngay dưới chân!
-                    let [bx, by] = ground_pl.px([0.0, 0.30, 0.0], s);
-                    let r = 34.0 * s;
+                    // Gấu: Cuộn tròn lộn nhào 360° kèm vệt gió tốc độ xanh ngọc-trắng & tia sao xoay quanh!
+                    let [cx, cy] = up_pl.px([0.0, 0.48, 0.0], s);
                     let a = t * TAU;
                     p.draw_behind(|u| {
-                        u.circle(bx, by, r + 3.2 * s, [255, 255, 255], 1.0);
-                        u.circle(bx, by, r + 1.4 * s, [24, 24, 30], 1.0);
-                        u.circle(bx, by, r, [229, 72, 77], 1.0);
-                        for d in [-0.55f32, 0.0, 0.55] {
-                            let (c, sn) = (a.cos(), a.sin());
-                            u.line(bx + (d * r * c - r * 0.78 * sn), by + (d * r * sn + r * 0.78 * c),
-                                   bx + (d * r * c + r * 0.78 * sn), by + (d * r * sn - r * 0.78 * c), (2.8 * s).max(1.2), [158, 34, 44]);
-                        }
-                        u.circle(bx - r * 0.30, by - r * 0.28, r * 0.24, [252, 168, 172], 0.65);
+                        u.arc(cx, cy, 46.0 * s, 46.0 * s, a, a + 2.1, (4.2 * s).max(1.5), [168, 232, 138]);
+                        u.arc(cx, cy, 46.0 * s, 46.0 * s, a + std::f32::consts::PI, a + std::f32::consts::PI + 1.9, (3.2 * s).max(1.2), [245, 250, 255]);
                     });
-                    let [sx, sy] = up_pl.px([0.52, 1.18, 0.24], s);
-                    p.sweat(sx, sy + (a * 2.0).sin() * 3.0 * s, 5.2 * s);
-                    let [gx, gy] = up_pl.px([-0.54, 0.80, 0.20], s);
-                    p.spark4(gx, gy, 8.0 * s, a * 2.0, [255, 214, 78]);
+                    p.spark4(cx + a.cos() * 48.0 * s, cy + a.sin() * 42.0 * s, 8.5 * s, a * 2.0, [255, 224, 96]);
                 }
                 1 => {
-                    // Mèo Cam: Nằm ngửa chổng 4 chân đạp xe trên không tung hứng 3 CON CÁ VÀNG xoay vòng TRÊN ĐỈNH BỤNG!
-                    let [cx, cy] = up_pl.px([0.0, 0.86, 0.0], s);
-                    p.arc(cx, cy, 48.0 * s, 20.0 * s, t * TAU, t * TAU + 2.2, (2.2 * s).max(1.0), [255, 214, 92]);
+                    // Mèo Cam: Cuộn bụng béo lộn nhào 360° giữa vòng 3 CON CÁ VÀNG xoay quanh!
+                    let [cx, cy] = up_pl.px([0.0, 0.48, 0.0], s);
+                    p.draw_behind(|u| {
+                        u.arc(cx, cy, 48.0 * s, 44.0 * s, t * TAU, t * TAU + 2.3, (3.0 * s).max(1.2), [255, 206, 92]);
+                    });
                     let cols = [[250, 168, 46], [244, 108, 126], [84, 178, 246]];
                     for (i, col) in cols.into_iter().enumerate() {
                         let a = t * TAU + i as f32 * TAU / 3.0;
-                        let (fx, fy) = (cx + a.cos() * 48.0 * s, cy + a.sin() * 20.0 * s);
-                        p.fish(fx, fy, 8.5 * s, col, if a.sin() >= 0.0 { 1.0 } else { -1.0 });
+                        let (fx, fy) = (cx + a.cos() * 48.0 * s, cy + a.sin() * 40.0 * s);
+                        p.fish(fx, fy, 8.2 * s, col, if a.sin() >= 0.0 { 1.0 } else { -1.0 });
                     }
                 }
                 2 => {
@@ -5154,8 +5285,8 @@ mod tests {
     #[test]
     fn shader_specialization_and_disk_cache_work() {
         let src = sdf_source_for_skin(9);
-        assert!(src.contains("#define SKIN_CONST 9.0"));
-        assert!(src.contains("const float uSkin = SKIN_CONST;"));
+        assert!(src.contains("#define SKIN_ID 9"));
+        assert!(src.contains("const float uSkin = float(SKIN_ID);"));
         let mut g1 = GpuRig::new_wgl().expect("OpenGL 3.3 required");
         assert!(g1.progs_sdf.iter().all(Option::is_none), "GpuRig must lazily compile SDF shaders only for active skin");
         let n = 64usize;

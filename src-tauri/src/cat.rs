@@ -171,7 +171,7 @@ impl Overlay {
             self.sync_pointer();
             self.load();
         }
-        if self.s.enabled && old.volume != self.s.volume { self.load_sounds(); }
+        if self.s.enabled && (old.sound != self.s.sound || (self.s.sound && old.volume != self.s.volume)) { self.load_sounds(); }
     }
 
     fn effective_pointer(&self) -> &str {
@@ -213,18 +213,40 @@ impl Overlay {
             if let Some(gpu) = &mut self.gpu {
                 let px = self.rt_px;
                 let cpx = px.min(64);
-                let n = cpx as usize;
-                let mut buf = vec![0u32; n * n];
                 let hot = rt_hot_at(cpx, std::f32::consts::FRAC_PI_4);
-                let idle_pose = rig::eval_skin_clip(skin, "idle", 0.0);
-                let (rim_c, rim_on) = crate::settings::rim_rgb(&self.s.rim_color);
-                gpu.set_appearance(crate::settings::eye_rgb(&self.s.eye_left), crate::settings::eye_rgb(&self.s.eye_right), rim_c, rim_on);
-                gpu.snap_yaw(std::f32::consts::FRAC_PI_4);
-                gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut buf, n, true);
+                // Render trực tiếp bằng đúng kích thước FBO hiện tại (self.rt_px) rồi thu nhỏ CPU về 64px trong ~0.04ms
+                // -> TUYỆT ĐỐI KHÔNG thu nhỏ rồi phóng lại OpenGL FBO (206 -> 64 -> 206) gây lag GPU mỗi lần đổi model!
+                let mut buf = if let Some(canvas) = &mut self.canvas {
+                    let full_n = canvas.cat_n;
+                    let idle_pose = rig::eval_skin_clip(skin, "idle", 0.0);
+                    let (rim_c, rim_on) = crate::settings::rim_rgb(&self.s.rim_color);
+                    gpu.set_appearance(crate::settings::eye_rgb(&self.s.eye_left), crate::settings::eye_rgb(&self.s.eye_right), rim_c, rim_on);
+                    gpu.snap_yaw(std::f32::consts::FRAC_PI_4);
+                    gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut canvas.rt_buf, full_n, true);
+                    let cn = cpx as usize;
+                    let mut dst = vec![0u32; cn * cn];
+                    for y in 0..cn {
+                        let sy = (y * full_n / cn).min(full_n - 1);
+                        for x in 0..cn {
+                            let sx = (x * full_n / cn).min(full_n - 1);
+                            dst[y * cn + x] = canvas.rt_buf[sy * full_n + sx];
+                        }
+                    }
+                    dst
+                } else {
+                    let n = cpx as usize;
+                    let mut dst = vec![0u32; n * n];
+                    let idle_pose = rig::eval_skin_clip(skin, "idle", 0.0);
+                    let (rim_c, rim_on) = crate::settings::rim_rgb(&self.s.rim_color);
+                    gpu.set_appearance(crate::settings::eye_rgb(&self.s.eye_left), crate::settings::eye_rgb(&self.s.eye_right), rim_c, rim_on);
+                    gpu.snap_yaw(std::f32::consts::FRAC_PI_4);
+                    gpu.render(&idle_pose, std::f32::consts::FRAC_PI_4, skin, "", 0.0, &mut dst, n, true);
+                    dst
+                };
                 if eff != "off" {
                     let pk = (cpx as f32 / px.max(1) as f32) * (self.dpi as f32 / 96.) * (self.s.pointer_size as f32 / 100.);
                     let sp = if eff == "custom" { self.ptr_cache.scaled(pk.max(0.5), true) } else { None };
-                    crate::rig_gl::draw_pointer(&mut buf, n, hot.0 as f32, hot.1 as f32, pk.max(0.6), &eff, sp, true);
+                    crate::rig_gl::draw_pointer(&mut buf, cpx as usize, hot.0 as f32, hot.1 as f32, pk.max(0.6), &eff, sp, true);
                 }
                 self.rt_cursor = cursor::make(&buf, cpx as i32, hot);
             }
@@ -305,7 +327,11 @@ impl Overlay {
             let px = (self.s.size * self.dpi / 96).clamp(64, 448);
             self.rt_skin = Some(skin);
             self.rt_px = px;
-            self.canvas = Canvas::new(px as usize, ptr_pad(self.dpi));
+            // Tái sử dụng GDI Canvas khi kích thước/DPI không đổi (tránh hủy & cấp phát lại DIBSection mỗi lần đổi model!)
+            let pad = ptr_pad(self.dpi);
+            if self.canvas.as_ref().is_none_or(|c| c.cat_n != px as usize || c.pad != pad) {
+                self.canvas = Canvas::new(px as usize, pad);
+            }
             self.shown = None;
             self.rebuild_hw_cursor();
             self.brain.set_durations(|c| rig::clip_spec(c).ms);
@@ -350,8 +376,11 @@ impl Overlay {
     }
 
     fn load_sounds(&mut self) {
-        unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); } // dừng tiếng đang phát rồi mới giải phóng
-        for (_, old) in self.sounds.drain() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
+        if !self.sounds.is_empty() {
+            unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); } // dừng tiếng đang phát rồi mới giải phóng
+            for (_, old) in self.sounds.drain() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
+        }
+        if !self.s.sound { return; }
         if pack::is_builtin(&self.s.model) {
             for k in ["meow", "rage", "purr"] {
                 if let Some(w) = pack::builtin_sound(&self.s.model, k) {

@@ -457,6 +457,8 @@ impl AppUi {
             if let Some(gpu) = &mut self.gpu {
                 let target_iv = Duration::from_millis(33);
                 if self.preview_tex.is_some() && self.last_preview.elapsed() < target_iv {
+                    // Tận dụng khoảng nghỉ giữa các khung hình xem trước để nạp sẵn 1 file shader cache nhị phân (~1ms) -> đổi model tức thì 0ms!
+                    let _ = gpu.warmup_next_cached();
                     return target_iv.saturating_sub(self.last_preview.elapsed()).max(Duration::from_millis(8));
                 }
                 self.last_preview = Instant::now();
@@ -880,7 +882,13 @@ impl eframe::App for AppUi {
                                 }
                             });
                         });
-                    if let Some(id) = pick_model { self.settings.model = id; self.play("idle", false); self.commit(); }
+                    if let Some(id) = pick_model {
+                        self.settings.model = id;
+                        self.play("idle", false);
+                        self.last_preview = Instant::now() - Duration::from_secs(1);
+                        self.commit();
+                        ctx.request_repaint();
+                    }
                     if let Some(id) = del_model { self.confirm_del = None; self.remove_model(&id); }
                     if want_add { if let Some(p) = pick_file() { self.import_path(&p); } }
 

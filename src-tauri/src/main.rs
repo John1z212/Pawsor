@@ -345,7 +345,7 @@ fn main() {
             updater::cleanup_leftovers();
         });
         let active_skin = pack::builtin_pack(&d.settings.model).and_then(|p| p.gpu_skin_id()).map(|s| s as i32);
-        rig_gl::prewarm_shader_cache_bg(active_skin, if is_autostart { 6000 } else { 2200 });
+        rig_gl::prewarm_shader_cache_bg(active_skin, if is_autostart { 4500 } else { 450 });
         // Tự kiểm tra bản mới ngầm ở tiến trình nền sau khi mở máy (18 giây để Wi-Fi ổn định, hoặc 6 giây nếu mở tay) và lặp lại mỗi 24 giờ:
         // hiện thông báo Windows ở góc khay hệ thống + thêm mục "★ Cập nhật bản mới" ngay trong menu chuột phải!
         std::thread::Builder::new().name("update-watcher".into()).spawn(move || {

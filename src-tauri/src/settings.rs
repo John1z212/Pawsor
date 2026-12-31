@@ -82,7 +82,16 @@ pub fn rim_rgb(name: &str) -> ([f32; 3], bool) {
 }
 
 /// Must be a JSON object: serde otherwise accepts `[]` and treats it as all defaults.
-fn parse(b: &[u8]) -> Option<Settings> { serde_json::from_slice::<serde_json::Map<_, _>>(b).ok().and_then(|m| serde_json::from_value(m.into()).ok()) }
+/// Legacy configs with `{"dot": false}` and no `"pointer"` field migrate cleanly to `pointer = "off"`.
+fn parse(b: &[u8]) -> Option<Settings> {
+    let m = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(b).ok()?;
+    let has_pointer = m.contains_key("pointer");
+    let mut s: Settings = serde_json::from_value(m.into()).ok()?;
+    if !has_pointer {
+        s.pointer.clear();
+    }
+    Some(s)
+}
 
 pub fn load(dir: &Path) -> Settings {
     ["settings.json", "settings.bak"].iter()
@@ -92,12 +101,22 @@ pub fn load(dir: &Path) -> Settings {
 
 pub fn save(dir: &Path, s: &Settings) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let (file, tmp) = (dir.join("settings.json"), dir.join("settings.tmp"));
+    let pid = std::process::id();
+    let file = dir.join("settings.json");
+    let tmp = dir.join(format!("settings.{pid}.tmp"));
     let mut f = fs::File::create(&tmp)?;
     io::Write::write_all(&mut f, &serde_json::to_vec_pretty(s)?)?;
     f.sync_all()?; // keep the previous file intact if power is lost mid-write
     drop(f);
-    if fs::read(&file).is_ok_and(|b| parse(&b).is_some()) { let _ = fs::copy(&file, dir.join("settings.bak")); }
+    if let Ok(prev) = fs::read(&file) {
+        if parse(&prev).is_some() {
+            let bak_tmp = dir.join(format!("settings.{pid}.bak.tmp"));
+            if fs::write(&bak_tmp, &prev).is_ok() {
+                let _ = fs::rename(&bak_tmp, dir.join("settings.bak"));
+                let _ = fs::remove_file(&bak_tmp);
+            }
+        }
+    }
     // Retry briefly if Windows Defender or the daemon has settings.json open for reading
     let mut last_err = None;
     for attempt in 0..4 {
@@ -141,5 +160,10 @@ mod tests {
         assert!(c.dot);
         let bad = Settings { pointer: "unknown-style".into(), dot: true, ..Default::default() }.clean();
         assert_eq!(bad.pointer, "cat");
+        // Legacy {"dot": false} without "pointer" must migrate cleanly to pointer = "off"
+        fs::write(d.join("settings.json"), r#"{"dot":false}"#).unwrap();
+        let leg = load(&d);
+        assert_eq!(leg.pointer, "off");
+        assert!(!leg.dot);
     }
 }

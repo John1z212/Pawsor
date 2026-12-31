@@ -3,7 +3,7 @@ use crate::{pack::{self, Pack}, pointer::{self, PointerCache}, rig::{self, PoseB
 use eframe::egui::{self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 use image::{ImageReader, RgbaImage};
 use std::{collections::HashMap, fs, io::Cursor, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime}};
-use windows::{core::*, Win32::{Foundation::*, System::Threading::CreateMutexW, UI::{Controls::Dialogs::*, WindowsAndMessaging::*}}};
+use windows::{core::*, Win32::{Foundation::*, System::Threading::{CreateMutexW, GetCurrentProcess, SetProcessWorkingSetSize}, UI::{Controls::Dialogs::*, WindowsAndMessaging::*}}};
 
 const PAGE: Color32 = Color32::from_rgb(0xf2, 0xf4, 0xf7);
 const SHEET: Color32 = Color32::from_rgb(0xf8, 0xf9, 0xfb);
@@ -51,11 +51,12 @@ pub fn run(dir: PathBuf, hotkey_ok: bool, check_now: bool) {
         });
     let mut vp = egui::ViewportBuilder::default()
         .with_title("Pawsor")
-        .with_inner_size([880.0, 620.0])
-        .with_min_inner_size([680.0, 460.0])
+        .with_inner_size([960.0, 700.0])
+        .with_min_inner_size([840.0, 580.0])
         .with_drag_and_drop(true);
     if let Some(ic) = icon { vp = vp.with_icon(Arc::new(ic)); }
-    let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
+    // Windows DWM already composites windowed OpenGL tear-free; disabling wglSwapInterval avoids driver VSync spin-wait CPU burn!
+    let opts = eframe::NativeOptions { viewport: vp, vsync: false, ..Default::default() };
     if let Err(e) = eframe::run_native("Pawsor", opts, Box::new(move |cc| {
         setup_style(&cc.egui_ctx);
         let gpu = cc.gl.clone().and_then(GpuRig::from_glow);
@@ -126,7 +127,7 @@ struct AppUi {
     last_frame: Instant,
     sheet_key: (String, String),
     sheet_img: Option<RgbaImage>,
-    frame_key: (String, String, usize, u32, String, u32, u64),
+    frame_key: (String, String, usize, u32, String, u32, u64, String),
     preview_tex: Option<TextureHandle>,
     ptr_cache: PointerCache,
     ptr_ver: u64,
@@ -135,17 +136,19 @@ struct AppUi {
     icons: HashMap<String, Option<TextureHandle>>,
     icon_rx: Option<std::sync::mpsc::Receiver<Vec<(String, ColorImage)>>>,
     self_hwnd: HWND,
-    vis_cache: (Instant, bool),
+    vis_cache: (Option<Instant>, bool),
     confirm_del: Option<(String, Instant)>,
     error: Option<String>,
     last_mtime: Option<SystemTime>,
     last_poll: Instant,
-    last_preview: Instant,
-    sfx_buf: Option<&'static [u8]>,
+    last_preview: Option<Instant>,
+    pet_name_dirty: bool,
+    pet_name_focused: bool,
     upd_state: UpdateState,
     upd_rx: Option<std::sync::mpsc::Receiver<Option<crate::updater::ReleaseInfo>>>,
     dl_rx: Option<std::sync::mpsc::Receiver<std::result::Result<crate::updater::PreparedUpdate, String>>>,
     upd_auto: bool,
+    models_zone_rect: Rect,
 }
 
 enum UpdateState {
@@ -164,6 +167,9 @@ impl AppUi {
         let _ = pack::install_builtin(&models_dir);
         let mut settings = settings::load(&dir);
         let models = pack::list(&models_dir);
+        if !models.iter().any(|m| m.id == settings.model) {
+            settings.model = pack::BUILTIN.into();
+        }
         let last_mtime = fs::metadata(dir.join("settings.json")).and_then(|m| m.modified()).ok();
         let mut ptr_cache = PointerCache::default();
         let loaded_ptr = pointer::load(&dir);
@@ -184,6 +190,10 @@ impl AppUi {
                     .and_then(|b| ImageReader::new(Cursor::new(b)).with_guessed_format().ok())
                     .and_then(|r| r.decode().ok())
                 {
+                    // Thumbnails render at 60pt (~105px at 175% DPI): resize to 96x96 -> ~7x less GPU texture RAM!
+                    let im = if im.width() > 96 || im.height() > 96 {
+                        im.resize(96, 96, image::imageops::FilterType::Triangle)
+                    } else { im };
                     let rgba = im.into_rgba8();
                     let (w, h) = rgba.dimensions();
                     decoded.push((id, ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)));
@@ -201,10 +211,11 @@ impl AppUi {
             dir, settings, models, hotkey_ok, dir_idx: 7, preview_yaw: 7.0 * std::f32::consts::FRAC_PI_4,
             clip: "idle".into(), clip_from: Instant::now(), gpu, blender: PoseBlender::new(),
             rt_buf: vec![0u32; 256 * 256], last_frame: Instant::now(),
-            sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX, String::new(), 0, 0),
-            preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), icon_rx: Some(irx), self_hwnd: HWND::default(), vis_cache: (Instant::now() - Duration::from_secs(1), true), confirm_del: None, error: None,
-            last_mtime, last_poll: Instant::now(), last_preview: Instant::now() - Duration::from_secs(1), sfx_buf: None,
+            sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX, String::new(), 0, 0, String::new()),
+            preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), icon_rx: Some(irx), self_hwnd: HWND::default(), vis_cache: (None, true), confirm_del: None, error: None,
+            last_mtime, last_poll: Instant::now(), last_preview: None, pet_name_dirty: false, pet_name_focused: false,
             upd_state: if check_now { UpdateState::Checking } else { UpdateState::Idle }, upd_rx: Some(rx), dl_rx: None, upd_auto: !check_now,
+            models_zone_rect: Rect::NOTHING,
         }
     }
 
@@ -272,6 +283,7 @@ impl AppUi {
     }
 
     fn commit(&mut self) {
+        self.pet_name_dirty = false;
         self.settings = self.settings.clone().clean();
         if !self.models.iter().any(|m| m.id == self.settings.model) {
             self.settings.model = pack::BUILTIN.into();
@@ -294,7 +306,16 @@ impl AppUi {
         let mtime = fs::metadata(self.dir.join("settings.json")).and_then(|m| m.modified()).ok();
         if mtime != self.last_mtime {
             self.last_mtime = mtime;
-            self.settings = settings::load(&self.dir);
+            let keep_name = if self.pet_name_focused || self.pet_name_dirty { Some(self.settings.pet_name.clone()) } else { None };
+            let mut next = settings::load(&self.dir);
+            if let Some(n) = keep_name { next.pet_name = n; }
+            if next.pointer == "custom" && !self.ptr_cache.has() {
+                next.pointer = "cat".into();
+            }
+            if !self.models.iter().any(|m| m.id == next.model) {
+                next.model = pack::BUILTIN.into();
+            }
+            self.settings = next;
         }
     }
 
@@ -309,22 +330,30 @@ impl AppUi {
                 m.sounds.get(clip).and_then(|f| fs::read(self.models_dir().join(&m.id).join(f)).ok())
             };
             if let Some(wav) = wav {
-                unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); }
-                if let Some(old) = self.sfx_buf.take() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
-                let leaked: &'static [u8] = Box::leak(sound::scaled(wav, self.settings.volume).into_boxed_slice());
-                self.sfx_buf = Some(leaked);
-                sound::play(leaked);
+                if sound::is_valid_wav(&wav) {
+                    sound::play_owned(sound::scaled(wav, self.settings.volume));
+                }
             }
         }
     }
 
     fn import_path(&mut self, path: &std::path::Path) {
         self.error = None;
+        const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
+        if let Ok(meta) = fs::metadata(path) {
+            if meta.len() > MAX_IMPORT_BYTES {
+                self.error = Some("File is too large (maximum 64 MB)".into());
+                return;
+            }
+        }
         let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
         match fs::read(path).map_err(|e| format!("Could not read file: {e}")).and_then(|b| pack::import(&name, &b, &self.models_dir())) {
             Ok(id) => {
                 self.icons.remove(&id);
                 self.sheet_key = (String::new(), String::new());
+                self.sheet_img = None;
+                self.frame_key.0.clear();
+                self.last_preview = None;
                 self.models = pack::list(&self.models_dir());
                 self.settings.model = id;
                 self.play("idle", false);
@@ -384,10 +413,28 @@ impl AppUi {
 
     fn remove_model(&mut self, id: &str) {
         if pack::is_builtin(id) || !pack::plain(id) { return; }
-        if self.settings.model == id { self.settings.model = pack::BUILTIN.into(); self.play("idle", false); }
+        if self.settings.model == id {
+            self.settings.model = pack::BUILTIN.into();
+            self.play("idle", false);
+        }
         self.icons.remove(id);
+        self.sheet_key = (String::new(), String::new());
+        self.sheet_img = None;
+        self.frame_key.0.clear();
+        self.last_preview = None;
         self.commit();
-        if let Err(e) = fs::remove_dir_all(self.models_dir().join(id)) {
+        let dir = self.models_dir().join(id);
+        let mut last_err = None;
+        for attempt in 0..5 {
+            match fs::remove_dir_all(&dir) {
+                Ok(()) => { last_err = None; break; }
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 4 { std::thread::sleep(Duration::from_millis(40)); }
+                }
+            }
+        }
+        if let Some(e) = last_err {
             self.error = Some(format!("Could not delete model: {e}"));
         }
         self.models = pack::list(&self.models_dir());
@@ -398,9 +445,12 @@ impl AppUi {
             if let Ok(list) = rx.try_recv() {
                 self.icon_rx = None;
                 for (id, ci) in list {
-                    let tex = ctx.load_texture(format!("icon-{id}"), ci, TextureOptions::LINEAR);
-                    self.icons.insert(id, Some(tex));
+                    if self.models.iter().any(|m| m.id == id) && !self.icons.contains_key(&id) {
+                        let tex = ctx.load_texture(format!("icon-{id}"), ci, TextureOptions::LINEAR);
+                        self.icons.insert(id, Some(tex));
+                    }
                 }
+                unsafe { let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); }
             }
         }
     }
@@ -414,6 +464,9 @@ impl AppUi {
             .and_then(|b| ImageReader::new(Cursor::new(b)).with_guessed_format().ok())
             .and_then(|r| r.decode().ok())
             .map(|im| {
+                let im = if im.width() > 96 || im.height() > 96 {
+                    im.resize(96, 96, image::imageops::FilterType::Triangle)
+                } else { im };
                 let rgba = im.into_rgba8();
                 let (w, h) = rgba.dimensions();
                 ctx.load_texture(format!("icon-{id}"), ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba), TextureOptions::LINEAR)
@@ -422,7 +475,7 @@ impl AppUi {
         tex
     }
 
-    fn update_preview(&mut self, ctx: &egui::Context) -> Duration {
+    fn update_preview(&mut self, ctx: &egui::Context, focused: bool) -> Duration {
         let dt = self.last_frame.elapsed().as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = Instant::now();
         let (gpu_skin, frame_px, anchor, reach, has_clip, clip_looped, clip_ms) = {
@@ -442,14 +495,15 @@ impl AppUi {
             if let Some(gpu) = &mut self.gpu {
                 let target = self.dir_idx as f32 * std::f32::consts::FRAC_PI_4;
                 let diff = (target - self.preview_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-                let animating = self.clip != "idle" || diff.abs() >= 0.003 || gpu.is_settling();
-                let target_iv = Duration::from_millis(if animating { 16 } else { 25 });
-                if self.preview_tex.is_some() && self.last_preview.elapsed() < target_iv {
-                    // Use idle gaps between preview frames to warm up one cached shader binary (~1ms) for instant model switching
-                    let _ = gpu.warmup_next_cached();
-                    return target_iv.saturating_sub(self.last_preview.elapsed()).max(Duration::from_millis(4));
+                let animating = self.clip != "idle" || diff.abs() >= 0.003;
+                // Adaptive preview cadence: 60 FPS active, 24 FPS focused idle, 8 FPS unfocused idle
+                let target_iv = Duration::from_millis(if animating { 16 } else if focused { 42 } else { 125 });
+                if let Some(lp) = self.last_preview {
+                    if self.preview_tex.is_some() && lp.elapsed() < target_iv {
+                        return target_iv.saturating_sub(lp.elapsed()).max(Duration::from_millis(4));
+                    }
                 }
-                self.last_preview = Instant::now();
+                self.last_preview = Some(Instant::now());
                 if diff.abs() < 0.003 { self.preview_yaw = target; } else { self.preview_yaw += diff * (1.0 - (-dt / 0.075).exp()); }
                 let clip_name = rig::ALL_CLIPS.into_iter().find(|&c| c == self.clip).unwrap_or("idle");
                 let sp = rig::clip_spec(clip_name);
@@ -467,9 +521,10 @@ impl AppUi {
                 if eff_ptr != "off" {
                     let k = n as f32 / frame_px as f32;
                     let cx = (anchor[0] as f32 + reach[0] * self.preview_yaw.sin()) * k;
-                    let cy = (anchor[1] as f32 + reach[1] * self.preview_yaw.cos()) * k;
                     let pk = (1.15 * self.settings.pointer_size as f32 / 100.0).min(1.50);
                     let custom_sp = if eff_ptr == "custom" { self.ptr_cache.scaled(pk, false) } else { None };
+                    let pad_bot = custom_sp.map_or(14.0, |sp| (sp.h as f32 - sp.hot_y as f32).max(14.0));
+                    let cy = ((anchor[1] as f32 + reach[1] * self.preview_yaw.cos()) * k).min(n as f32 - pad_bot);
                     crate::rig_gl::draw_pointer(&mut self.rt_buf, n, cx, cy, pk, eff_ptr, custom_sp, false);
                 }
                 let bytes = unsafe { std::slice::from_raw_parts(self.rt_buf.as_ptr().cast::<u8>(), n * n * 4) };
@@ -478,6 +533,7 @@ impl AppUi {
                     Some(tex) => tex.set(ci, TextureOptions::LINEAR),
                     None => self.preview_tex = Some(ctx.load_texture("preview", ci, TextureOptions::LINEAR)),
                 }
+                self.frame_key.0.clear();
                 return target_iv;
             }
         }
@@ -496,7 +552,7 @@ impl AppUi {
         let idx = if c.looped { (age % c.ms * c.frames as u64 / c.ms) as u32 } else { (age * c.frames as u64 / c.ms).min(c.frames as u64 - 1) as u32 };
         let row = if m.directions == 8 { self.dir_idx } else { 0 };
         let eff_ptr = if self.settings.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.settings.pointer.as_str() };
-        let fkey = (m.id.clone(), self.clip.clone(), row, idx, eff_ptr.to_string(), self.settings.pointer_size, self.ptr_ver);
+        let fkey = (m.id.clone(), self.clip.clone(), row, idx, eff_ptr.to_string(), self.settings.pointer_size, self.ptr_ver, self.settings.pet_name.clone());
         if self.frame_key != fkey {
             if let Some(sheet) = &self.sheet_img {
                 let f = m.frame;
@@ -513,14 +569,18 @@ impl AppUi {
                         let pb = (b as u32 * a as u32 + 127) / 255;
                         buf[i] = u32::from_le_bytes([pr as u8, pg as u8, pb as u8, a]);
                     }
+                    if !self.settings.pet_name.is_empty() && matches!(self.clip.as_str(), "idle" | "sit") {
+                        crate::rig_gl::draw_name_tag(buf, n, &self.settings.pet_name, false);
+                    }
                     if eff_ptr != "off" {
                         let yaw = if m.directions == 8 { row as f32 * std::f32::consts::FRAC_PI_4 } else { 0.0 };
                         let rx = if m.directions == 8 { m.reach[0] * yaw.sin() } else { 0.0 };
                         let ry = if m.directions == 8 { m.reach[1] * yaw.cos() } else { 0.0 };
                         let cx = m.anchor[0] as f32 + rx;
-                        let cy = m.anchor[1] as f32 + ry;
                         let pk = (n as f32 / 256.0 * 1.15 * self.settings.pointer_size as f32 / 100.0).clamp(0.45, 2.0);
                         let custom_sp = if eff_ptr == "custom" { self.ptr_cache.scaled(pk, false) } else { None };
+                        let pad_bot = custom_sp.map_or(14.0, |sp| (sp.h as f32 - sp.hot_y as f32).max(14.0));
+                        let cy = (m.anchor[1] as f32 + ry).min(n as f32 - pad_bot);
                         crate::rig_gl::draw_pointer(buf, n, cx, cy, pk, eff_ptr, custom_sp, false);
                     }
                     let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n * n * 4) };
@@ -539,8 +599,8 @@ impl AppUi {
 
 impl Drop for AppUi {
     fn drop(&mut self) {
-        unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); }
-        if let Some(old) = self.sfx_buf.take() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
+        if self.pet_name_dirty { self.commit(); }
+        sound::stop();
     }
 }
 
@@ -548,26 +608,31 @@ impl eframe::App for AppUi {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_external();
         self.poll_icons(ctx);
-        // Pause GPU preview rendering when the window is minimized or completely occluded (~0% CPU/GPU);
-        // cache occlusion check for 250ms to avoid calling WindowFromPoint 5x per frame when unfocused
+        self.poll_update();
+        // Pause GPU preview rendering when the window is minimized or completely occluded (~0% CPU/GPU),
+        // while still laying out UI panels so taskbar thumbnails / Alt-Tab never flash blank and updates still finish!
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
         let visible = if ctx.input(|i| i.viewport().minimized == Some(true)) {
             false
-        } else if ctx.input(|i| i.viewport().focused.unwrap_or(false)) {
-            self.vis_cache = (Instant::now(), true);
+        } else if focused {
+            self.vis_cache = (Some(Instant::now()), true);
             true
-        } else if self.vis_cache.0.elapsed() >= Duration::from_millis(250) {
+        } else if self.vis_cache.0.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
             let v = settings_window_visible(ctx, &mut self.self_hwnd);
-            self.vis_cache = (Instant::now(), v);
+            self.vis_cache = (Some(Instant::now()), v);
             v
         } else {
             self.vis_cache.1
         };
-        if !visible {
-            ctx.request_repaint_after(Duration::from_millis(500));
-            return;
+        let pred = Duration::try_from_secs_f32(ctx.input(|i| i.predicted_dt)).unwrap_or_default();
+        if visible {
+            let wait = self.update_preview(ctx, focused);
+            // egui 0.31 subtracts `predicted_dt` (~16.67ms) inside `request_repaint_after`,
+            // which otherwise turns <=16ms waits into Duration::ZERO (ControlFlow::Poll 100%-core CPU spin).
+            ctx.request_repaint_after(wait + pred);
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(500) + pred);
         }
-        let wait = self.update_preview(ctx);
-        ctx.request_repaint_after(wait);
 
         // Drag-and-drop into the window: .cur / .ani imports as a custom pointer; other formats import as a model
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
@@ -579,7 +644,6 @@ impl eframe::App for AppUi {
         if self.confirm_del.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(3)) {
             self.confirm_del = None;
         }
-        self.poll_update();
 
         let m = self.current_model().clone();
         let mname = m.name.clone();
@@ -755,7 +819,15 @@ impl eframe::App for AppUi {
                 }
                 ui.add_space(14.0);
 
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                // Lock outer page scroll while pointer is inside the Models box so scrolling the
+                // 5-column model grid never pulls or fights the outer Settings page!
+                let ptr_pos = ctx.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()));
+                let ptr_in_models = ptr_pos.is_some_and(|p| self.models_zone_rect.expand2(Vec2::new(6.0, 2.0)).contains(p));
+                egui::ScrollArea::vertical()
+                    .id_salt("settings_page_scroll")
+                    .enable_scrolling(!ptr_in_models)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
 
                     if let Some(err) = &self.error {
                         egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(2.0_f32, YARN)).corner_radius(CornerRadius::same(8))
@@ -764,12 +836,21 @@ impl eframe::App for AppUi {
                         ui.add_space(18.0);
                     }
 
-                    // --- Models (horizontal scroll so many models never push down the Settings section) ---
+                    // --- Models (5-column vertical-scrolling grid so browsing 28+ models is effortless) ---
                     let mut pick_model = None;
                     let mut del_model = None;
                     let mut want_add = false;
+                    let ids: Vec<(String, String)> = self.models.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Models").font(f_bold(16.5)).color(INK));
+                        egui::Frame::new()
+                            .fill(PILL_BG)
+                            .stroke(Stroke::new(1.0_f32, CARD_LINE))
+                            .corner_radius(CornerRadius::same(9))
+                            .inner_margin(egui::Margin::symmetric(7, 2))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(format!("{}", ids.len())).font(f_semi(11.5)).color(SOFT));
+                            });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let add_btn = egui::Button::new(RichText::new("+ Add model").font(f_semi(12.0)).color(INK))
                                 .fill(if hovering_file { EYE } else { CARD })
@@ -780,78 +861,130 @@ impl eframe::App for AppUi {
                         });
                     });
                     ui.add_space(8.0);
-                    let ids: Vec<(String, String)> = self.models.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
-                    egui::ScrollArea::horizontal()
-                        .id_salt("models_hscroll")
-                        .auto_shrink([false, true])
+                    let zone_stroke = if ptr_in_models {
+                        Stroke::new(1.2_f32, Color32::from_rgb(0xbd, 0xc7, 0xd4))
+                    } else {
+                        Stroke::new(1.0_f32, CARD_LINE)
+                    };
+                    let outer_clip = ui.clip_rect();
+                    let zone_resp = egui::Frame::new()
+                        .fill(Color32::from_rgb(0xf4, 0xf6, 0xf9))
+                        .stroke(zone_stroke)
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                for (id, name) in &ids {
-                                    let active = self.settings.model == *id;
-                                    let tex = self.icon_tex(ctx, id);
-                                    ui.vertical(|ui| {
-                                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(106.0, 110.0), Sense::click());
-                                        let tint = match id.as_str() {
-                                            "gau" => Color32::from_rgb(0xef, 0xf5, 0xf0),
-                                            "cam" => Color32::from_rgb(0xfd, 0xf4, 0xeb),
-                                            "tom" => Color32::from_rgb(0xee, 0xf3, 0xfa),
-                                            "draco" => Color32::from_rgb(0xeb, 0xf6, 0xed),
-                                            "capybara" => Color32::from_rgb(0xfd, 0xf3, 0xe7),
-                                            "corgi" => Color32::from_rgb(0xfd, 0xf5, 0xe6),
-                                            "bunny" => Color32::from_rgb(0xfc, 0xf1, 0xf3),
-                                            "redpanda" => Color32::from_rgb(0xfd, 0xf0, 0xe8),
-                                            "axolotl" => Color32::from_rgb(0xfd, 0xee, 0xf5),
-                                            "gojo" => Color32::from_rgb(0xef, 0xf2, 0xfb),
-                                            "cinna" => Color32::from_rgb(0xea, 0xf4, 0xfd),
-                                            _ => CARD,
-                                        };
-                                        let stroke = if active { Stroke::new(1.8_f32, INK) } else if resp.hovered() { Stroke::new(1.2_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
-                                        ui.painter().rect(rect, CornerRadius::same(14), tint, stroke, StrokeKind::Inside);
-                                        if active {
-                                            ui.painter().circle_filled(Pos2::new(rect.right() - 11.0, rect.top() + 11.0), 3.8, LIVE);
-                                        }
-                                        if let Some(t) = tex {
-                                            let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 44.0), Vec2::splat(64.0));
-                                            ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                                        }
-                                        let (short_name, clipped) = fit_text(ui, name, f_semi(12.2), rect.width() - 12.0);
-                                        ui.painter().with_clip_rect(rect.shrink2(Vec2::new(4.0, 2.0))).text(
-                                            Pos2::new(rect.center().x, rect.bottom() - 16.0),
-                                            egui::Align2::CENTER_CENTER,
-                                            &short_name,
-                                            f_semi(12.2),
-                                            INK,
-                                        );
-                                        let resp = if clipped { resp.on_hover_text(name) } else { resp };
-                                        if resp.clicked() { pick_model = Some(id.clone()); }
+                            let avail_w = ui.available_width();
+                            let gap = 8.0_f32;
+                            let cols = if avail_w >= 460.0 { 5 } else if avail_w >= 360.0 { 4 } else { 3 };
+                            let scroll_pad = 16.0_f32;
+                            let card_w = ((avail_w - scroll_pad - gap * (cols as f32 - 1.0)) / cols as f32).floor().clamp(82.0, 120.0);
+                            let card_h = 104.0_f32;
+                            egui::ScrollArea::vertical()
+                                .id_salt("models_vgrid")
+                                .max_height(328.0)
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                                    for row in ids.chunks(cols) {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = gap;
+                                            for (id, name) in row {
+                                                let active = self.settings.model == *id;
+                                                let tex = self.icon_tex(ctx, id);
+                                                ui.vertical(|ui| {
+                                                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
+                                                    let tint = match id.as_str() {
+                                                        "gau" => Color32::from_rgb(0xef, 0xf5, 0xf0),
+                                                        "cam" => Color32::from_rgb(0xfd, 0xf4, 0xeb),
+                                                        "tom" => Color32::from_rgb(0xee, 0xf3, 0xfa),
+                                                        "draco" => Color32::from_rgb(0xeb, 0xf6, 0xed),
+                                                        "capybara" => Color32::from_rgb(0xfd, 0xf3, 0xe7),
+                                                        "corgi" => Color32::from_rgb(0xfd, 0xf5, 0xe6),
+                                                        "bunny" => Color32::from_rgb(0xfc, 0xf1, 0xf3),
+                                                        "redpanda" => Color32::from_rgb(0xfd, 0xf0, 0xe8),
+                                                        "axolotl" => Color32::from_rgb(0xfd, 0xee, 0xf5),
+                                                        "gojo" => Color32::from_rgb(0xef, 0xf2, 0xfb),
+                                                        "cinna" => Color32::from_rgb(0xea, 0xf4, 0xfd),
+                                                        "pompompurin" => Color32::from_rgb(0xfe, 0xf7, 0xe4),
+                                                        "kuromi" => Color32::from_rgb(0xf4, 0xee, 0xfa),
+                                                        "hamster" => Color32::from_rgb(0xfd, 0xf4, 0xe7),
+                                                        "frog" => Color32::from_rgb(0xec, 0xf7, 0xec),
+                                                        "octopus" => Color32::from_rgb(0xfd, 0xee, 0xf5),
+                                                        "seal" => Color32::from_rgb(0xec, 0xf5, 0xfc),
+                                                        "dragon" => Color32::from_rgb(0xee, 0xed, 0xf8),
+                                                        "shiba" => Color32::from_rgb(0xfe, 0xf3, 0xe5),
+                                                        "duck" => Color32::from_rgb(0xfe, 0xf9, 0xe4),
+                                                        "oiia" => Color32::from_rgb(0xf0, 0xf0, 0xf8),
+                                                        "bananacat" => Color32::from_rgb(0xff, 0xfa, 0xe2),
+                                                        "bongocat" => Color32::from_rgb(0xf5, 0xf5, 0xf8),
+                                                        "popcat" => Color32::from_rgb(0xfb, 0xf4, 0xeb),
+                                                        "nyancat" => Color32::from_rgb(0xfd, 0xee, 0xf7),
+                                                        "sus" => Color32::from_rgb(0xfd, 0xec, 0xee),
+                                                        "goose" => Color32::from_rgb(0xf2, 0xf7, 0xfb),
+                                                        _ => CARD,
+                                                    };
+                                                    let stroke = if active { Stroke::new(1.8_f32, INK) } else if resp.hovered() { Stroke::new(1.2_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
+                                                    ui.painter().rect(rect, CornerRadius::same(13), tint, stroke, StrokeKind::Inside);
+                                                    if active {
+                                                        ui.painter().circle_filled(Pos2::new(rect.right() - 10.0, rect.top() + 10.0), 3.6, LIVE);
+                                                    }
+                                                    if let Some(t) = tex {
+                                                        let ir = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 41.0), Vec2::splat(60.0));
+                                                        ui.painter().image(t.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                                    }
+                                                    let (short_name, clipped) = fit_text(ui, name, f_semi(11.8), rect.width() - 10.0);
+                                                    ui.painter().with_clip_rect(rect.shrink2(Vec2::new(4.0, 2.0))).text(
+                                                        Pos2::new(rect.center().x, rect.bottom() - 15.0),
+                                                        egui::Align2::CENTER_CENTER,
+                                                        &short_name,
+                                                        f_semi(11.8),
+                                                        INK,
+                                                    );
+                                                    let resp = if clipped { resp.on_hover_text(name) } else { resp };
+                                                    if resp.clicked() { pick_model = Some(id.clone()); }
 
-                                        if !pack::is_builtin(id) {
-                                            let sure = self.confirm_del.as_ref().is_some_and(|(d, _)| d == id);
-                                            let txt = if sure {
-                                                RichText::new("Confirm?").size(12.5).strong().color(YARN)
-                                            } else {
-                                                RichText::new("Delete").size(12.5).color(SOFT).underline()
-                                            };
-                                            ui.allocate_ui_with_layout(Vec2::new(106.0, 20.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                                                if ui.add(egui::Button::new(txt).frame(false)).clicked() {
-                                                    if sure { del_model = Some(id.clone()); } else { self.confirm_del = Some((id.clone(), Instant::now())); }
-                                                }
-                                            });
-                                        }
-                                    });
-                                }
-                            });
+                                                    if !pack::is_builtin(id) {
+                                                        let sure = self.confirm_del.as_ref().is_some_and(|(d, _)| d == id);
+                                                        let txt = if sure {
+                                                            RichText::new("Confirm?").size(12.0).strong().color(YARN)
+                                                        } else {
+                                                            RichText::new("Delete").size(12.0).color(SOFT).underline()
+                                                        };
+                                                        ui.allocate_ui_with_layout(Vec2::new(card_w, 19.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                                                            if ui.add(egui::Button::new(txt).frame(false)).clicked() {
+                                                                if sure { del_model = Some(id.clone()); } else { self.confirm_del = Some((id.clone(), Instant::now())); }
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                            }
+                                        });
+                                    }
+                                });
                         });
+                    // Swallow any leftover wheel/overscroll delta inside the Models box on the exact same frame
+                    // (zero-frame lag) so reaching top/bottom of the model grid NEVER pulls the outer Settings UI!
+                    let visible_zone = zone_resp.response.rect.intersect(outer_clip);
+                    self.models_zone_rect = visible_zone;
+                    if ctx.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()))
+                        .is_some_and(|p| visible_zone.expand2(Vec2::new(6.0, 2.0)).contains(p))
+                    {
+                        ctx.input_mut(|i| {
+                            i.smooth_scroll_delta = Vec2::ZERO;
+                            i.raw_scroll_delta = Vec2::ZERO;
+                        });
+                    }
                     if let Some(id) = pick_model {
                         self.settings.model = id;
+                        self.frame_key.0.clear();
                         self.play("idle", false);
-                        self.last_preview = Instant::now() - Duration::from_secs(1);
+                        self.last_preview = None;
                         self.commit();
                         ctx.request_repaint();
                     }
                     if let Some(id) = del_model { self.confirm_del = None; self.remove_model(&id); }
-                    if want_add { if let Some(p) = pick_file() { self.import_path(&p); } }
+                    if want_add { if let Some(p) = pick_file(self.self_hwnd) { self.import_path(&p); } }
 
                     ui.add_space(6.0);
                     ui.label(RichText::new("Supports .zip packs, or a single .png, .webp, .gif image. You can also drag and drop a file here.").font(f_reg(12.2)).color(SOFT));
@@ -1011,7 +1144,7 @@ impl eframe::App for AppUi {
                     });
                     if let Some((hx, hy, persist)) = new_hotspot { self.set_custom_hotspot(hx, hy, persist); }
                     if pick_custom_ptr {
-                        if let Some(p) = pick_pointer_file() { self.import_pointer_path(&p); }
+                        if let Some(p) = pick_pointer_file(self.self_hwnd) { self.import_pointer_path(&p); }
                     }
                     if remove_custom_ptr { self.remove_custom_pointer(); }
 
@@ -1024,6 +1157,8 @@ impl eframe::App for AppUi {
                                 .desired_width(148.0)
                                 .char_limit(14)
                                 .hint_text("e.g. Mochi, Draco..."));
+                            self.pet_name_focused = resp.has_focus();
+                            if resp.changed() { self.pet_name_dirty = true; }
                             if resp.lost_focus() || (resp.changed() && self.settings.pet_name.is_empty()) {
                                 changed = true;
                             }
@@ -1130,8 +1265,9 @@ impl eframe::App for AppUi {
                             let bg = if active { EYE } else if resp.hovered() { PILL_BG } else { CARD };
                             let st = if active { Stroke::new(1.5_f32, INK) } else { Stroke::new(1.0_f32, CARD_LINE) };
                             ui.painter().rect(rect, CornerRadius::same(10), bg, st, StrokeKind::Inside);
-                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 16.0), egui::Align2::LEFT_CENTER, when, f_semi(12.8), INK);
-                            ui.painter().text(Pos2::new(rect.left() + 10.0, rect.top() + 34.0), egui::Align2::LEFT_CENTER, what, f_reg(11.5), SOFT);
+                            let cp = ui.painter().with_clip_rect(rect.shrink2(Vec2::new(6.0, 2.0)));
+                            cp.text(Pos2::new(rect.left() + 10.0, rect.top() + 16.0), egui::Align2::LEFT_CENTER, when, f_semi(12.8), INK);
+                            cp.text(Pos2::new(rect.left() + 10.0, rect.top() + 34.0), egui::Align2::LEFT_CENTER, what, f_reg(11.5), SOFT);
                             if resp.clicked() { clicked_move = Some(key); }
                             if (i + 1) % cols == 0 { ui.end_row(); }
                         }
@@ -1195,8 +1331,12 @@ fn settings_window_visible(ctx: &egui::Context, cached: &mut HWND) -> bool {
                 let mut pid = 0u32;
                 unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
                 if pid == std::process::id() && unsafe { IsWindowVisible(h).as_bool() } {
-                    unsafe { *(l.0 as *mut HWND) = h; }
-                    return BOOL(0);
+                    let mut title = [0u16; 32];
+                    let n = unsafe { GetWindowTextW(h, &mut title) } as usize;
+                    if n == 6 && title[..6] == [b'P' as u16, b'a' as u16, b'w' as u16, b's' as u16, b'o' as u16, b'r' as u16] {
+                        unsafe { *(l.0 as *mut HWND) = h; }
+                        return BOOL(0);
+                    }
                 }
                 BOOL(1)
             }
@@ -1220,19 +1360,20 @@ fn settings_window_visible(ctx: &egui::Context, cached: &mut HWND) -> bool {
     }
 }
 
-fn pick_file() -> Option<PathBuf> {
-    pick_with_filter("Model (*.zip;*.png;*.webp;*.gif)\0*.zip;*.png;*.webp;*.gif\0All (*.*)\0*.*\0\0")
+fn pick_file(owner: HWND) -> Option<PathBuf> {
+    pick_with_filter(owner, "Model (*.zip;*.png;*.webp;*.gif)\0*.zip;*.png;*.webp;*.gif\0All (*.*)\0*.*\0\0")
 }
 
-fn pick_pointer_file() -> Option<PathBuf> {
-    pick_with_filter("Cursor / Image (*.cur;*.ani;*.png;*.webp;*.gif)\0*.cur;*.ani;*.png;*.webp;*.gif\0All (*.*)\0*.*\0\0")
+fn pick_pointer_file(owner: HWND) -> Option<PathBuf> {
+    pick_with_filter(owner, "Cursor / Image (*.cur;*.ani;*.png;*.webp;*.gif)\0*.cur;*.ani;*.png;*.webp;*.gif\0All (*.*)\0*.*\0\0")
 }
 
-fn pick_with_filter(filter_str: &str) -> Option<PathBuf> {
+fn pick_with_filter(owner: HWND, filter_str: &str) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let filter: Vec<u16> = filter_str.encode_utf16().collect();
     let mut ofn = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
         lpstrFilter: PCWSTR(filter.as_ptr()),
         lpstrFile: PWSTR(buf.as_mut_ptr()),
         nMaxFile: buf.len() as u32,

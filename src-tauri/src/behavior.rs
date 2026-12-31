@@ -29,7 +29,7 @@ pub struct Brain {
     dir: u8, want: u8, want_yaw: f32, turned: u64,
     pos: Option<(i32, i32)>, tick: u64, vel: (f32, f32), moved: u64, run_since: Option<u64>,
     active: u64,
-    down: Option<(u64, (i32, i32))>, dragging: bool, right_down: Option<(u64, (i32, i32))>, right_dragging: bool,
+    down: Option<(u64, Option<(i32, i32)>)>, dragging: bool, right_down: Option<(u64, Option<(i32, i32)>)>, right_dragging: bool,
     downs: VecDeque<u64>, last_down: Option<(u64, Btn, (i32, i32))>,
     wheel: Option<(u64, i32)>, hwheel: Option<(u64, i32)>,
     flips: VecDeque<(u64, f32)>, side: i8, peak: f32, purr_until: u64,
@@ -60,8 +60,8 @@ impl Brain {
         match ev {
             Ev::Down(b) => {
                 let chord = (b == Btn::Left && self.right_down.is_some()) || (b == Btn::Right && self.down.is_some());
-                if b == Btn::Left { self.down = Some((now, pos)); }
-                if b == Btn::Right { self.right_down = Some((now, pos)); }
+                if b == Btn::Left { self.down = Some((now, None)); }
+                if b == Btn::Right { self.right_down = Some((now, None)); }
                 if self.busy_with(&["rage", "dizzy"]) { return None; }
                 self.downs.push_back(now);
                 while self.downs.front().is_some_and(|&t| now.saturating_sub(t) > 1600) { self.downs.pop_front(); }
@@ -97,14 +97,14 @@ impl Brain {
             }
             Ev::HWheel(_) => {}
             Ev::Volume => {
-                if self.dragging || self.busy_with(&["rage", "dizzy"]) { return None; }
+                if self.dragging || self.right_dragging || self.busy_with(&["rage", "dizzy"]) { return None; }
                 if self.busy_with(&["meow"]) { return None; }
                 self.start("meow", now); return Some("meow");
             }
             Ev::Push(dx, dy) => {
                 if now.saturating_sub(self.push.0) > 300 { self.push.1 = 0; }
                 self.push = (now, self.push.1.saturating_add(dx.saturating_abs()).saturating_add(dy.saturating_abs()));
-                if self.push.1 > 260 && self.bumped.is_none_or(|t| now.saturating_sub(t) > 2500) && self.act.is_none() && !self.dragging {
+                if self.push.1 > 260 && self.bumped.is_none_or(|t| now.saturating_sub(t) > 2500) && self.act.is_none() && !self.dragging && !self.right_dragging {
                     self.want = dir_of(dx as f32, dy as f32); self.dir = self.want; self.want_yaw = (dx as f32).atan2(dy as f32);
                     self.bumped = Some(now); self.push.1 = 0; self.active = now; self.start("bump", now);
                 }
@@ -113,13 +113,26 @@ impl Brain {
         None
     }
 
+    /// Re-anchors the previous cursor position without triggering a fake velocity spike (e.g. on DPI monitor switch).
+    pub fn reanchor_pos(&mut self, pos: (i32, i32)) {
+        self.pos = Some(pos);
+        if let Some((_, anchor)) = &mut self.down { *anchor = Some(pos); }
+        if let Some((_, anchor)) = &mut self.right_down { *anchor = Some(pos); }
+    }
+
     pub fn tick(&mut self, now: u64, s: &Sense) -> (Pose, Option<&'static str>) {
         let mut sound = None;
         let was_asleep = self.asleep();
         self.motion(now, s.pos, &mut sound);
         let moving = self.moved > 0 && now.saturating_sub(self.moved) < STILL;
-        if let Some((_, p)) = self.down { if dist(p, s.pos) > 8. { self.dragging = true; } }
-        if let Some((_, p)) = self.right_down { if dist(p, s.pos) > 8. { self.right_dragging = true; } }
+        if let Some((_, anchor)) = &mut self.down {
+            let p = *anchor.get_or_insert(s.pos);
+            if dist(p, s.pos) > 8. { self.dragging = true; }
+        }
+        if let Some((_, anchor)) = &mut self.right_down {
+            let p = *anchor.get_or_insert(s.pos);
+            if dist(p, s.pos) > 8. { self.right_dragging = true; }
+        }
         let wheel_now = self.wheel.is_some_and(|(t, _)| now.saturating_sub(t) < 520);
         let hwheel_now = self.hwheel.is_some_and(|(t, _)| now.saturating_sub(t) < 520);
         if was_asleep && self.active == now && self.act.is_none() && !wheel_now && !hwheel_now { self.start("wake", now); }
@@ -222,7 +235,7 @@ impl Brain {
         }
         while self.turns.front().is_some_and(|t| now.saturating_sub(t.0) > 1500) { self.turns.pop_front(); }
         let turned = self.turns.iter().map(|t| t.1).sum::<f32>().abs();
-        if turned > std::f32::consts::TAU * 2. && !self.dragging { self.chase_until = now + 500; }
+        if turned > std::f32::consts::TAU * 2. && !self.dragging && !self.right_dragging { self.chase_until = now + 500; }
         if turned > std::f32::consts::PI { self.flips.clear(); self.vflips.clear(); } // circling also reverses axes repeatedly, so do not treat it as shaking
 
         // Horizontal shake: rapid left/right direction flips (gentle petting -> purr, hard shake -> dizzy)

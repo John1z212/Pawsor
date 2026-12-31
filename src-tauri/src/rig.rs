@@ -99,6 +99,18 @@ fn lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
 fn wrap_ang(a: f32) -> f32 { (a + PI).rem_euclid(TAU) - PI }
 fn lerp_ang(a: f32, b: f32, k: f32) -> f32 { a + wrap_ang(b - a) * k }
 fn lerp3(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] { [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)] }
+fn shift_z(p: &mut Pose3D, dz: f32) {
+    p.p[2] += dz;
+    p.c[2] += dz;
+    p.h[2] += dz;
+    for l in &mut p.legs {
+        l[0][2] += dz;
+        l[1][2] += dz;
+    }
+    for q in &mut p.tail {
+        q[2] += dz;
+    }
+}
 
 pub fn mix(a: &Pose3D, b: &Pose3D, k: f32) -> Pose3D {
     let mut legs = [[[0.0; 3]; 2]; 4];
@@ -588,7 +600,25 @@ impl PoseBlender {
     pub fn step_for(&mut self, skin: f32, clip: &'static str, t: f32, dt: f32) -> (Pose3D, bool) {
         let dt = dt.clamp(0.001, 0.05);
         let sk = skin_rig_key(skin);
-        if clip != self.clip || sk != self.skin_key {
+        let target = eval_skin_clip(skin, clip, t);
+        if sk != self.skin_key {
+            // Species skeletons & custom morph/ear/fan channels are incompatible across skins: snap cleanly.
+            self.clip = clip;
+            self.skin_key = sk;
+            self.from = target;
+            self.prev = target;
+            self.last = target;
+            self.blend = 1.0;
+            self.vel_p = [0.0; 3];
+            self.vel_c = [0.0; 3];
+            self.vel_h = [0.0; 3];
+            self.vel_lift = 0.0;
+            self.vel_rx = 0.0;
+            self.vel_rz = 0.0;
+            self.prev_dt = dt;
+            return (target, false);
+        }
+        if clip != self.clip {
             let inv = (1.0 / self.prev_dt.max(0.008)).min(60.0);
             let clamp_v = |v: f32| v.clamp(-2.4, 2.4);
             for i in 0..3 {
@@ -600,17 +630,21 @@ impl PoseBlender {
             self.vel_rx = clamp_v(wrap_ang(self.last.rx - self.prev.rx) * inv);
             self.vel_rz = clamp_v(wrap_ang(self.last.rz - self.prev.rz) * inv);
             self.from = self.last;
+            // Gojo's "roll" uses `fan` as a full-turn waist twist angle (0..TAU); reset it cleanly on exit
+            // so blending back to idle/walk never rewinds the lower half backwards or flashes Six Eyes.
+            if sk == 11 && self.clip == "roll" {
+                self.from.fan = 0.0;
+                self.from.morph = 0.0;
+            }
             self.clip = clip;
-            self.skin_key = sk;
             self.blend = 0.0;
             self.dur = match clip {
                 "left" | "right" | "double_right" | "both" | "double" | "hop" | "skid" | "bump" | "rage" => 0.085,
-                "roll" => 0.105,
+                "roll" | "hroll" => 0.105,
                 "sit" | "lie" | "sleep" | "wake" | "idle" => 0.21,
                 _ => 0.135,
             };
         }
-        let target = eval_skin_clip(skin, clip, t);
         let mut out = if self.blend < 1.0 {
             self.blend = (self.blend + dt / self.dur).min(1.0);
             let u = self.blend;
@@ -827,16 +861,17 @@ pub fn eval_ferret_clip(name: &str, t: f32) -> Pose3D {
             keys(t, &[(0.0, F_STAND), (0.28, up), (0.48, hit), (0.68, hit), (1.0, F_STAND)])
         }
         "right" => {
-            // Right-click: signature mischievous arched-back sideways 'Weasel War Dance' hop!
+            // Right-click: signature mischievous arched-back 'Weasel War Dance' hop lunging to tap the cursor tip!
             let k = bump(0.06, 0.88, t);
             let mut p = F_STAND;
-            p.lift = 0.28 * k;
-            p.rx = -0.26 * k; p.rz = 0.30 * k; p.hr = -0.22 * k;
-            p.c[1] += 0.12 * k; p.p[1] += 0.06 * k;
+            p.lift = 0.20 * k;
+            p.rx = 0.16 * k; p.rz = 0.26 * k; p.hr = -0.18 * k;
+            p.c[1] += 0.08 * k; p.p[1] += 0.04 * k;
             p.open = 0.72 * k; p.ear = 0.48 * k; p.blush = 0.92;
-            p.legs[0][1] = [-0.22, 0.22 + 0.16 * k, 0.44];
-            p.legs[1][1] = [0.22, 0.22 + 0.16 * k, 0.44];
-            p.shadow = 1.0 - 0.42 * k;
+            p.legs[0][1] = [-0.14, 0.08 + 0.10 * bump(0.06, 0.34, t), 0.56];
+            p.legs[1][1] = [0.14, 0.16 + 0.12 * k, 0.48];
+            p.shadow = 1.0 - 0.36 * k;
+            shift_z(&mut p, 0.26 * k);
             p
         }
         "both" | "double" => {
@@ -1206,7 +1241,7 @@ pub fn eval_kitsune_clip(name: &str, t: f32) -> Pose3D {
             p.eye = 1.0; p.hp = 0.12;
             p.legs[0][1] = [-0.10, 0.48 + 0.03 * (a * 2.0).sin(), 0.46];
             p.legs[1][1] = [0.10, 0.48 + 0.03 * (a * 2.0).sin(), 0.46];
-            wag(&mut p, 0.12, t, 1.5);
+            wag(&mut p, 0.12, t, 2.0);
             p
         }
         "drag" | "file" => {
@@ -1380,14 +1415,11 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "sit" => {
-            // Brown kitty DROPS FROM ABOVE ONTO MANTA'S HEAD -> gentle bounce -> Manta dips to catch it and both relax!
-            let drop_u = (t / 0.24).clamp(0.0, 1.0);
-            let bounce = if t > 0.24 && t < 0.36 { ((t - 0.24) / 0.12 * PI).sin() * 0.14 } else { 0.0 };
-            let squish = bump(0.20, 0.34, t);
-            let mut p = make_manta(a, 0.05, 1.0, 0.10 - 0.06 * squish, true);
-            p.morph = sm(0.02, 0.10, t);
-            p.fan = (1.0 - drop_u * drop_u) * 0.95 + bounce;
-            p.r[0] *= 1.0 + 0.08 * squish;
+            // Brown kitty resting snugly on Manta's back with a seamless gentle breathing bob (looped clip).
+            let bob = 0.03 * (a * 2.0).sin().abs();
+            let mut p = make_manta(a, 0.05, 1.0, 0.10 - 0.015 * a.sin(), true);
+            p.morph = 1.0;
+            p.fan = bob;
             p.hy = 0.16 * a.sin();
             p.blink = bump(0.60, 0.70, t);
             p
@@ -1464,13 +1496,11 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "purr" => {
-            // Brown kitty DROPS ONTO MANTA'S HEAD -> soft landing -> both squint happily with floating hearts!
-            let drop_u = (t / 0.25).clamp(0.0, 1.0);
-            let bounce = if t > 0.25 && t < 0.38 { ((t - 0.25) / 0.13 * PI).sin() * 0.15 } else { 0.0 };
-            let squish = bump(0.21, 0.35, t);
-            let mut p = make_manta(a, 0.11, 2.0, 0.18 - 0.06 * squish, true);
-            p.morph = sm(0.02, 0.12, t);
-            p.fan = (1.0 - drop_u * drop_u) * 0.95 + bounce;
+            // Seamless happy purr with the riding brown kitty bobbing gently on Manta's head!
+            let bob = 0.05 * (a * 2.0).sin().abs();
+            let mut p = make_manta(a, 0.11, 2.0, 0.18 - 0.02 * (a * 2.0).sin(), true);
+            p.morph = 1.0;
+            p.fan = bob;
             p.eye = 2.0; p.blush = 1.0; p.hr = 0.14 * a.sin(); p.rz = 0.10 * a.sin();
             p
         }
@@ -1541,12 +1571,18 @@ pub fn eval_manta_clip(name: &str, t: f32) -> Pose3D {
 }
 
 pub fn skin_rig_key(skin: f32) -> u8 {
-    ((skin + 0.5) as i32).clamp(0, 15) as u8
+    ((skin + 0.5) as i32).clamp(0, 31) as u8
 }
 
-/// Evaluates the 3D pose for GPU skin ID (0..12), giving each species its own animations & signature scroll-wheel trick!
+/// Evaluates the 3D pose for GPU skin ID (0..28), giving each species its own animations & signature scroll-wheel trick!
 pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
     let sk = (skin + 0.5) as i32;
+    if let Some(p) = crate::rig_extra::eval_extra_skin_clip(sk, name, t) {
+        return p;
+    }
+    if let Some(p) = crate::rig_meme::eval_meme_skin_clip(sk, name, t) {
+        return p;
+    }
     if matches!(name, "nod" | "double_right" | "right_drag" | "hroll" | "corner") {
         return eval_extra_clip(sk, skin, name, t);
     }
@@ -1871,7 +1907,7 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             let mut p = stand();
             let br = a.sin();
             p.c[1] += 0.016 * br; p.r[0] += 0.010 * br; p.h[1] += 0.012 * br;
-            p.hy = 0.10 * (a * 0.5).sin();
+            p.hy = 0.10 * a.sin();
             p.ear = 0.18 * bump(0.60, 0.72, t);
             p.blink = bump(0.42, 0.56, t);
             p.fan = 0.02 * (a * 2.0).sin().abs();
@@ -1913,22 +1949,25 @@ pub fn eval_capybara_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Left-click: gentle headbutt popping the tangerine up and catching it super chill!
+            // Left-click: steps forward & gently headbutts + taps left paw onto the cursor tip while bouncing tangerine!
             let mut p = stand();
             let k = bump(0.10, 0.80, t);
-            p.rx = 0.18 * k; p.hp = 0.32 * k;
-            p.legs[0][1][1] += 0.24 * bump(0.08, 0.46, t);
-            p.legs[0][1][2] += 0.30 * k;
+            p.rx = 0.20 * k; p.hp = 0.32 * k;
+            p.legs[0][1][1] += 0.14 * bump(0.08, 0.38, t);
+            p.legs[0][1][2] += 0.36 * k;
             p.fan = 0.72 * bump(0.24, 0.88, t);
+            shift_z(&mut p, 0.26 * k);
             p
         }
         "right" => {
-            // Right-click: relaxed deadpan yawn tilting head and flicking ears (with light onsen steam!)
+            // Right-click: leans forward tapping right paw onto cursor tip with relaxed yawn & onsen steam!
             let mut p = stand();
             let k = bump(0.10, 0.86, t);
-            p.hr = 0.26 * k; p.hp = -0.14 * k;
+            p.rx = 0.16 * k; p.hr = 0.24 * k; p.hp = -0.06 * k;
             p.open = 0.48 * k; p.ear = 0.58 * k; p.blush = 0.92;
-            p.legs[1][1][1] += 0.18 * k;
+            p.legs[1][1][1] += 0.10 * bump(0.08, 0.38, t);
+            p.legs[1][1][2] += 0.38 * k;
+            shift_z(&mut p, 0.26 * k);
             p
         }
         "both" | "double" => {
@@ -2141,25 +2180,28 @@ pub fn eval_corgi_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Left-click: enthusiastic front-paw boop + happy squinting smile with tongue out!
+            // Left-click: lunges forward & boops left paw directly onto the cursor tip!
             let mut p = stand();
             let k = bump(0.10, 0.80, t);
-            p.rx = 0.18 * k; p.hp = 0.16 * k;
-            p.legs[0][1][1] += 0.30 * bump(0.08, 0.44, t);
-            p.legs[0][1][2] += 0.34 * k;
+            p.rx = 0.20 * k; p.hp = 0.18 * k;
+            p.legs[0][1][1] += 0.20 * bump(0.08, 0.38, t);
+            p.legs[0][1][2] += 0.38 * k;
             p.fan = 1.0; p.eye = if k > 0.3 { 2.0 } else { 0.0 };
+            shift_z(&mut p, 0.26 * k);
             p
         }
         "right" => {
-            // Right-click: EXCLUSIVE CORGI LOAF-BUTT WIGGLE (slight hip turn + ultra-wiggly heart butt)!
+            // Right-click: leans forward tapping right paw onto cursor tip + EXCLUSIVE CORGI LOAF-BUTT WIGGLE!
             let mut p = stand();
             let k = bump(0.06, 0.88, t);
             let wag = (a * 4.0).sin();
-            p.ry = 0.44 * k;
-            p.p[0] += 0.18 * wag * k;
-            p.rz = 0.20 * wag * k;
-            p.hr = -0.22 * k;
+            p.ry = 0.34 * k; p.rx = 0.14 * k;
+            p.p[0] += 0.16 * wag * k;
+            p.rz = 0.18 * wag * k;
+            p.hr = -0.18 * k;
+            p.legs[1][1][2] += 0.36 * k;
             p.fan = 1.0; p.eye = 2.0; p.blush = 0.96;
+            shift_z(&mut p, 0.26 * k);
             p
         }
         "both" | "double" => {
@@ -2375,25 +2417,28 @@ pub fn eval_bunny_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Left-click: light bouncy boop + adorable lop-ear pop!
+            // Left-click: hops forward booping LEFT paw right onto the cursor tip + lop-ear pop!
             let mut p = stand();
             let k = bump(0.10, 0.80, t);
-            p.rx = 0.18 * k; p.hr = 0.14 * k;
-            p.legs[0][1][1] += 0.30 * bump(0.08, 0.46, t);
-            p.legs[0][1][2] += 0.32 * k;
+            p.rx = 0.22 * k; p.hr = 0.14 * k;
+            p.legs[0][1][1] += 0.20 * bump(0.08, 0.38, t);
+            p.legs[0][1][2] += 0.36 * k;
             p.fan = 0.78 * k; p.eye = if k > 0.3 { 2.0 } else { 0.0 };
+            shift_z(&mut p, 0.30 * k);
             p
         }
         "right" => {
-            // Right-click: signature bunny hind-foot 'THUMP!' + flaring lop ears!
+            // Right-click: hops forward tapping right paw onto cursor tip + signature bunny hind-foot 'THUMP!'!
             let mut p = stand();
             let k = bump(0.08, 0.84, t);
             let stomp = bump(0.28, 0.72, t);
-            p.lift = 0.16 * bump(0.06, 0.38, t);
-            p.rx = -0.26 * k; p.hp = -0.14 * k;
-            p.legs[3][1][1] += 0.20 * bump(0.06, 0.36, t);
-            p.legs[3][1][2] += 0.22 * stomp;
+            p.lift = 0.14 * bump(0.06, 0.36, t);
+            p.rx = 0.16 * stomp - 0.16 * bump(0.06, 0.32, t); p.hp = 0.10 * stomp;
+            p.legs[1][1][2] += 0.34 * stomp;
+            p.legs[3][1][1] += 0.18 * bump(0.06, 0.36, t);
+            p.legs[3][1][2] += 0.20 * stomp;
             p.fan = 0.88 * k; p.blush = 1.0; p.grump = 0.45 * k;
+            shift_z(&mut p, 0.30 * k);
             p
         }
         "both" | "double" => {
@@ -2622,20 +2667,22 @@ pub fn eval_redpanda_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Left-click: Crisp front-paw swipe + body lean scattering maple leaves!
+            // Left-click: lunges forward & swipes LEFT paw directly onto the cursor tip scattering maple leaves!
             let mut p = stand();
             let k = bump(0.10, 0.82, t);
-            p.rx = 0.20 * k; p.rz = 0.18 * k;
-            p.legs[0][1][1] += 0.34 * bump(0.08, 0.46, t);
-            p.legs[0][1][2] += 0.36 * k;
+            p.rx = 0.22 * k; p.rz = 0.16 * k;
+            p.legs[0][1][1] += 0.22 * bump(0.08, 0.38, t);
+            p.legs[0][1][2] += 0.38 * k;
+            shift_z(&mut p, 0.26 * k);
             p
         }
         "right" => {
-            // Right-click: Half-rearing upright with an adorable paw wave!
+            // Right-click: lunges forward half-rearing & taps RIGHT paw right onto the cursor tip!
             let k = bump(0.08, 0.86, t);
-            let mut p = mix(&stand(), &tpose_threat(), k * 0.62);
-            p.hr = 0.22 * k; p.eye = 2.0; p.blush = 0.94;
-            p.legs[1][1][1] += 0.14 * (a * 3.0).sin().abs() * k;
+            let mut p = mix(&stand(), &tpose_threat(), k * 0.45);
+            p.rx = 0.20 * k; p.hr = 0.18 * k; p.eye = 2.0; p.blush = 0.94;
+            p.legs[1][1] = [0.10, 0.12 + 0.16 * bump(0.08, 0.38, t), 0.56];
+            shift_z(&mut p, 0.28 * k);
             p
         }
         "hold" => {
@@ -2789,22 +2836,28 @@ pub fn eval_axolotl_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // Left-click: Puff cheeks and blow 'BLUB!' water bubbles forward!
+            // Left-click: dives down & forward booping snout directly onto the cursor tip & blowing 'BLUB!' bubbles!
             let mut p = swim(0.10, 1.0, 0.24, 0.15);
             let wind = bump(0.04, 0.34, t);
             let spit = bump(0.28, 0.82, t);
-            p.h[2] += -0.08 * wind + 0.26 * spit;
-            p.rx = -0.14 * wind + 0.18 * spit;
+            p.lift *= 1.0 - 0.88 * spit;
+            p.h[1] -= 0.18 * spit;
+            p.h[2] += -0.06 * wind + 0.24 * spit;
+            p.rx = -0.14 * wind + 0.28 * spit;
             p.open = 0.85 * spit; p.fan = 0.65 * spit; p.blush = 0.98;
+            shift_z(&mut p, 0.42 * spit);
             p
         }
         "right" => {
-            // Right-click: Flare all 6 pink frilly gills wide + happy S-body wiggle!
+            // Right-click: dives down & forward booping cursor tip while flaring all 6 pink frilly gills wide!
             let mut p = swim(0.18, 2.0, 0.28, 0.35);
             let k = bump(0.06, 0.88, t);
             let wig = (a * 3.0).sin();
-            p.rz = 0.34 * wig * k; p.ry = 0.32 * wig * k;
+            p.lift *= 1.0 - 0.88 * k;
+            p.h[1] -= 0.18 * k;
+            p.rx = 0.26 * k; p.rz = 0.22 * wig * k; p.ry = 0.18 * wig * k;
             p.fan = 1.0 * k; p.eye = 2.0; p.blush = 1.0;
+            shift_z(&mut p, 0.46 * k);
             p
         }
         "both" | "double" => {
@@ -2962,33 +3015,35 @@ pub fn eval_gojo_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // VERTICAL 'CHOP!': wind knife high overhead -> fierce downward diagonal chop (+108°) staying cleanly above the floor!
+            // VERTICAL 'CHOP!': lunges forward so the kitchen knife blade chops directly onto the cursor tip!
             let mut p = stand();
             let wind = bump(0.02, 0.36, t);
             let slash = bump(0.30, 0.78, t);
-            p.rx = -0.16 * wind + 0.22 * slash;
-            p.rz = 0.16 * wind - 0.14 * slash;
+            p.rx = -0.16 * wind + 0.28 * slash;
+            p.rz = 0.16 * wind - 0.12 * slash;
             p.legs[0][1] = [
-                -0.44 + 0.10 * slash,
-                0.54 + 0.26 * wind - 0.10 * slash,
-                0.14 - 0.08 * wind + 0.32 * slash,
+                -0.44 + 0.34 * slash,
+                0.54 + 0.26 * wind - 0.34 * slash,
+                0.14 - 0.08 * wind + 0.42 * slash,
             ];
             p.ear = -0.78 * wind + 1.88 * slash;
             p.hr = 0.10 * wind - 0.14 * slash;
             p.tail = tail_cloud(0.22, 2.0, 0.10 * wind);
+            shift_z(&mut p, 0.42 * slash);
             p
         }
         "right" => {
-            // STYLISH 360° WRIST 'Knife Flip' + cocky head tilt with tongue sticking out!
+            // STYLISH 360° WRIST 'Knife Flip' while lunging forward to tap RIGHT paw onto the cursor tip!
             let mut p = stand();
             let k = bump(0.08, 0.86, t);
             let spin_u = ((t - 0.06) / 0.82).clamp(0.0, 1.0);
             let spin_eased = spin_u * spin_u * (3.0 - 2.0 * spin_u);
-            p.rz = -0.16 * k; p.hr = 0.22 * k;
+            p.rx = 0.22 * k; p.rz = -0.14 * k; p.hr = 0.20 * k;
             p.legs[0][1] = [-0.46, 0.56 + 0.16 * k, 0.18 + 0.08 * k];
-            p.legs[1][1] = [0.34, 0.36 + 0.24 * k, 0.10 + 0.20 * k];
+            p.legs[1][1] = [0.16, 0.14 + 0.14 * bump(0.08, 0.34, t), 0.12 + 0.38 * k];
             p.ear = TAU * spin_eased;
             p.tail = tail_cloud(0.20, 2.0, 0.08 * k);
+            shift_z(&mut p, 0.34 * k);
             p
         }
         "both" | "double" => {
@@ -3256,37 +3311,39 @@ pub fn eval_cinna_clip(name: &str, t: f32) -> Pose3D {
             p
         }
         "left" => {
-            // LEFT-CLICK — LEFT-EAR 'BOP!': wind left ear high into the air -> whip it sharply forward onto the click point!
+            // LEFT-CLICK — LEFT-EAR 'BOP!': lunges forward & whips left wing-ear sharply onto the cursor tip!
             let mut p = stand();
             let wind = bump(0.02, 0.36, t);
             let slam = bump(0.30, 0.80, t);
             p.lift = 0.02 + 0.14 * wind;
-            p.rx = -0.14 * wind + 0.28 * slam;
+            p.rx = -0.14 * wind + 0.30 * slam;
             p.rz = -0.18 * wind + 0.24 * slam;
             p.hr = -0.14 * wind + 0.20 * slam;
             p.fan = -0.04;
             p.grump = 1.08 * wind - 1.02 * slam; // left ear winds high -> whips forward to bop!
-            p.legs[0][1] = [-0.14, 0.46 + 0.08 * wind - 0.06 * slam, 0.28];
+            p.legs[0][1] = [-0.10, 0.42 + 0.08 * wind - 0.24 * slam, 0.28 + 0.14 * slam];
             p.legs[1][1] = [0.14, 0.42, 0.24];
             p.eye = if slam > 0.25 { 2.0 } else { 0.0 };
             p.blush = 0.96;
+            shift_z(&mut p, 0.38 * slam);
             p
         }
         "right" => {
-            // RIGHT-CLICK — RIGHT-EAR 'BOP!': wind right ear high into the air -> whip it sharply forward onto the click point!
+            // RIGHT-CLICK — RIGHT-EAR 'BOP!': lunges forward & whips right wing-ear sharply onto the cursor tip!
             let mut p = stand();
             let wind = bump(0.02, 0.36, t);
             let slam = bump(0.30, 0.80, t);
             p.lift = 0.02 + 0.14 * wind;
-            p.rx = -0.14 * wind + 0.28 * slam;
+            p.rx = -0.14 * wind + 0.30 * slam;
             p.rz = 0.18 * wind - 0.24 * slam;
             p.hr = 0.14 * wind - 0.20 * slam;
             p.fan = -0.04;
             p.ear = 1.08 * wind - 1.02 * slam; // right ear winds high -> whips forward to bop!
             p.legs[0][1] = [-0.14, 0.42, 0.24];
-            p.legs[1][1] = [0.14, 0.46 + 0.08 * wind - 0.06 * slam, 0.28];
+            p.legs[1][1] = [0.10, 0.42 + 0.08 * wind - 0.24 * slam, 0.28 + 0.14 * slam];
             p.eye = if slam > 0.25 { 2.0 } else { 0.0 };
             p.blush = 0.96;
+            shift_z(&mut p, 0.38 * slam);
             p
         }
         "both" | "double" => {
@@ -3559,16 +3616,24 @@ mod tests {
                     assert!(ld < 0.35, "ferret {c}@{i} back leg {j} detached: {ld}");
                 }
             }
-            for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
+            for skin in [
+                0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
+                13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0,
+                22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0,
+            ] {
                 let (bl, _) = b.step_for(skin, c, 0.35, 0.016);
                 assert!(bl.h[1].is_finite() && bl.r[0] > 0.0, "blend skin={skin} {c}");
             }
         }
-        // Verify continuous smoothness for vertical ('roll') and horizontal ('hroll') scroll across ALL 11 built-in models:
+        // Verify continuous smoothness for vertical ('roll') and horizontal ('hroll') scroll across ALL 27 built-in models:
         // No seam jump between t=0 and t=1, no repeated vertical bounce, and 360° spinning models must rotate steadily without stalling!
         let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
         for clip in ["roll", "hroll"] {
-            for skin in [0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
+            for skin in [
+                0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
+                13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0,
+                22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0,
+            ] {
                 let p0 = eval_skin_clip(skin, clip, 0.0);
                 let p1 = eval_skin_clip(skin, clip, 1.0);
                 assert!((p0.lift - p1.lift).abs() < 0.02, "skin {skin} {clip} lift seam jump: {} vs {}", p0.lift, p1.lift);
@@ -3589,7 +3654,7 @@ mod tests {
                         }
                     }
                 }
-                if clip == "hroll" || matches!(skin as i32, 0 | 1 | 2 | 6 | 7 | 8 | 9 | 10 | 11 | 12) {
+                if clip == "hroll" || matches!(skin as i32, 0 | 1 | 2 | 6..=28) {
                     assert!(full_spin, "skin {skin} {clip} must perform a full continuous 360-degree spin");
                 }
             }
@@ -3603,5 +3668,50 @@ mod tests {
         for i in 0..8 { let _ = rb.step_for(9.0, "roll", (0.75 + i as f32 * 0.01) % 1.0, 0.02); }
         let (exit_p, _) = rb.step_for(9.0, "idle", 0.0, 0.05);
         assert!(wrap(exit_p.rx) < 0.0, "exiting roll from 270° must finish shortest arc forward (negative wrapped angle), got {}", wrap(exit_p.rx));
+    }
+
+    #[test] fn audit_all_29_skins_32_clips_invariants() {
+        let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
+        let dist3 = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        for sk in 0..=28 {
+            let skin = sk as f32;
+            for &clip in &ALL_CLIPS {
+                let spec = clip_spec(clip);
+                for &t in &[0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                    let p = eval_skin_clip(skin, clip, t);
+                    let finite3 = |v: [f32; 3]| v.iter().all(|x| x.is_finite());
+                    assert!(finite3(p.p) && finite3(p.c) && finite3(p.h), "skin={sk} clip={clip} t={t} non-finite body");
+                    assert!(p.r.iter().all(|x| x.is_finite() && *x > 0.0), "skin={sk} clip={clip} t={t} invalid torso radius");
+                    assert!(p.legs.iter().all(|l| finite3(l[0]) && finite3(l[1])), "skin={sk} clip={clip} t={t} non-finite legs");
+                    assert!(p.tail.iter().all(|pt| finite3(*pt)), "skin={sk} clip={clip} t={t} non-finite tail");
+                    assert!([p.hy, p.hp, p.hr, p.rx, p.ry, p.rz, p.lift, p.fan, p.morph, p.open, p.eye, p.blink].iter().all(|x| x.is_finite()),
+                        "skin={sk} clip={clip} t={t} non-finite channel");
+                    // Tailed species must keep tail[0] anchored near pelvis p across all clips
+                    if matches!(sk, 0 | 1 | 2 | 3 | 9 | 10 | 19 | 22 | 25 | 26) {
+                        let d = dist3(p.tail[0], p.p);
+                        assert!(d < 0.34, "skin={sk} clip={clip} t={t} detached tail root: dist(tail[0], p)={d:.3}");
+                    }
+                }
+                if spec.looped {
+                    let p0 = eval_skin_clip(skin, clip, 0.0);
+                    let p1 = eval_skin_clip(skin, clip, 1.0);
+                    assert!(dist3(p0.p, p1.p) < 0.04 && dist3(p0.c, p1.c) < 0.04 && dist3(p0.h, p1.h) < 0.04,
+                        "skin={sk} looped clip={clip} body seam jump: p={:?} vs {:?}", p0.p, p1.p);
+                    assert!((p0.lift - p1.lift).abs() < 0.04, "skin={sk} looped clip={clip} lift seam jump: {} vs {}", p0.lift, p1.lift);
+                    assert!(wrap(p0.rx - p1.rx).abs() < 0.05 && wrap(p0.ry - p1.ry).abs() < 0.05 && wrap(p0.rz - p1.rz).abs() < 0.05,
+                        "skin={sk} looped clip={clip} rot seam jump: ({},{},{}) vs ({},{},{})", p0.rx, p0.ry, p0.rz, p1.rx, p1.ry, p1.rz);
+                    for i in 0..4 {
+                        assert!(dist3(p0.legs[i][1], p1.legs[i][1]) < 0.06,
+                            "skin={sk} looped clip={clip} foot[{i}] seam jump: {:?} vs {:?}", p0.legs[i][1], p1.legs[i][1]);
+                    }
+                }
+            }
+        }
+        // Species switch must snap cleanly without blending incompatible skeletons
+        let mut bl = PoseBlender::new();
+        let _ = bl.step_for(3.0, "idle", 0.0, 0.016);
+        let (sw, blending) = bl.step_for(13.0, "idle", 0.0, 0.016);
+        assert!(!blending, "switching species must snap cleanly");
+        assert!(dist3(sw.p, eval_skin_clip(13.0, "idle", 0.0).p) < 1e-4);
     }
 }

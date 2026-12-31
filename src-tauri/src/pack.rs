@@ -4,7 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::{Cursor, Read}, path::Path};
 
 pub const BUILTIN: &str = "gau";
-pub const BUILTINS: [&str; 11] = ["gau", "cam", "tom", "draco", "capybara", "corgi", "bunny", "redpanda", "axolotl", "gojo", "cinna"];
+pub const BUILTINS: [&str; 27] = [
+    "gau", "cam", "tom", "draco", "capybara", "corgi", "bunny", "redpanda", "axolotl", "gojo", "cinna",
+    "pompompurin", "kuromi", "hamster", "frog", "octopus", "seal", "dragon", "shiba", "duck",
+    "oiia", "bananacat", "bongocat", "popcat", "nyancat", "sus", "goose",
+];
 static GAU_ICON: &[u8] = include_bytes!("../../packs/gau/icon.png");
 static CAM_ICON: &[u8] = include_bytes!("../../packs/cam/icon.png");
 static TOM_ICON: &[u8] = include_bytes!("../../packs/tom/icon.png");
@@ -16,6 +20,22 @@ static REDPANDA_ICON: &[u8] = include_bytes!("../../packs/redpanda/icon.png");
 static AXOLOTL_ICON: &[u8] = include_bytes!("../../packs/axolotl/icon.png");
 static GOJO_ICON: &[u8] = include_bytes!("../../packs/gojo/icon.png");
 static CINNA_ICON: &[u8] = include_bytes!("../../packs/cinna/icon.png");
+static POMPOMPURIN_ICON: &[u8] = include_bytes!("../../packs/pompompurin/icon.png");
+static KUROMI_ICON: &[u8] = include_bytes!("../../packs/kuromi/icon.png");
+static HAMSTER_ICON: &[u8] = include_bytes!("../../packs/hamster/icon.png");
+static FROG_ICON: &[u8] = include_bytes!("../../packs/frog/icon.png");
+static OCTOPUS_ICON: &[u8] = include_bytes!("../../packs/octopus/icon.png");
+static SEAL_ICON: &[u8] = include_bytes!("../../packs/seal/icon.png");
+static DRAGON_ICON: &[u8] = include_bytes!("../../packs/dragon/icon.png");
+static SHIBA_ICON: &[u8] = include_bytes!("../../packs/shiba/icon.png");
+static DUCK_ICON: &[u8] = include_bytes!("../../packs/duck/icon.png");
+static OIIA_ICON: &[u8] = include_bytes!("../../packs/oiia/icon.png");
+static BANANACAT_ICON: &[u8] = include_bytes!("../../packs/bananacat/icon.png");
+static BONGOCAT_ICON: &[u8] = include_bytes!("../../packs/bongocat/icon.png");
+static POPCAT_ICON: &[u8] = include_bytes!("../../packs/popcat/icon.png");
+static NYANCAT_ICON: &[u8] = include_bytes!("../../packs/nyancat/icon.png");
+static SUS_ICON: &[u8] = include_bytes!("../../packs/sus/icon.png");
+static GOOSE_ICON: &[u8] = include_bytes!("../../packs/goose/icon.png");
 static MEOW_WAV: &[u8] = include_bytes!("../../packs/gau/meow.wav");
 static HISS_WAV: &[u8] = include_bytes!("../../packs/gau/hiss.wav");
 static PURR_WAV: &[u8] = include_bytes!("../../packs/gau/purr.wav");
@@ -30,11 +50,17 @@ pub fn builtin_icon(id: &str) -> Option<&'static [u8]> {
         "gau" => Some(GAU_ICON), "cam" => Some(CAM_ICON), "tom" => Some(TOM_ICON), "draco" => Some(DRACO_ICON),
         "capybara" => Some(CAPYBARA_ICON), "corgi" => Some(CORGI_ICON), "bunny" => Some(BUNNY_ICON),
         "redpanda" => Some(REDPANDA_ICON), "axolotl" => Some(AXOLOTL_ICON), "gojo" => Some(GOJO_ICON), "cinna" => Some(CINNA_ICON),
+        "pompompurin" => Some(POMPOMPURIN_ICON), "kuromi" => Some(KUROMI_ICON), "hamster" => Some(HAMSTER_ICON),
+        "frog" => Some(FROG_ICON), "octopus" => Some(OCTOPUS_ICON), "seal" => Some(SEAL_ICON),
+        "dragon" => Some(DRAGON_ICON), "shiba" => Some(SHIBA_ICON), "duck" => Some(DUCK_ICON),
+        "oiia" => Some(OIIA_ICON), "bananacat" => Some(BANANACAT_ICON), "bongocat" => Some(BONGOCAT_ICON),
+        "popcat" => Some(POPCAT_ICON), "nyancat" => Some(NYANCAT_ICON), "sus" => Some(SUS_ICON),
+        "goose" => Some(GOOSE_ICON),
         _ => None,
     }
 }
 pub fn builtin_sound(model: &str, name: &str) -> Option<&'static [u8]> {
-    if matches!(model, "draco" | "capybara" | "corgi" | "bunny" | "redpanda" | "axolotl" | "cinna") {
+    if matches!(model, "draco" | "capybara" | "corgi" | "bunny" | "redpanda" | "axolotl" | "cinna" | "pompompurin" | "hamster" | "frog" | "octopus" | "seal" | "shiba" | "duck" | "sus" | "goose") {
         return match name { "meow" => Some(DRACO_DOOK_WAV), "rage" => Some(DRACO_HISS_WAV), "purr" => Some(DRACO_CHUCKLE_WAV), _ => None };
     }
     match name { "meow" => Some(MEOW_WAV), "rage" => Some(HISS_WAV), "purr" => Some(PURR_WAV), _ => None }
@@ -45,6 +71,12 @@ pub fn builtin_pack(id: &str) -> Option<Pack> {
         "gau" => "Gau", "cam" => "Orange Cat", "tom" => "Chinese Tom", "draco" => "Draco Ferret",
         "capybara" => "Capybara", "corgi" => "Corgi", "bunny" => "Lop Bunny",
         "redpanda" => "Red Panda", "axolotl" => "Axolotl", "gojo" => "Gojo Cat", "cinna" => "Cinnamoroll",
+        "pompompurin" => "Pompompurin", "kuromi" => "Kuromi", "hamster" => "Mochi Hamster",
+        "frog" => "Derpy Frog", "octopus" => "Plush Octopus", "seal" => "Harp Seal",
+        "dragon" => "Night Fury", "shiba" => "Shiba Bonk", "duck" => "Chubby Duck",
+        "oiia" => "OIIA Cat", "bananacat" => "Banana Cat", "bongocat" => "Bongo Cat",
+        "popcat" => "Pop Cat", "nyancat" => "Nyan Cat", "sus" => "Among Us",
+        "goose" => "Untitled Goose",
         _ => return None,
     };
     let clips = crate::rig::ALL_CLIPS.into_iter().map(|c| {
@@ -76,7 +108,7 @@ pub struct Pack {
 fn one() -> u32 { 1 }
 
 impl Pack {
-    /// Returns the 3D GPU skin ID (0..12) for real-time 3D models (built-in or custom packs declaring `gpu_skin`).
+    /// Returns the 3D GPU skin ID (0..28) for real-time 3D models (built-in or custom packs declaring `gpu_skin`).
     pub fn gpu_skin_id(&self) -> Option<f32> {
         match self.gpu_skin.as_deref() {
             Some("gau") => Some(0.0),
@@ -92,6 +124,22 @@ impl Pack {
             Some("axolotl") => Some(10.0),
             Some("gojo") => Some(11.0),
             Some("cinna") => Some(12.0),
+            Some("pompompurin") => Some(13.0),
+            Some("kuromi") => Some(14.0),
+            Some("hamster") => Some(15.0),
+            Some("frog") => Some(16.0),
+            Some("octopus") => Some(17.0),
+            Some("seal") => Some(18.0),
+            Some("dragon") => Some(19.0),
+            Some("shiba") => Some(20.0),
+            Some("duck") => Some(21.0),
+            Some("oiia") => Some(22.0),
+            Some("bananacat") => Some(23.0),
+            Some("bongocat") => Some(24.0),
+            Some("popcat") => Some(25.0),
+            Some("nyancat") => Some(26.0),
+            Some("sus") => Some(27.0),
+            Some("goose") => Some(28.0),
             _ => None,
         }
     }
@@ -158,8 +206,26 @@ impl Pack {
     }
 }
 
-/// Plain file name without path separators: prevents malicious packs from writing outside the models directory.
-pub fn plain(n: &str) -> bool { !n.is_empty() && n.len() < 100 && !n.starts_with('.') && n.chars().all(|c| c.is_alphanumeric() || "-_. ".contains(c)) }
+fn is_win_reserved(n: &str) -> bool {
+    let stem = n.split('.').next().unwrap_or(n);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    )
+}
+
+/// Plain file name without path separators or Windows reserved device names: prevents malicious packs from writing outside the models directory.
+pub fn plain(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() < 100
+        && !n.starts_with('.')
+        && !n.ends_with('.')
+        && !n.ends_with(' ')
+        && !is_win_reserved(n)
+        && n.chars().all(|c| c.is_alphanumeric() || "-_. ".contains(c))
+}
 
 fn fold_latin(c: char) -> char {
     match c as u32 {
@@ -180,6 +246,12 @@ fn slug(s: &str) -> String {
 }
 
 fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
+    let (w, h) = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format().map_err(|e| e.to_string())?
+        .into_dimensions().map_err(|e| format!("Corrupted or unsupported image: {e}"))?;
+    if w == 0 || h == 0 || w > 8192 || h > 8192 || (w as u64) * (h as u64) > 16_777_216 {
+        return Err(format!("Image dimensions {w}x{h} exceed safety limit"));
+    }
     Ok(ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|e| format!("Corrupted or unsupported image: {e}"))?.into_rgba8())
 }
 
@@ -316,16 +388,34 @@ pub fn import(name: &str, bytes: &[u8], models: &Path) -> Result<String, String>
     fs::create_dir_all(&tmp).map_err(io)?;
     let done = (|| {
         let mut p = if bytes.starts_with(b"PK") { unzip(bytes, &tmp)? } else { from_image(&stem, bytes, &tmp)? };
-        p.id = [&p.id, &p.name, &stem].iter().map(|s| slug(s)).find(|s| !s.is_empty()).unwrap_or("model".into());
-        if is_builtin(&p.id) { p.id = format!("{}-2", p.id); }
+        let base_id = [&p.id, &p.name, &stem].iter().map(|s| slug(s)).find(|s| !s.is_empty());
+        let fell_back = base_id.is_none();
+        p.id = base_id.unwrap_or_else(|| "model".into());
+        if is_builtin(&p.id) || is_win_reserved(&p.id) { p.id = format!("{}-2", p.id); }
+        // Avoid silently overwriting unrelated non-Latin custom models that all fall back to "model"
+        if fell_back {
+            let mut n = 2u32;
+            while models.join(&p.id).exists() {
+                if Pack::open(&models.join(&p.id)).is_ok_and(|ex| ex.name == p.name) { break; }
+                p.id = format!("model-{n}");
+                n += 1;
+            }
+        }
         let pack_json = serde_json::to_vec_pretty(&p).map_err(|e| format!("Could not encode pack.json: {e}"))?;
         fs::write(tmp.join("pack.json"), pack_json).map_err(io)?;
         if p.gpu_skin_id().is_none() {
             for c in p.clips.keys() { p.frames(&tmp, c, 16)?; } // dry-run decode all clips
         }
         let to = models.join(&p.id);
-        if to.exists() { fs::remove_dir_all(&to).map_err(io)?; } // re-importing the same ID updates it
-        fs::rename(&tmp, to).map_err(io)?;
+        let bak = models.join(format!(".{}.old", p.id));
+        let _ = fs::remove_dir_all(&bak);
+        let had_old = to.exists();
+        if had_old { fs::rename(&to, &bak).map_err(io)?; }
+        if let Err(e) = fs::rename(&tmp, &to) {
+            if had_old && !to.exists() { let _ = fs::rename(&bak, &to); }
+            return Err(io(e));
+        }
+        if had_old { let _ = fs::remove_dir_all(&bak); }
         Ok(p.id)
     })();
     let _ = fs::remove_dir_all(&tmp);
@@ -334,7 +424,9 @@ pub fn import(name: &str, bytes: &[u8], models: &Path) -> Result<String, String>
 
 fn unzip(bytes: &[u8], to: &Path) -> Result<Pack, String> {
     let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "Corrupted zip file")?;
-    let json = z.file_names().find(|n| *n == "pack.json" || n.ends_with("/pack.json")).ok_or("Missing pack.json inside zip")?.to_string();
+    let json = z.file_names()
+        .find(|n| !n.starts_with("__MACOSX/") && !n.contains("/__MACOSX/") && (*n == "pack.json" || n.ends_with("/pack.json")))
+        .ok_or("Missing pack.json inside zip")?.to_string();
     let root = json.trim_end_matches("pack.json").to_string();
     let mut read = |n: &str| -> Result<Vec<u8>, String> {
         let f = z.by_name(&format!("{root}{n}")).map_err(|_| format!("Pack is missing file {n}"))?;
@@ -345,7 +437,13 @@ fn unzip(bytes: &[u8], to: &Path) -> Result<Pack, String> {
     };
     let p: Pack = serde_json::from_slice(&read("pack.json")?).map_err(|e| format!("Invalid pack.json format: {e}"))?;
     p.check()?;
-    for f in p.files() { fs::write(to.join(f), read(f)?).map_err(|e| e.to_string())?; }
+    for f in p.files() {
+        let data = read(f)?;
+        if p.sounds.values().any(|sf| sf == f) && !crate::sound::is_valid_wav(&data) {
+            return Err(format!("Sound file {f} is not a valid WAV audio file"));
+        }
+        fs::write(to.join(f), data).map_err(|e| e.to_string())?;
+    }
     if let Ok(i) = read("icon.png") {
         fs::write(to.join("icon.png"), i).map_err(|e| e.to_string())?;
     } else if let Some(idle) = p.clips.get("idle") {
@@ -361,13 +459,23 @@ fn unzip(bytes: &[u8], to: &Path) -> Result<Pack, String> {
 /// Converts a single static or animated image into an idle-only model anchored at its bottom edge.
 fn from_image(stem: &str, bytes: &[u8], to: &Path) -> Result<Pack, String> {
     let broken = |e: image::ImageError| format!("Corrupted or unsupported image: {e}");
-    let (mut imgs, mut ms) = (vec![], 0);
+    let (iw, ih) = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format().map_err(|e| e.to_string())?
+        .into_dimensions().map_err(broken)?;
+    if iw == 0 || ih == 0 || iw > 4096 || ih > 4096 {
+        return Err(format!("Image dimensions {iw}x{ih} exceed 4096x4096 limit"));
+    }
+    let (mut imgs, mut ms, mut total_px) = (vec![], 0u64, 0u64);
     let mut collect = |frames: image::Frames| -> Result<(), String> {
         for f in frames.take(128) {
             let f = f.map_err(broken)?;
             let (a, b) = f.delay().numer_denom_ms();
             ms += (a / b.max(1)).max(20) as u64;
-            imgs.push(f.into_buffer());
+            let buf = f.into_buffer();
+            let (fw, fh) = buf.dimensions();
+            total_px = total_px.saturating_add((fw as u64).saturating_mul(fh as u64));
+            if total_px > 64_000_000 { return Err("Animated image exceeds maximum pixel budget".into()); }
+            imgs.push(buf);
         }
         Ok(())
     };

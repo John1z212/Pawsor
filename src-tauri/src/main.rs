@@ -6,17 +6,22 @@ mod cursor;
 mod pack;
 mod pointer;
 mod rig;
+mod rig_extra;
 mod rig_gl;
+mod rig_meme;
+mod sdf_extra;
+mod sdf_meme;
 mod settings;
 mod sound;
 mod ui;
 mod updater;
 
 use settings::Settings;
-use std::{cell::RefCell, path::{Path, PathBuf}, process::{Child, Command}, sync::{atomic::Ordering, mpsc, Mutex}};
+use std::{cell::RefCell, path::{Path, PathBuf}, process::{Child, Command}, sync::{atomic::{AtomicU32, Ordering}, mpsc, Mutex}};
 use windows::{core::*, Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 static PENDING_UPDATE: Mutex<Option<updater::ReleaseInfo>> = Mutex::new(None);
+static TASKBAR_MSG: AtomicU32 = AtomicU32::new(0);
 
 pub const WM_OPEN_SETTINGS: u32 = WM_APP + 1;
 pub const WM_RELOAD: u32 = WM_APP + 2;
@@ -44,22 +49,28 @@ pub fn autostart(on: bool) -> Result<()> {
 }
 
 struct AutostartWorker {
-    tx: mpsc::Sender<(bool, bool)>,
+    tx: Option<mpsc::Sender<(bool, bool)>>,
+    handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl AutostartWorker {
     fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<(bool, bool)>();
-        let _ = std::thread::Builder::new().name("autostart-sync".into()).spawn(move || {
+        let handle = std::thread::Builder::new().name("autostart-sync".into()).spawn(move || {
             while let Ok((on, explicit)) = rx.recv() {
                 let _ = autostart::apply(on, explicit);
             }
-        });
-        Self { tx }
+        }).ok();
+        Self { tx: Some(tx), handle }
     }
 
     fn queue(&self, on: bool, explicit: bool) {
-        let _ = self.tx.send((on, explicit));
+        if let Some(tx) = &self.tx { let _ = tx.send((on, explicit)); }
+    }
+
+    fn join(&mut self) {
+        self.tx = None;
+        if let Some(h) = self.handle.take() { let _ = h.join(); }
     }
 }
 
@@ -73,7 +84,6 @@ struct Daemon {
     available_update: Option<updater::ReleaseInfo>,
     cat: Option<cat::Cat>,
     ui_proc: Option<Child>,
-    taskbar_msg: u32,
     tray_added: bool,
     tray_retry_timer: bool,
 }
@@ -114,11 +124,10 @@ impl Daemon {
         self.sync(true);
     }
 
-    fn open_settings(&mut self, check_now: bool) {
+    fn open_settings(&mut self, check_now: bool) -> Option<u32> {
         if let Some(ch) = &mut self.ui_proc {
             if ch.try_wait().ok().flatten().is_none() {
-                focus_pid(ch.id());
-                return;
+                return Some(ch.id());
             }
             self.ui_proc = None;
         }
@@ -129,6 +138,7 @@ impl Daemon {
             if check_now { cmd.arg("--check-update"); }
             self.ui_proc = cmd.spawn().ok();
         }
+        None
     }
 
     fn tray_tip_text(&self) -> String {
@@ -255,19 +265,23 @@ fn focus_pid(pid: u32) {
 }
 
 extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let open_ui = |check_now: bool| {
+        let existing_pid = DAEMON.with(|d| d.try_borrow_mut().ok().and_then(|mut g| g.as_mut().and_then(|d| d.open_settings(check_now))));
+        if let Some(pid) = existing_pid { focus_pid(pid); }
+    };
     match msg {
-        WM_OPEN_SETTINGS => { DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(false); }); return LRESULT(0); }
-        WM_RELOAD => { DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.reload(); }); return LRESULT(0); }
-        WM_TOGGLE => { DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.toggle(); }); return LRESULT(0); }
-        WM_QUIT_DAEMON => { unsafe { PostQuitMessage(0); } return LRESULT(0); }
-        WM_UPDATE_FOUND => { DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { unsafe { d.on_update_found(); } }); return LRESULT(0); }
+        WM_OPEN_SETTINGS => { open_ui(false); return LRESULT(0); }
+        WM_RELOAD => { DAEMON.with(|d| if let Ok(mut g) = d.try_borrow_mut() { if let Some(d) = g.as_mut() { d.reload(); } }); return LRESULT(0); }
+        WM_TOGGLE => { DAEMON.with(|d| if let Ok(mut g) = d.try_borrow_mut() { if let Some(d) = g.as_mut() { d.toggle(); } }); return LRESULT(0); }
+        WM_QUIT_DAEMON | WM_CLOSE | WM_DESTROY => { unsafe { PostQuitMessage(0); } return LRESULT(0); }
+        WM_UPDATE_FOUND => { DAEMON.with(|d| if let Ok(mut g) = d.try_borrow_mut() { if let Some(d) = g.as_mut() { unsafe { d.on_update_found(); } } }); return LRESULT(0); }
         WM_TRAY => {
             match l.0 as u32 {
-                WM_LBUTTONUP => DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(false); }),
-                NIN_BALLOONUSERCLICK => DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(true); }),
+                WM_LBUTTONUP => open_ui(false),
+                NIN_BALLOONUSERCLICK => open_ui(true),
                 WM_RBUTTONUP => {
                     // Extract menu info and release the borrow before TrackPopupMenu enters its nested message loop
-                    let info = DAEMON.with(|d| d.borrow().as_ref().map(Daemon::menu_info));
+                    let info = DAEMON.with(|d| d.try_borrow().ok().and_then(|g| g.as_ref().map(Daemon::menu_info)));
                     if let Some((h, enabled, mname, upd)) = info {
                         unsafe { show_tray_menu(h, enabled, &mname, upd.as_deref()); }
                     }
@@ -278,9 +292,9 @@ extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         WM_COMMAND => {
             match w.0 & 0xffff {
-                ID_TOGGLE => DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.toggle(); }),
-                ID_OPEN => DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(false); }),
-                ID_UPDATE => DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { d.open_settings(true); }),
+                ID_TOGGLE => DAEMON.with(|d| if let Ok(mut g) = d.try_borrow_mut() { if let Some(d) = g.as_mut() { d.toggle(); } }),
+                ID_OPEN => open_ui(false),
+                ID_UPDATE => open_ui(true),
                 ID_QUIT => unsafe { PostQuitMessage(0); },
                 _ => {}
             }
@@ -288,7 +302,7 @@ extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         WM_TIMER => {
             if w.0 == TIMER_TRAY_RETRY {
-                DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() { unsafe { d.add_tray(); } });
+                DAEMON.with(|d| if let Ok(mut g) = d.try_borrow_mut() { if let Some(d) = g.as_mut() { unsafe { d.add_tray(); } } });
             }
             return LRESULT(0);
         }
@@ -297,12 +311,14 @@ extern "system" fn daemon_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             return LRESULT(0);
         }
         m => {
-            let recreated = DAEMON.with(|d| d.borrow().as_ref().is_some_and(|d| d.taskbar_msg != 0 && m == d.taskbar_msg));
-            if recreated {
-                DAEMON.with(|d| if let Some(d) = d.borrow_mut().as_mut() {
-                    d.tray_added = false;
-                    unsafe { d.add_tray(); }
-                    if let Some(c) = &d.cat { c.refresh_shell(); }
+            let tb = TASKBAR_MSG.load(Ordering::Relaxed);
+            if tb != 0 && m == tb {
+                DAEMON.with(|d| if let Ok(mut g) = d.try_borrow_mut() {
+                    if let Some(d) = g.as_mut() {
+                        d.tray_added = false;
+                        unsafe { d.add_tray(); }
+                        if let Some(c) = &d.cat { c.refresh_shell(); }
+                    }
                 });
                 return LRESULT(0);
             }
@@ -333,7 +349,8 @@ fn main() {
     // allow only a single background daemon instance at a time
     let _mutex = unsafe {
         let m = CreateMutexW(None, false, w!("Local\\vn.pawsor.app.daemon")).ok();
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        let err = GetLastError();
+        if err == ERROR_ALREADY_EXISTS || err == ERROR_ACCESS_DENIED {
             if !is_autostart {
                 if let Ok(hwnd) = FindWindowW(w!("PawsorDaemon"), None) {
                     if !hwnd.is_invalid() { let _ = PostMessageW(Some(hwnd), WM_OPEN_SETTINGS, WPARAM(0), LPARAM(0)); }
@@ -360,15 +377,16 @@ fn main() {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(daemon_wndproc), hInstance: inst, lpszClassName: w!("PawsorDaemon"), ..Default::default() });
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), w!("PawsorDaemon"), w!("PawsorDaemon"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(inst), None).expect("failed to create daemon window");
         let taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+        TASKBAR_MSG.store(taskbar_msg, Ordering::Relaxed);
         let hwnd_raw = hwnd.0 as usize;
         let cat = cat::Cat::spawn(dir.join("models"), move || {
             let _ = PostMessageW(Some(HWND(hwnd_raw as _)), WM_TOGGLE, WPARAM(0), LPARAM(0));
         });
 
-        let mut d = Daemon { hwnd, dir, settings, last_autostart: None, autostart_bg: AutostartWorker::spawn(), model_name: "Gau".into(), available_update: None, cat: Some(cat), ui_proc: None, taskbar_msg, tray_added: false, tray_retry_timer: false };
+        let mut d = Daemon { hwnd, dir, settings, last_autostart: None, autostart_bg: AutostartWorker::spawn(), model_name: "Gau".into(), available_update: None, cat: Some(cat), ui_proc: None, tray_added: false, tray_retry_timer: false };
         d.add_tray();
         d.sync(false);
-        // Defer secondary tasks (watchdog, %TEMP% cleanup, shader prewarm) until after the pet & tray icon are running for fast startup
+        // Defer secondary tasks (watchdog, %TEMP% cleanup) until after the pet & tray icon are running for fast startup
         let pid = std::process::id().to_string();
         std::thread::spawn(move || {
             if let Ok(exe) = std::env::current_exe() {
@@ -377,8 +395,6 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(3));
             updater::cleanup_leftovers();
         });
-        let active_skin = pack::builtin_pack(&d.settings.model).and_then(|p| p.gpu_skin_id()).map(|s| s as i32);
-        rig_gl::prewarm_shader_cache_bg(active_skin, if is_autostart { 4500 } else { 450 });
         // Silently check for updates in the background after startup (18s on autostart for Wi-Fi, 6s on manual launch) and every 24h:
         // shows a Windows tray notification and adds an "★ Update to ..." entry to the tray menu.
         std::thread::Builder::new().name("update-watcher".into()).spawn(move || {
@@ -393,7 +409,7 @@ fn main() {
                 std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
             }
         }).ok();
-        if !is_autostart { d.open_settings(false); }
+        if !is_autostart { if let Some(pid) = d.open_settings(false) { focus_pid(pid); } }
         DAEMON.with(|slot| *slot.borrow_mut() = Some(d));
 
         let mut m = MSG::default();
@@ -408,6 +424,7 @@ fn main() {
                 if let Some(mut ch) = d.ui_proc.take() { let _ = ch.kill(); }
                 d.remove_tray();
                 if let Some(c) = d.cat.take() { c.quit(); }
+                d.autostart_bg.join();
             }
         });
         cursor::restore();

@@ -54,6 +54,7 @@ impl PointerCache {
 
     /// Returns a scaled version for scale factor `k` (100% at 96 DPI => 32 px on the long edge).
     pub fn scaled(&mut self, k: f32, bgra: bool) -> Option<&ScaledPointer> {
+        if !k.is_finite() { return None; }
         let src = self.src.as_ref()?;
         let target_long = (32.0 * k).round().clamp(4.0, MAX_STORED as f32) as usize;
         let hit = self.scaled.as_ref().is_some_and(|(v, tl, b, _)| *v == self.ver && *tl == target_long && *b == bgra);
@@ -96,7 +97,8 @@ fn rename_retry(tmp: &Path, dst: &Path) -> std::io::Result<()> {
 pub fn save(dir: &Path, ptr: &CustomPointer) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "Could not create pointer storage folder".to_string())?;
     let img = RgbaImage::from_raw(ptr.w, ptr.h, ptr.rgba.clone()).ok_or("Invalid pointer image data")?;
-    let png_tmp = dir.join("pointer.png.tmp");
+    let pid = std::process::id();
+    let png_tmp = dir.join(format!("pointer.{pid}.png.tmp"));
     let png_dst = dir.join("pointer.png");
     let mut png_bytes = Vec::new();
     img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png).map_err(|_| "Could not encode pointer image")?;
@@ -108,7 +110,8 @@ pub fn save(dir: &Path, ptr: &CustomPointer) -> Result<(), String> {
 pub fn save_hotspot(dir: &Path, hot_x: u32, hot_y: u32) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "Could not create hotspot storage folder".to_string())?;
     let meta = serde_json::to_vec_pretty(&Meta { hot_x, hot_y }).map_err(|_| "Could not encode hotspot")?;
-    let tmp = dir.join("pointer.json.tmp");
+    let pid = std::process::id();
+    let tmp = dir.join(format!("pointer.{pid}.json.tmp"));
     let dst = dir.join("pointer.json");
     fs::write(&tmp, &meta).map_err(|_| "Could not write hotspot")?;
     rename_retry(&tmp, &dst).map_err(|_| "Could not save hotspot".to_string())
@@ -121,7 +124,10 @@ pub fn load(dir: &Path) -> Option<CustomPointer> {
     let (w, h) = ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
     if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM { return None; }
     let img = ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?.decode().ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM { return None; }
     let rgba = img.into_raw();
+    if rgba.len() != (w as usize).saturating_mul(h as usize).saturating_mul(4) { return None; }
     if !rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0) { return None; }
     let meta: Option<Meta> = fs::read(dir.join("pointer.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let (hx, hy) = match meta {
@@ -425,6 +431,9 @@ fn load_win_cursor(path: &Path) -> Result<(Vec<u8>, u32, u32, u32, u32), String>
     }
 }
 
+struct SelectGuard(HDC, HGDIOBJ);
+impl Drop for SelectGuard { fn drop(&mut self) { if !self.0.is_invalid() && !self.1.is_invalid() { unsafe { let _ = SelectObject(self.0, self.1); } } } }
+
 unsafe fn render_cursor_on_bg(cur: HCURSOR, w: u32, h: u32, fill_bgra: u32) -> Result<Vec<u32>, String> {
     let dc = DcGuard(CreateCompatibleDC(None));
     if dc.0.is_invalid() { return Err("Could not create cursor rendering DC".into()); }
@@ -443,13 +452,13 @@ unsafe fn render_cursor_on_bg(cur: HCURSOR, w: u32, h: u32, fill_bgra: u32) -> R
     let bmp = CreateDIBSection(Some(dc.0), &bi, DIB_RGB_COLORS, &mut bits, None, 0)
         .map_err(|_| "Could not create 32-bit DIB".to_string())?;
     let _bmp_g = ObjGuard(bmp.into());
-    let old = SelectObject(dc.0, bmp.into());
+    if bits.is_null() { return Err("DIB section returned null pixel buffer".into()); }
+    let _sel_g = SelectGuard(dc.0, SelectObject(dc.0, bmp.into()));
     let slice = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
     slice.fill(fill_bgra);
     let ok = DrawIconEx(dc.0, 0, 0, HICON(cur.0), w as i32, h as i32, 0, None, DI_NORMAL);
     let _ = GdiFlush();
     let out = slice.to_vec();
-    SelectObject(dc.0, old);
     ok.map_err(|_| "Could not draw cursor".to_string())?;
     Ok(out)
 }

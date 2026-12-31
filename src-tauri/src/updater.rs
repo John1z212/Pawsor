@@ -185,18 +185,34 @@ pub fn launch_apply_and_exit(prep: &PreparedUpdate) -> Result<(), String> {
 /// rolling back automatically if the second rename fails so the user never loses their `.exe`.
 pub fn swap_exe_atomic(target: &Path, staged_same_dir: &Path) -> std::io::Result<()> {
     let backup = backup_path(target);
-    let _ = fs::remove_file(&backup);
     if target.exists() {
+        let _ = fs::remove_file(&backup);
         fs::rename(target, &backup)?;
     }
     if let Err(e) = fs::rename(staged_same_dir, target) {
-        if backup.exists() {
+        if !target.exists() && backup.exists() {
             let _ = fs::rename(&backup, target);
         }
         return Err(e);
     }
     let _ = fs::remove_file(&backup);
     Ok(())
+}
+
+fn wait_for_daemon_exit(timeout: Duration) {
+    use windows::{core::w, Win32::{Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS}, System::Threading::CreateMutexW}};
+    let start = std::time::Instant::now();
+    while start.elapsed() < timeout {
+        unsafe {
+            let h = CreateMutexW(None, false, w!("Local\\vn.pawsor.app.daemon")).ok();
+            let err = GetLastError();
+            if let Some(handle) = h { let _ = CloseHandle(handle); }
+            if err != ERROR_ALREADY_EXISTS && err != ERROR_ACCESS_DENIED {
+                return;
+            }
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
 }
 
 fn backup_path(target: &Path) -> PathBuf {
@@ -220,6 +236,7 @@ pub fn apply_update(target: &Path, staged: &Path) {
 
     if fs::copy(staged, &local_new).is_err() {
         let _ = fs::remove_file(staged);
+        wait_for_daemon_exit(Duration::from_secs(10));
         let _ = Command::new(target).spawn();
         return;
     }
@@ -238,8 +255,8 @@ pub fn apply_update(target: &Path, staged: &Path) {
         let _ = fs::remove_file(&local_new);
     }
 
-    // Wait briefly so the old process mutex is fully released before relaunching at the original path
-    thread::sleep(Duration::from_millis(260));
+    // Explicitly wait until the exiting daemon releases its single-instance mutex before relaunching
+    wait_for_daemon_exit(Duration::from_secs(10));
     crate::cursor::restore();
     let _ = Command::new(target).spawn();
 }

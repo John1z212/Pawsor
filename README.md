@@ -18,30 +18,24 @@ Real-time 3D desktop pet cursor for Windows, compiled into a single portable Rus
 
 Pawsor replaces (or chases!) your Windows mouse cursor with a real-time 3D desktop pet rendered directly on the GPU (`Win32` + `OpenGL 3.3` + `egui`). No Electron, no WebView2, no installer, and no external DLLs.
 
-## 11 Built-in 3D Pets
+## 27 Built-in 3D Pets
 
 <div align="center">
-  <img src="docs/assets/models-showcase.png" alt="11 built-in 3D pets: Gau, Orange Cat, Chinese Tom, Draco Ferret, Capybara, Corgi, Lop Bunny, Red Panda, Axolotl, Gojo Cat, and Cinnamoroll" width="760">
+  <img src="docs/assets/models-showcase.png" alt="Built-in 3D pets showcase" width="760">
 </div>
 
-- **Gau** (Black Cat), **Orange Cat**, **Chinese Tom** (conical hat & silk-ball VFX)
-- **Draco Ferret** (long ferret body, spring-physics scarf, Golden Snitch & clovers)
-- **Capybara** (chill zen face, bouncing 3D tangerine on head, Onsen hot-spring vortex)
-- **Corgi** (heart-shaped bread-loaf butt wiggle, red polka-dot bandana, sploot sleep, skateboard kick-spin)
-- **Lop Bunny** (springy bunny hop gait, floppy Bezier ears with 4-spring physics, face wash, strawberries)
-- **Red Panda** (fluffy 5-ringed tail, iconic upright two-paw threat stand `RAWR!`, autumn maple leaves)
-- **Axolotl** (floating S-curve air swim, 6 feathery rippling gills, translucent sleeping bubble)
-- **Gojo Cat** (round shades & glowing Six Eyes, 3D articulated kitchen knife combos, waist-split 360-degree counter-spin)
-- **Cinnamoroll** (gravity-drooped floppy wing-ears, left/right ear-bonk clicks, 3D Baby Milk riding on head, sky barrel roll)
+- **Classic & Cute Favorites (11):** **Gau** (Black Cat), **Orange Cat**, **Chinese Tom** (conical hat & silk-ball VFX), **Draco Ferret** (spring-physics scarf & Golden Snitch), **Capybara** (3D bouncing tangerine & Onsen vortex), **Corgi** (loaf-butt wiggle, bandana & skateboard spin), **Lop Bunny** (4-spring Bezier lop ears & strawberries), **Red Panda** (5-ringed fluffy tail & upright `RAWR!`), **Axolotl** (6 feathery rippling gills & soap bubble), **Gojo Cat** (round shades, Six Eyes, 3D kitchen knife combos & waist-split counter-spin), **Cinnamoroll** (floppy wing-ears, ear-bonk clicks & 3D Baby Milk riding on head)
+- **Adorable Plush & Fantasy Collection (9):** **Pompompurin** (golden custard pup with beret & caramel flan plate), **Kuromi** (jester hood with bouncing pom-pom ears), **Mochi Hamster** (squishy cheek pouches & sunflower seeds), **Derpy Frog** (balancing lotus leaf & dewdrop, tongue flick), **Plush Octopus** (8 independent tentacle springs & mood flip), **Harp Seal** (marshmallow belly jiggle & bongo flop), **Baby Night Fury** (obsidian dragon with plasma wisps & wing glide), **Shiba Bonk** (long Doge snout, gold bell & 3D wooden bat `BONK!`), **Chubby Duck** (bouncy tuft, flapping wings & loud `QUACK!`)
+- **Internet Meme Legends (7):** **OIIA Cat** (blank staring tabby loaf & hyper-spin rave glow), **Banana Cat** (peeled banana suit & 3D cyan waterfall tears / `HAPPY!`), **Bongo Cat** (two-paw alternating bongo slaps), **Pop Cat** (wide-hinged 3D `POP!` jaw), **Nyan Cat** (3D strawberry Pop-Tart body with 6-color rainbow trail), **Among Us** (crewmate bean with sprout leaf & `EMERGENCY!`), **Untitled Goose** (chaotic long-neck honk & butter knife stealth)
 
 ## Highlights
 
-- **Real-time GPU 3D SDF & liquid physics:** rendered via preprocessor-specialized GLSL raymarching (`#if SKIN_ID`) with disk binary shader caching, 4-segment delayed spine turning, 6-joint length-preserving FK tail streamlining, Quintic C2 pose blending, and 2nd-order damped-spring secondary motion (ears, tails, scarf, tangerine, gills). Syncs to monitor refresh rate when moving and drops to 20-30 FPS when resting.
-- **32 cause-and-effect mouse & system reactions:** walks/hops/swims, sprints, skids on sudden stops, taps on left/right/double-right clicks, pounces on double click or L+R chord, tugs custom toys on left-drag, braces against a taut tether on right-drag, carries documents on file drag, rolls 360 degrees on both vertical and horizontal scroll, nods `YES!` on vertical shake, peeks `?` from screen corners, plays autonomously when idle, purrs, gets dizzy, bonks screen edges, sits, lies down, and sleeps.
-- **Free Chase Mode & Laser Dot:** let your pet roam independently and chase your cursor with a 0 ms native pointer — plus a glowing red laser dot with active head gaze tracking!
-- **Personalization:** independent Left/Right eye colors (heterochromia), custom sticker outline colors, floating pet name tag, and **8 aiming pointer styles** (Cat arrow, Laser dot, Sparkle, Pink paw, Crosshair, Ring pin, Dot, or your own custom `.cur`/`.ani`/`.png`/`.webp`/`.gif` with interactive hotspot editor).
+- **Real-time GPU 3D SDF & ultra-low hardware footprint:** rendered via preprocessor-specialized GLSL raymarching (`#if SKIN_ID`) with disk binary shader caching, LRU shader eviction (1 active shader in daemon), sub-band async PBO DMA readback, 4-segment delayed spine turning, 6-joint length-preserving FK tail streamlining, Quintic C2 pose blending, and per-species damped-spring secondary motion. Runs at monitor refresh rate while moving and drops cleanly to **~0.1% total CPU / 9-24 MB RAM** when resting or sleeping.
+- **32 cause-and-effect mouse & system reactions (with physical pointer-tip contact):** every single one of the 27 built-in models has dedicated animations across all 32 triggers, including physical paw/beak/weapon contact right at the pointer tip on left/right/double/chord clicks, 360-degree vertical and horizontal scroll tricks, file-carrying drags, vertical shake `YES!` nods, corner `?` peeks, autonomous idle play, purring, dizzy tumbles, edge bonks, sitting, lying down, and sleeping.
+- **5-column scrollable Models browser & personalization:** cleanly browse 27+ built-in and imported models with scroll-locked grid navigation, independent Left/Right eye colors (heterochromia), custom sticker outline colors, floating pet name tag, and **8 aiming pointer styles** (Cat arrow, Laser dot, Sparkle, Pink paw, Crosshair, Ring pin, Dot, or your own custom `.cur`/`.ani`/`.png`/`.webp`/`.gif` with interactive hotspot editor).
+- **Free Chase Mode & Laser Dot:** let your pet roam independently and chase your cursor with a 0 ms native pointer — plus a glowing red laser dot with active head gaze tracking.
 - **Desktop friendly & safe:** dodges aside over text inputs (`I-beam`) and resize handles, uses a hardware `HCURSOR` over Start Menu / UAC / Admin windows so the cursor never disappears, auto-hides in fullscreen apps, supports 1-click in-app updates from GitHub Releases, and includes a `--watchdog` process that restores the default Windows cursors on any unexpected exit.
-- **Tray-first and lightweight:** closing Settings exits the UI process completely (0 MB UI RAM). Press `Ctrl + Alt + M` anywhere to toggle.
+- **Tray-first and lightweight:** closing Settings exits the UI process completely (0 MB UI RAM; ~0.4% CPU / ~51 MB RAM while open). Press `Ctrl + Alt + M` anywhere to toggle.
 
 ## Interface & Pointers
 

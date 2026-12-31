@@ -380,18 +380,19 @@ impl Drop for ComGuard {
 }
 
 struct WinBackend {
-    _com: Option<ComGuard>,
-    service: Option<ITaskService>,
     root: Option<ITaskFolder>,
+    service: Option<ITaskService>,
+    // Must drop last so COM interfaces release before CoUninitialize().
+    _com: Option<ComGuard>,
 }
 
 impl WinBackend {
     fn new() -> Self {
         let com = ComGuard::init().ok();
         Self {
-            _com: com,
-            service: None,
             root: None,
+            service: None,
+            _com: com,
         }
     }
 

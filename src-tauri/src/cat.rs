@@ -61,7 +61,7 @@ struct Overlay {
     hwnd: HWND, data_dir: PathBuf, models: PathBuf, start: Instant, s: Settings, key: Option<Key>, ptr_key: Option<PtrKey>, ptr_cache: PointerCache, active: Arc<AtomicBool>, timer: Option<HANDLE>,
     sheets: Option<Sheets>, pending: Option<Sheets>, load_id: Arc<AtomicU64>, load_tx: Sender<Loaded>, load_rx: Receiver<Loaded>,
     gpu: Option<GpuRig>, blender: PoseBlender, rt_skin: Option<f32>, rt_px: u32, rt_cursor: Option<HCURSOR>, ptr_cursor: Option<HCURSOR>,
-    brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
+    brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, Vec<u8>>,
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_hcur_shape: Shape, last_hcur_replaced: bool, last_hcur_precise: bool, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
     left: bool, right: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), pos_valid: bool, moved: u64, over: HWND, over_pos: (i32, i32), over_checked: u64, over_band_above: bool, over_topmost: bool, mon_rect: RECT, file_drag: bool, drag_checked: u64, checked: u64, has_checked: bool, in_fullscreen: bool, fullscreen: bool, dpi: u32,
@@ -72,7 +72,7 @@ struct Overlay {
     last_raw_wheel: u64, last_tp_wheel: u64,
     wheel_hook: Option<(u32, std::thread::JoinHandle<()>)>,
     raise_over: HWND, raise_tries: u8, gl_warned: bool, gpu_retry_at: u64, gpu_fail_since: Option<u64>,
-    last_warmup: u64, all_warmed: bool, on_battery: bool, power_checked: u64,
+    on_battery: bool, power_checked: u64, sleep_trimmed: bool,
     hid_get_val: Option<unsafe extern "system" fn(i32, u16, u16, u16, *mut u32, *const u8, *const u8, u32) -> i32>,
     band: Option<unsafe extern "system" fn(HWND, *mut u32) -> BOOL>,
 }
@@ -95,9 +95,9 @@ impl Overlay {
             .map(|f| std::mem::transmute(f));
         let mut pt = POINT::default();
         let pos_valid = GetCursorPos(&mut pt).is_ok();
-        let (mut dpi, mut dy) = (96, 96);
+        let (mut dpi, mut dy) = (96u32, 96u32);
         let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
+        if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy).is_err() || dpi < 48 { dpi = 96; }
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let mon_rect = if GetMonitorInfoW(mon, &mut mi).as_bool() { mi.rcMonitor } else { RECT::default() };
         let timer = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0x001F_0003).ok();
@@ -112,7 +112,7 @@ impl Overlay {
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., look_yaw_vel: 0., look_roll: 0., look_roll_vel: 0., turn_rate_smooth: 0.,
             trail: (0., 0.), dodge: 0., hidden_since: None, last_step_at: now_inst, phase_clip: "", phase_ms: 0.,
             hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
-            wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, gpu_retry_at: 0, gpu_fail_since: None, last_warmup: 0, all_warmed: false, on_battery: false, power_checked: 0, hid_get_val, band })
+            wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, gpu_retry_at: 0, gpu_fail_since: None, on_battery: false, power_checked: 0, sleep_trimmed: false, hid_get_val, band })
     }
 
     fn now(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
@@ -182,6 +182,11 @@ impl Overlay {
             } else {
                 self.stop_wheel_hook();
                 self.tp_last = None;
+                self.pos_valid = false;
+                self.raw = (0, 0);
+                self.left = false;
+                self.right = false;
+                self.hidden_since = None;
                 self.hide(); self.look(Look::Native);
                 // Release canvas DIBSection & WAV buffers while disabled to minimize idle RAM
                 self.canvas = None;
@@ -379,7 +384,7 @@ impl Overlay {
         let Some(pack) = custom_pack else { return };
         self.key = key;
         self.load_sounds();
-        let px = (self.s.size * self.dpi / 96).min(pack.frame.max(320));
+        let px = (self.s.size * self.dpi.max(96) / 96).min(pack.frame.max(320)).max(16);
         let id = self.load_id.fetch_add(1, Relaxed) + 1;
         let (tx, cur, p) = (self.load_tx.clone(), self.load_id.clone(), pack.clone());
         self.pending = Some(Sheets { pack, px, clips: HashMap::new(), cursor: None });
@@ -413,8 +418,8 @@ impl Overlay {
 
     fn clear_sounds(&mut self) {
         if !self.sounds.is_empty() {
-            unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); } // stop playback before freeing buffers
-            for (_, old) in self.sounds.drain() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
+            sound::stop();
+            self.sounds.clear();
         }
     }
 
@@ -424,26 +429,34 @@ impl Overlay {
         if pack::is_builtin(&self.s.model) {
             for k in ["meow", "rage", "purr"] {
                 if let Some(w) = pack::builtin_sound(&self.s.model, k) {
-                    self.sounds.insert(k.into(), Box::leak(sound::scaled(w.to_vec(), self.s.volume).into_boxed_slice()));
+                    let s = sound::scaled(w.to_vec(), self.s.volume);
+                    if sound::is_valid_wav(&s) { self.sounds.insert(k.into(), s); }
                 }
             }
             return;
         }
         let dir = self.models.join(&self.s.model);
         let Ok(p) = Pack::open(&dir) else { return };
-        for (k, f) in p.sounds { if let Ok(w) = std::fs::read(dir.join(f)) { self.sounds.insert(k, Box::leak(sound::scaled(w, self.s.volume).into_boxed_slice())); } }
+        for (k, f) in p.sounds {
+            if let Ok(w) = std::fs::read(dir.join(f)) {
+                if sound::is_valid_wav(&w) {
+                    self.sounds.insert(k, sound::scaled(w, self.s.volume));
+                }
+            }
+        }
         // If a custom imported pack (e.g. single PNG/GIF) has no sounds of its own, fall back to the default sound set
         if self.sounds.is_empty() {
             for k in ["meow", "rage", "purr"] {
                 if let Some(w) = pack::builtin_sound(pack::BUILTIN, k) {
-                    self.sounds.insert(k.into(), Box::leak(sound::scaled(w.to_vec(), self.s.volume).into_boxed_slice()));
+                    let s = sound::scaled(w.to_vec(), self.s.volume);
+                    if sound::is_valid_wav(&s) { self.sounds.insert(k.into(), s); }
                 }
             }
         }
     }
 
     fn event(&mut self, e: Ev) { let now = self.now(); if let Some(s) = self.brain.on(e, now) { self.play(s); } }
-    fn play(&self, s: &str) { if self.s.sound { if let Some(w) = self.sounds.get(s) { sound::play(w); } } }
+    fn play(&self, s: &str) { if self.s.sound { if let Some(w) = self.sounds.get(s) { sound::play_owned(w.clone()); } } }
 
     unsafe fn input(&mut self, l: LPARAM) {
         let mut size = 0u32;
@@ -577,12 +590,21 @@ impl Overlay {
 
         let reloaded = RELOADED.swap(false, Relaxed);
         let slow = !self.has_checked || now.saturating_sub(self.checked) >= 1000 || reloaded;
-        // Refresh cached monitor rect only when cursor leaves the cached monitor or on display change
+        // Refresh cached monitor rect & DPI immediately when cursor leaves the cached monitor or on display change
+        let mut dpi_changed = false;
         if slow || pos.0 < self.mon_rect.left || pos.0 >= self.mon_rect.right || pos.1 < self.mon_rect.top || pos.1 >= self.mon_rect.bottom {
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let mon = MonitorFromPoint(ci.ptScreenPos, MONITOR_DEFAULTTONEAREST);
             if GetMonitorInfoW(mon, &mut mi).as_bool() {
                 self.mon_rect = mi.rcMonitor;
+            }
+            let (mut dx, mut dy) = (96u32, 96u32);
+            if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx >= 48 && dx != self.dpi {
+                self.dpi = dx;
+                dpi_changed = true;
+                self.sync_pointer();
+                self.sync_canvas_pad();
+                self.load();
             }
         }
         let mr = self.mon_rect;
@@ -676,9 +698,16 @@ impl Overlay {
             self.shown = None;
         }
         if slow || over != self.over {
-            self.in_fullscreen = fullscreen_at(ci.ptScreenPos);
-            self.fullscreen = self.s.pause_fullscreen && self.in_fullscreen;
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            if self.s.pause_fullscreen || (ci.flags.0 & CURSOR_SHOWING.0 == 0) {
+                self.in_fullscreen = fullscreen_at(ci.ptScreenPos);
+                self.fullscreen = self.s.pause_fullscreen && self.in_fullscreen;
+            } else {
+                self.in_fullscreen = false;
+                self.fullscreen = false;
+            }
+            if reloaded || self.over_topmost || over != self.over {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
             self.over = over;
         }
         if slow {
@@ -693,9 +722,6 @@ impl Overlay {
                 }
             }
             if self.look != Look::Native && cursor::arrow_hotspot() != self.hot { let l = self.look; self.look = Look::Native; self.look(l); }
-            let (mut dx, mut dy) = (96, 96);
-            let _ = GetDpiForMonitor(MonitorFromPoint(ci.ptScreenPos, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            if dx != self.dpi { self.dpi = dx; self.sync_pointer(); self.sync_canvas_pad(); self.load(); }
         }
 
         // Only reclassify HCURSOR (LoadCursorW / GetIconInfo) when the system cursor handle actually changes (~18 syscalls saved per frame)
@@ -723,6 +749,7 @@ impl Overlay {
         let bot_w = wall(pos.0, pos.1 + 14);
         let corner = (left_w || right_w) && (top_w || bot_w);
         let lpos = (draw_pos.0 * 96 / self.dpi.max(96) as i32, draw_pos.1 * 96 / self.dpi.max(96) as i32);
+        if dpi_changed { self.brain.reanchor_pos(lpos); }
         let (pose, snd) = self.brain.tick(now, &Sense { pos: lpos, shape, file_drag, allow_idle_play: !self.last_real, corner });
         if let Some(s) = snd { self.play(s); }
 
@@ -858,7 +885,11 @@ impl Overlay {
                     }
                 }
             } else if self.gpu.as_ref().is_some_and(|g| !g.ensure_current()) {
+                // Drop old WGL context & GL objects BEFORE constructing replacement so old_gpu::drop
+                // never deletes the new context's freshly allocated GL IDs or unbinds the new context.
+                self.gpu = None;
                 self.gpu = GpuRig::new_wgl();
+                if self.gpu.is_some() { self.rebuild_hw_cursor(); } else { self.gpu_retry_at = now + 500; }
             }
             let Some(gpu) = &mut self.gpu else {
                 self.hide();
@@ -911,20 +942,25 @@ impl Overlay {
                 canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp)));
             }
             let settling = gpu.is_settling();
-            let active_frame = now.saturating_sub(self.moved) < 450 || chasing || turning || looking || trailing || dodging || blending || settling || !matches!(pose.clip, "idle" | "sit" | "sleep");
-            // Warm up 1 cached shader binary per idle gap so switching models on the desktop overlay has 0 ms hitch
-            if !active_frame && !self.all_warmed && now.saturating_sub(self.last_warmup) >= 400 {
-                self.last_warmup = now;
-                if !gpu.warmup_next_cached() {
-                    self.all_warmed = true;
+            let active_frame = now.saturating_sub(self.moved) < 420 || chasing || turning || looking || trailing || dodging || blending || settling || !matches!(pose.clip, "idle" | "sit" | "sleep");
+            if pose.clip == "sleep" && !active_frame {
+                if !self.sleep_trimmed {
+                    self.sleep_trimmed = true;
+                    let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
                 }
+            } else {
+                self.sleep_trimmed = false;
             }
             if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); }
             if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
             self.look(want_look);
+            // Adaptive hardware-saving cadence:
+            // - Active motion/clicks/scrolls: full native refresh rate (0 = DwmFlush 60..240Hz)
+            // - Calm idle/sit breathing: ~26 FPS plugged in / ~18 FPS battery (instant 0ms wakeup on any WM_INPUT!)
+            // - Deep sleep: ~13 FPS plugged in / ~9 FPS battery
             return if active_frame { 0 }
-                else if pose.clip == "sleep" { if self.on_battery { 60 } else { 40 } }
-                else if self.on_battery { 33 } else { 16 };
+                else if pose.clip == "sleep" { if self.on_battery { 110 } else { 75 } }
+                else if self.on_battery { 55 } else { 38 };
         }
 
         // ---- Sprite path (user-imported .zip/.png/.webp/.gif models): full comic FX, distance-driven stride, and procedural bounce ----
@@ -1049,8 +1085,10 @@ impl Overlay {
                 let _ = tx.send(0u32);
                 return;
             };
-            let _ = tx.send(tid);
+            // Force Win32 message queue creation BEFORE publishing tid so stop_wheel_hook's PostThreadMessageW never races.
             let mut msg = MSG::default();
+            let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
+            let _ = tx.send(tid);
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 DispatchMessageW(&msg);
             }
@@ -1064,7 +1102,10 @@ impl Overlay {
 
     fn stop_wheel_hook(&mut self) {
         if let Some((tid, handle)) = self.wheel_hook.take() {
-            unsafe { let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)); }
+            for _ in 0..10 {
+                if unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)) }.is_ok() { break; }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             let _ = handle.join();
         }
     }
@@ -1174,10 +1215,16 @@ struct Canvas { dc: HDC, bmp: HBITMAP, old: HGDIOBJ, bits: *mut u32, n: usize, c
 impl Canvas {
     unsafe fn new(cat_n: usize, pad: usize) -> Option<Canvas> {
         let n = cat_n + pad * 2;
+        if n == 0 { return None; }
         let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: n as i32, biHeight: -(n as i32), biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
         let mut bits = std::ptr::null_mut();
         let bmp = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
         let dc = CreateCompatibleDC(None);
+        if bits.is_null() || dc.is_invalid() {
+            if !dc.is_invalid() { let _ = DeleteDC(dc); }
+            let _ = DeleteObject(bmp.into());
+            return None;
+        }
         let old = SelectObject(dc, bmp.into());
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, n * n);
         px.fill(0);
@@ -1283,7 +1330,9 @@ unsafe fn classify_blank_cursor(hcur: HCURSOR) -> BlankKind {
             }
         }
     } else if !info.hbmColor.is_invalid() {
-        // Handle Windows Accessibility Pointer Size > 1 or apps converting blank cursors to 32-bit ARGB (all alpha == 0)
+        // Handle Windows Accessibility Pointer Size > 1 or apps converting blank cursors to 32-bit ARGB.
+        // Legacy 32bpp non-alpha masked cursors have all alpha == 0 with non-zero RGB or cleared AND mask bits,
+        // so require all RGBA bytes == 0 AND all AND mask bits == 1 before treating as transparent.
         let mut bm = BITMAP::default();
         if GetObjectW(info.hbmColor.into(), size_of::<BITMAP>() as i32, Some((&raw mut bm).cast())) != 0
             && bm.bmBitsPixel == 32 && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmWidthBytes > 0
@@ -1291,8 +1340,33 @@ unsafe fn classify_blank_cursor(hcur: HCURSOR) -> BlankKind {
             let total = (bm.bmWidthBytes as usize) * (bm.bmHeight as usize);
             if total <= 262_144 {
                 let mut bits = vec![0u8; total];
-                if GetBitmapBits(info.hbmColor, total as i32, bits.as_mut_ptr().cast()) as usize == total {
-                    blank = bits.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+                if GetBitmapBits(info.hbmColor, total as i32, bits.as_mut_ptr().cast()) as usize == total
+                    && bits.iter().all(|&b| b == 0)
+                {
+                    if info.hbmMask.is_invalid() {
+                        blank = true;
+                    } else {
+                        let mut mbm = BITMAP::default();
+                        if GetObjectW(info.hbmMask.into(), size_of::<BITMAP>() as i32, Some((&raw mut mbm).cast())) != 0
+                            && mbm.bmWidth == bm.bmWidth && mbm.bmHeight >= bm.bmHeight && mbm.bmWidthBytes > 0
+                        {
+                            let mstride = mbm.bmWidthBytes as usize;
+                            let mtotal = mstride * (bm.bmHeight as usize);
+                            if mtotal <= 32_768 {
+                                let mut mbits = vec![0u8; mtotal];
+                                if GetBitmapBits(info.hbmMask, mtotal as i32, mbits.as_mut_ptr().cast()) as usize == mtotal {
+                                    let row_bytes = (bm.bmWidth as usize) / 8;
+                                    let rem_bits = (bm.bmWidth as usize) % 8;
+                                    let rem_mask = if rem_bits == 0 { 0u8 } else { !((1u8 << (8 - rem_bits)) - 1) };
+                                    blank = (0..bm.bmHeight as usize).all(|y| {
+                                        let row = &mbits[y * mstride..y * mstride + mstride];
+                                        row[..row_bytes].iter().all(|&b| b == 0xFF)
+                                            && (rem_bits == 0 || (row[row_bytes] & rem_mask) == rem_mask)
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

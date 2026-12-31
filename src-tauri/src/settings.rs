@@ -97,8 +97,20 @@ pub fn save(dir: &Path, s: &Settings) -> io::Result<()> {
     io::Write::write_all(&mut f, &serde_json::to_vec_pretty(s)?)?;
     f.sync_all()?; // keep the previous file intact if power is lost mid-write
     drop(f);
-    if fs::read(&file).is_ok_and(|b| parse(&b).is_some()) { fs::copy(&file, dir.join("settings.bak"))?; }
-    fs::rename(tmp, file)
+    if fs::read(&file).is_ok_and(|b| parse(&b).is_some()) { let _ = fs::copy(&file, dir.join("settings.bak")); }
+    // Retry briefly if Windows Defender or the daemon has settings.json open for reading
+    let mut last_err = None;
+    for attempt in 0..4 {
+        match fs::rename(&tmp, &file) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 3 { std::thread::sleep(std::time::Duration::from_millis(15)); }
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(last_err.unwrap())
 }
 
 #[cfg(test)]

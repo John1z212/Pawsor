@@ -1,7 +1,7 @@
 //! On-screen pet overlay: a small transparent window that follows the cursor on its own thread.
 use crate::{behavior::{Brain, Btn, Ev, Sense, Shape}, cursor, pack::{self, Frame, Pack}, pointer::{self, PointerCache, ScaledPointer}, rig::{self, PoseBlender}, rig_gl::GpuRig, settings::Settings, sound};
 use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}, time::{Instant, SystemTime}};
-use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK}, Gdi::*}, System::{LibraryLoader::*, Threading::{CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
+use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK}, Gdi::*}, System::{LibraryLoader::*, Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS}, Threading::{CreateWaitableTimerExW, GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, SetProcessWorkingSetSize, SetThreadPriority, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, THREAD_PRIORITY_ABOVE_NORMAL}}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, *}, WindowsAndMessaging::*}}};
 
 pub enum Msg { Apply(Settings), Volume, ShellReady, Quit }
 
@@ -13,27 +13,33 @@ static HWHEEL_DELTA: AtomicI32 = AtomicI32::new(0); // horizontal wheel delta (t
 static WHEEL_TID: AtomicU32 = AtomicU32::new(0);
 const BLANK_HOT: (i32, i32) = (7, 23); // unusual hotspot ratio used to recognize our own blank cursor
 
-pub struct Cat { tx: Sender<Msg>, thread: u32, join: std::thread::JoinHandle<()> }
+pub struct Cat { tx: Sender<Msg>, stop: Arc<AtomicBool>, thread: u32, join: std::thread::JoinHandle<()> }
 
 impl Cat {
     pub fn spawn(models: PathBuf, on_hotkey: impl Fn() + Send + 'static) -> Cat {
         let (tx, rx) = channel();
         let (id_tx, id_rx) = channel();
         let active = Arc::new(AtomicBool::new(false));
-        let (vol, active_w) = (tx.clone(), active.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (vol, active_w, stop_w) = (tx.clone(), active.clone(), stop.clone());
         let join = std::thread::Builder::new().name("cat".into()).spawn(move || unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
             let ov = Overlay::new(models, active).expect("failed to create overlay window");
             let _ = id_tx.send(GetCurrentThreadId());
             ov.run(rx, on_hotkey);
         }).unwrap();
         let thread = id_rx.recv().unwrap();
-        sound::watch_volume(vol, active_w, thread, || Msg::Volume);
-        Cat { tx, thread, join }
+        sound::watch_volume(vol, active_w, stop_w, thread, || Msg::Volume);
+        Cat { tx, stop, thread, join }
     }
     pub fn apply(&self, s: Settings) { self.send(Msg::Apply(s)); }
     pub fn refresh_shell(&self) { self.send(Msg::ShellReady); }
     fn send(&self, m: Msg) { let _ = self.tx.send(m); unsafe { let _ = PostThreadMessageW(self.thread, WM_NULL, WPARAM(0), LPARAM(0)); } }
-    pub fn quit(self) { self.send(Msg::Quit); let _ = self.join.join(); }
+    pub fn quit(self) {
+        self.stop.store(true, Relaxed);
+        self.send(Msg::Quit);
+        let _ = self.join.join();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,14 +64,15 @@ struct Overlay {
     brain: Brain, canvas: Option<Canvas>, sounds: HashMap<String, &'static [u8]>,
     look: Look, blank: HCURSOR, hot: Option<(i32, i32)>, last_hcur: HCURSOR, last_hcur_kind: BlankKind, last_hcur_shape: Shape, last_hcur_replaced: bool, last_hcur_precise: bool, last_real: bool,
     shown: Option<Shown>, visible: bool, clip: &'static str,
-    left: bool, right: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), pos_valid: bool, moved: u64, over: HWND, checked: u64, has_checked: bool, in_fullscreen: bool, fullscreen: bool, dpi: u32,
+    left: bool, right: bool, swap_btn: bool, raw: (i32, i32), pos: (i32, i32), pos_valid: bool, moved: u64, over: HWND, over_pos: (i32, i32), over_checked: u64, over_band_above: bool, over_topmost: bool, mon_rect: RECT, file_drag: bool, drag_checked: u64, checked: u64, has_checked: bool, in_fullscreen: bool, fullscreen: bool, dpi: u32,
     pet_pos: (f32, f32), pet_vel: (f32, f32), chase_active: bool,
     yaw: f32, look_yaw: f32, look_yaw_vel: f32, look_roll: f32, look_roll_vel: f32, turn_rate_smooth: f32,
-    trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step: u64, phase_clip: &'static str, phase_ms: f32,
+    trail: (f32, f32), dodge: f32, hidden_since: Option<u64>, last_step_at: Instant, phase_clip: &'static str, phase_ms: f32,
     hid_buf: Vec<u8>, hid_ppd: HashMap<isize, Vec<u8>>, tp_last: Option<(u64, i32, i32)>,
     last_raw_wheel: u64, last_tp_wheel: u64,
     wheel_hook: Option<(u32, std::thread::JoinHandle<()>)>,
     raise_over: HWND, raise_tries: u8, gl_warned: bool, gpu_retry_at: u64, gpu_fail_since: Option<u64>,
+    last_warmup: u64, all_warmed: bool, on_battery: bool, power_checked: u64,
     hid_get_val: Option<unsafe extern "system" fn(i32, u16, u16, u16, *mut u32, *const u8, *const u8, u32) -> i32>,
     band: Option<unsafe extern "system" fn(HWND, *mut u32) -> BOOL>,
 }
@@ -89,19 +96,23 @@ impl Overlay {
         let mut pt = POINT::default();
         let pos_valid = GetCursorPos(&mut pt).is_ok();
         let (mut dpi, mut dy) = (96, 96);
-        let _ = GetDpiForMonitor(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mon_rect = if GetMonitorInfoW(mon, &mut mi).as_bool() { mi.rcMonitor } else { RECT::default() };
         let timer = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0x001F_0003).ok();
         let (load_tx, load_rx) = channel();
         let data_dir = models.parent().map(PathBuf::from).unwrap_or_else(|| models.clone());
-        Ok(Overlay { hwnd, data_dir, models, start: Instant::now(), s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
+        let now_inst = Instant::now();
+        Ok(Overlay { hwnd, data_dir, models, start: now_inst, s: Settings::default(), key: None, ptr_key: None, ptr_cache: PointerCache::default(), active, timer, sheets: None, pending: None, load_id: Default::default(), load_tx, load_rx,
             gpu: None, blender: PoseBlender::new(), rt_skin: None, rt_px: 144, rt_cursor: None, ptr_cursor: None,
             brain: Brain::new(0, |c| rig::clip_spec(c).ms), canvas: None, sounds: HashMap::new(), look: Look::Native, blank, hot: None, last_hcur: HCURSOR::default(), last_hcur_kind: BlankKind::Visible, last_hcur_shape: Shape::Normal, last_hcur_replaced: false, last_hcur_precise: false, last_real: false, shown: None, visible: false, clip: "",
-            left: false, right: false, swap_btn: GetSystemMetrics(SM_SWAPBUTTON) != 0, raw: (0, 0), pos: (pt.x, pt.y), pos_valid, moved: 0, over: HWND::default(), checked: 0, has_checked: false, in_fullscreen: false, fullscreen: false, dpi,
+            left: false, right: false, swap_btn: GetSystemMetrics(SM_SWAPBUTTON) != 0, raw: (0, 0), pos: (pt.x, pt.y), pos_valid, moved: 0, over: HWND::default(), over_pos: (i32::MIN, i32::MIN), over_checked: 0, over_band_above: false, over_topmost: false, mon_rect, file_drag: false, drag_checked: 0, checked: 0, has_checked: false, in_fullscreen: false, fullscreen: false, dpi,
             pet_pos: (pt.x as f32, pt.y as f32), pet_vel: (0.0, 0.0), chase_active: false,
             yaw: std::f32::consts::FRAC_PI_4, look_yaw: 0., look_yaw_vel: 0., look_roll: 0., look_roll_vel: 0., turn_rate_smooth: 0.,
-            trail: (0., 0.), dodge: 0., hidden_since: None, last_step: 0, phase_clip: "", phase_ms: 0.,
+            trail: (0., 0.), dodge: 0., hidden_since: None, last_step_at: now_inst, phase_clip: "", phase_ms: 0.,
             hid_buf: Vec::new(), hid_ppd: HashMap::new(), tp_last: None, last_raw_wheel: 0, last_tp_wheel: 0,
-            wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, gpu_retry_at: 0, gpu_fail_since: None, hid_get_val, band })
+            wheel_hook: None, raise_over: HWND::default(), raise_tries: 0, gl_warned: false, gpu_retry_at: 0, gpu_fail_since: None, last_warmup: 0, all_warmed: false, on_battery: false, power_checked: 0, hid_get_val, band })
     }
 
     fn now(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
@@ -172,15 +183,40 @@ impl Overlay {
                 self.stop_wheel_hook();
                 self.tp_last = None;
                 self.hide(); self.look(Look::Native);
+                // Release canvas DIBSection & WAV buffers while disabled to minimize idle RAM
+                self.canvas = None;
+                self.key = None;
+                self.clear_sounds();
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
             }
         }
         if old.keep_shapes != self.s.keep_shapes && self.look != Look::Native { let l = self.look; self.look(Look::Native); self.look(l); }
         self.shown = None;
         if self.s.enabled {
             self.sync_pointer();
+            self.sync_canvas_pad();
             self.load();
         }
         if self.s.enabled && (old.sound != self.s.sound || (self.s.sound && old.volume != self.s.volume)) { self.load_sounds(); }
+    }
+
+    fn desired_pad(&self) -> usize {
+        if self.s.chase || self.effective_pointer() == "off" {
+            0
+        } else {
+            ptr_pad(self.dpi, self.s.pointer_size)
+        }
+    }
+
+    unsafe fn sync_canvas_pad(&mut self) {
+        let pad = self.desired_pad();
+        if let Some(c) = &self.canvas {
+            if c.pad != pad {
+                let cat_n = c.cat_n;
+                self.canvas = Canvas::new(cat_n, pad);
+                self.shown = None;
+            }
+        }
     }
 
     fn effective_pointer(&self) -> &str {
@@ -328,7 +364,7 @@ impl Overlay {
             self.rt_skin = Some(skin);
             self.rt_px = px;
             // Reuse the GDI Canvas when size and DPI are unchanged (avoids recreating the DIBSection on model switch)
-            let pad = ptr_pad(self.dpi);
+            let pad = self.desired_pad();
             if self.canvas.as_ref().is_none_or(|c| c.cat_n != px as usize || c.pad != pad) {
                 self.canvas = Canvas::new(px as usize, pad);
             }
@@ -364,7 +400,7 @@ impl Overlay {
         // new pack has its idle clip ready: swap out the old one
         let new = self.pending.take().unwrap();
         let n = new.px as usize;
-        self.canvas = Canvas::new(n, ptr_pad(self.dpi));
+        self.canvas = Canvas::new(n, self.desired_pad());
         self.shown = None;
         if self.look == Look::CatCursor { self.look(Look::Native); }
         let same_model = self.sheets.as_ref().is_some_and(|old| old.pack.id == new.pack.id);
@@ -375,11 +411,15 @@ impl Overlay {
         else { self.brain = Brain::new(self.now(), move |c| ms.get(c).copied().unwrap_or(480)); self.yaw = std::f32::consts::FRAC_PI_4; }
     }
 
-    fn load_sounds(&mut self) {
+    fn clear_sounds(&mut self) {
         if !self.sounds.is_empty() {
             unsafe { let _ = windows::Win32::Media::Audio::PlaySoundW(None, None, windows::Win32::Media::Audio::SND_FLAGS(0)); } // stop playback before freeing buffers
             for (_, old) in self.sounds.drain() { drop(unsafe { Box::from_raw(old as *const [u8] as *mut [u8]) }); }
         }
+    }
+
+    fn load_sounds(&mut self) {
+        self.clear_sounds();
         if !self.s.sound { return; }
         if pack::is_builtin(&self.s.model) {
             for k in ["meow", "rage", "purr"] {
@@ -458,7 +498,7 @@ impl Overlay {
     /// to accurately detect two-finger scrolling even in Chrome and other Direct Manipulation apps.
     unsafe fn touchpad_hid(&mut self, hdev: HANDLE, off: usize, sz: usize, cnt: usize) {
         let Some(get_val) = self.hid_get_val else { return };
-        if sz == 0 || cnt == 0 || off + sz * cnt > self.hid_buf.len() { return; }
+        if sz == 0 || cnt == 0 || sz.checked_mul(cnt).and_then(|n| off.checked_add(n)).is_none_or(|end| end > self.hid_buf.len()) { return; }
         let key = hdev.0 as isize;
         let ppd = self.hid_ppd.entry(key).or_insert_with(|| {
             let mut n = 0u32;
@@ -525,7 +565,7 @@ impl Overlay {
             self.pet_pos = (pos.0 as f32, pos.1 as f32);
             self.pet_vel = (0.0, 0.0);
             self.trail = (0.0, 0.0);
-            self.last_step = now;
+            self.last_step_at = Instant::now();
             self.pos_valid = true;
             self.has_checked = false;
             self.shown = None;
@@ -535,9 +575,27 @@ impl Overlay {
         let step_dist = step_dx.hypot(step_dy);
         if pos != self.pos { self.moved = now; }
 
+        let reloaded = RELOADED.swap(false, Relaxed);
+        let slow = !self.has_checked || now.saturating_sub(self.checked) >= 1000 || reloaded;
+        // Refresh cached monitor rect only when cursor leaves the cached monitor or on display change
+        if slow || pos.0 < self.mon_rect.left || pos.0 >= self.mon_rect.right || pos.1 < self.mon_rect.top || pos.1 >= self.mon_rect.bottom {
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let mon = MonitorFromPoint(ci.ptScreenPos, MONITOR_DEFAULTTONEAREST);
+            if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                self.mon_rect = mi.rcMonitor;
+            }
+        }
+        let mr = self.mon_rect;
+        // Fast O(1) screen-edge check using cached monitor rect; only calls MonitorFromPoint near monitor edges
+        let wall = |x: i32, y: i32| {
+            if x >= mr.left && x < mr.right && y >= mr.top && y < mr.bottom {
+                false
+            } else {
+                MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_invalid()
+            }
+        };
         // user keeps pushing while the cursor is pinned against a monitor edge
         let raw = std::mem::take(&mut self.raw);
-        let wall = |x: i32, y: i32| MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_invalid();
         let push = |r: i32, still: bool, x: i32, y: i32| if r != 0 && still && wall(pos.0 + x, pos.1 + y) { r } else { 0 };
         let (dx, dy) = (push(raw.0, pos.0 == self.pos.0, raw.0.signum(), 0), push(raw.1, pos.1 == self.pos.1, 0, raw.1.signum()));
         if (dx, dy) != (0, 0) { self.event(Ev::Push(dx, dy)); }
@@ -549,8 +607,10 @@ impl Overlay {
         if self.left && GetAsyncKeyState(key_l.0 as i32) >= 0 { self.left = false; self.event(Ev::Up(Btn::Left)); }
         if self.right && GetAsyncKeyState(key_r.0 as i32) >= 0 { self.right = false; self.event(Ev::Up(Btn::Right)); }
 
-        let dt = now.saturating_sub(self.last_step).clamp(1, 100) as f32 / 1000.;
-        self.last_step = now;
+        // Microsecond-accurate frame delta eliminates integer-ms jitter on 120/144/165/240Hz displays
+        let step_inst = Instant::now();
+        let dt = step_inst.duration_since(self.last_step_at).as_secs_f32().clamp(0.0005, 0.05);
+        self.last_step_at = step_inst;
         let dpi_s = self.dpi.max(96) as f32 / 96.0;
 
         // Free Chase mode: the pet tracks its own position and velocity to accelerate, curve, and stop beside the cursor
@@ -599,9 +659,18 @@ impl Overlay {
             (pos, step_dist, false)
         };
 
-        let over = GetAncestor(WindowFromPoint(ci.ptScreenPos), GA_ROOT);
-        let reloaded = RELOADED.swap(false, Relaxed);
-        let slow = !self.has_checked || now.saturating_sub(self.checked) >= 1000 || reloaded;
+        // Only query WindowFromPoint/GetAncestor/GetWindowBand when the cursor moved or every 120ms
+        let refresh_over = slow || pos != self.over_pos || now.saturating_sub(self.over_checked) >= 120;
+        let over = if refresh_over {
+            self.over_pos = pos;
+            self.over_checked = now;
+            let w = GetAncestor(WindowFromPoint(ci.ptScreenPos), GA_ROOT);
+            self.over_band_above = self.band.is_some_and(|f| { let mut b = 0; !w.is_invalid() && f(w, &mut b).as_bool() && b > 1 });
+            self.over_topmost = !w.is_invalid() && w != self.hwnd && (GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0);
+            w
+        } else {
+            self.over
+        };
         if reloaded {
             self.last_hcur = HCURSOR::default();
             self.shown = None;
@@ -616,10 +685,17 @@ impl Overlay {
             self.has_checked = true;
             self.checked = now;
             self.swap_btn = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+            if self.power_checked == 0 || now.saturating_sub(self.power_checked) >= 10_000 {
+                self.power_checked = now.max(1);
+                let mut ps = SYSTEM_POWER_STATUS::default();
+                if GetSystemPowerStatus(&mut ps).is_ok() {
+                    self.on_battery = ps.ACLineStatus == 0;
+                }
+            }
             if self.look != Look::Native && cursor::arrow_hotspot() != self.hot { let l = self.look; self.look = Look::Native; self.look(l); }
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(MonitorFromPoint(ci.ptScreenPos, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            if dx != self.dpi { self.dpi = dx; self.sync_pointer(); self.load(); }
+            if dx != self.dpi { self.dpi = dx; self.sync_pointer(); self.sync_canvas_pad(); self.load(); }
         }
 
         // Only reclassify HCURSOR (LoadCursorW / GetIconInfo) when the system cursor handle actually changes (~18 syscalls saved per frame)
@@ -633,7 +709,14 @@ impl Overlay {
             self.last_hcur_precise = [IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE].into_iter().any(is);
         }
         let shape = self.last_hcur_shape;
-        let file_drag = self.left && FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool());
+        if !self.left {
+            self.file_drag = false;
+            self.drag_checked = 0;
+        } else if self.drag_checked == 0 || now.saturating_sub(self.drag_checked) >= 50 {
+            self.drag_checked = now.max(1);
+            self.file_drag = FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool());
+        }
+        let file_drag = self.file_drag;
         let left_w = wall(pos.0 - 14, pos.1);
         let right_w = wall(pos.0 + 14, pos.1);
         let top_w = wall(pos.0, pos.1 - 14);
@@ -649,8 +732,8 @@ impl Overlay {
         let tau = if self.rt_skin.is_some() { 0.055 } else { 0.040 };
         let turning = if diff.abs() < 0.003 { self.yaw = target; false } else { self.yaw += diff * (1. - (-dt / tau).exp()); true };
 
-        let band_above = self.band.is_some_and(|f| { let mut b = 0; !over.is_invalid() && f(over, &mut b).as_bool() && b > 1 });
-        let mut above = !band_above && is_above_overlay(self.hwnd, over);
+        let band_above = self.over_band_above;
+        let mut above = !band_above && self.over_topmost && is_above_overlay(self.hwnd, over);
         // If covered by a normal topmost window (dock/top bar), proactively re-raise up to 3 times per window before falling back to the hardware cursor
         if above {
             if over != self.raise_over { self.raise_over = over; self.raise_tries = 0; }
@@ -686,7 +769,8 @@ impl Overlay {
             self.hide();
             let want = if self.fullscreen || use_native_ptr { Look::Native } else if covered { if self.s.chase { Look::PtrCursor } else { Look::CatCursor } } else { Look::Blank };
             self.look(want);
-            return if now - self.moved < 250 { 0 } else { 50 };
+            let still_ms = now.saturating_sub(self.moved);
+            return if still_ms < 250 { 0 } else if still_ms < 1000 { 50 } else { 200 };
         }
 
         let target_dodge = if real && !self.s.chase { 1.0 } else { 0.0 };
@@ -694,7 +778,7 @@ impl Overlay {
         let dodging = if (target_dodge - self.dodge).abs() < 0.005 { self.dodge = target_dodge; false } else { self.dodge += (target_dodge - self.dodge) * (1. - (-dt / dodge_tau).exp()); true };
 
         // Spring-damped curious head look-ahead & tilt; in chase mode while resting beside the pointer, gaze toward the cursor
-        let active_look = now - self.moved < 240 || chasing;
+        let active_look = now.saturating_sub(self.moved) < 240 || chasing;
         let (look_target, roll_target) = if self.s.chase && !chasing {
             let (gx, gy) = (pos.0 as f32 - self.pet_pos.0, pos.1 as f32 - self.pet_pos.1);
             if gx.hypot(gy) > 6.0 {
@@ -812,13 +896,13 @@ impl Overlay {
             let hot = rt_hot_at(self.rt_px, self.yaw);
             if let Some(canvas) = &mut self.canvas {
                 let pad = canvas.pad as i32;
-                let at = POINT { x: draw_pos.0 - (hot.0 + pad) + ox, y: draw_pos.1 - (hot.1 + pad) + oy };
-                let ptr_hot = (hot.0 - ox, hot.1 - oy);
                 let cat_n = canvas.cat_n;
                 let (rim_c, rim_on) = crate::settings::rim_rgb(&self.s.rim_color);
                 gpu.set_appearance(crate::settings::eye_rgb(&self.s.eye_left), crate::settings::eye_rgb(&self.s.eye_right), rim_c, rim_on);
                 gpu.set_motion(speed_norm, self.turn_rate_smooth);
-                gpu.render(&pose3d, self.yaw, skin, spec.fx, t, &mut canvas.rt_buf, cat_n, true);
+                let drawn_hot = gpu.render_pipelined(&pose3d, self.yaw, skin, spec.fx, t, &mut canvas.rt_buf, cat_n, dt, hot);
+                let at = POINT { x: draw_pos.0 - (drawn_hot.0 + pad) + ox, y: draw_pos.1 - (drawn_hot.1 + pad) + oy };
+                let ptr_hot = (drawn_hot.0 - ox, drawn_hot.1 - oy);
                 if !self.s.pet_name.is_empty() && matches!(pose.clip, "idle" | "sit") {
                     crate::rig_gl::draw_name_tag(&mut canvas.rt_buf, cat_n, &self.s.pet_name, true);
                 }
@@ -827,11 +911,20 @@ impl Overlay {
                 canvas.present_gpu(self.hwnd, at, ptr_style.map(|st| (ptr_hot, ptr_k, st, custom_sp)));
             }
             let settling = gpu.is_settling();
+            let active_frame = now.saturating_sub(self.moved) < 450 || chasing || turning || looking || trailing || dodging || blending || settling || !matches!(pose.clip, "idle" | "sit" | "sleep");
+            // Warm up 1 cached shader binary per idle gap so switching models on the desktop overlay has 0 ms hitch
+            if !active_frame && !self.all_warmed && now.saturating_sub(self.last_warmup) >= 400 {
+                self.last_warmup = now;
+                if !gpu.warmup_next_cached() {
+                    self.all_warmed = true;
+                }
+            }
             if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); }
             if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
             self.look(want_look);
-            return if now - self.moved < 250 || chasing || turning || looking || trailing || dodging || blending || settling || !matches!(pose.clip, "idle" | "sit" | "sleep") { 0 }
-                else if pose.clip == "sleep" { 50 } else { 33 };
+            return if active_frame { 0 }
+                else if pose.clip == "sleep" { if self.on_battery { 60 } else { 40 } }
+                else if self.on_battery { 33 } else { 16 };
         }
 
         // ---- Sprite path (user-imported .zip/.png/.webp/.gif models): full comic FX, distance-driven stride, and procedural bounce ----
@@ -911,10 +1004,17 @@ impl Overlay {
         if pose.clip != self.clip { self.clip = pose.clip; let _ = SetWindowTextW(self.hwnd, &HSTRING::from(pose.clip)); } // exposed for tests/desktop.py
         if !self.visible { let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.visible = true; }
         self.look(want_look); // keep native arrow when pointer is off, or hardware pointer cursor in Free Chase mode
-        if now - self.moved < 250 || chasing || turning || trailing || dodging || has_fx || fallback_motion && matches!(pose.clip, "walk" | "run" | "hop" | "double" | "both") || step <= 40 { 0 } else { rest }
+        if now.saturating_sub(self.moved) < 250 || chasing || turning || trailing || dodging || has_fx || fallback_motion && matches!(pose.clip, "walk" | "run" | "hop" | "double" | "both") || step <= 40 { 0 } else { rest }
     }
 
-    unsafe fn hide(&mut self) { if self.visible { let _ = ShowWindow(self.hwnd, SW_HIDE); self.visible = false; self.shown = None; } }
+    unsafe fn hide(&mut self) {
+        if self.visible {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+            self.visible = false;
+            self.shown = None;
+            if let Some(gpu) = &mut self.gpu { gpu.invalidate_pbo(); }
+        }
+    }
 
     fn look(&mut self, want: Look) {
         if want == self.look { return; }
@@ -972,6 +1072,7 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.clear_sounds();
         unsafe {
             self.stop_wheel_hook();
             let _ = UnregisterHotKey(None, 1);
@@ -979,6 +1080,8 @@ impl Drop for Overlay {
             if let Some(h) = self.timer.take() { let _ = CloseHandle(h); }
             if let Some(c) = self.rt_cursor.take() { let _ = DestroyCursor(c); }
             if let Some(c) = self.ptr_cursor.take() { let _ = DestroyCursor(c); }
+            if let Some(s) = self.sheets.take() { if let Some(c) = s.cursor { let _ = DestroyCursor(c); } }
+            if let Some(p) = self.pending.take() { if let Some(c) = p.cursor { let _ = DestroyCursor(c); } }
             if !self.blank.is_invalid() { let _ = DestroyCursor(self.blank); }
         }
     }
@@ -1061,9 +1164,12 @@ extern "system" fn wheel_hook_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { CallNextHookEx(None, code, w, l) }
 }
 
-fn ptr_pad(dpi: u32) -> usize { (48.0 * dpi as f32 / 96.0).ceil() as usize }
+fn ptr_pad(dpi: u32, pointer_size: u32) -> usize {
+    let k = (dpi as f32 / 96.0) * (pointer_size as f32 / 100.0).max(0.80);
+    (38.0 * k).ceil() as usize
+}
 
-struct Canvas { dc: HDC, bmp: HBITMAP, old: HGDIOBJ, bits: *mut u32, n: usize, cat_n: usize, pad: usize, rt_buf: Vec<u32>, dirty_margins: bool }
+struct Canvas { dc: HDC, bmp: HBITMAP, old: HGDIOBJ, bits: *mut u32, n: usize, cat_n: usize, pad: usize, rt_buf: Vec<u32>, dirty_ptr: Option<(usize, usize, usize, usize)> }
 
 impl Canvas {
     unsafe fn new(cat_n: usize, pad: usize) -> Option<Canvas> {
@@ -1075,38 +1181,61 @@ impl Canvas {
         let old = SelectObject(dc, bmp.into());
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, n * n);
         px.fill(0);
-        Some(Canvas { dc, bmp, old, bits: bits.cast(), n, cat_n, pad, rt_buf: vec![0u32; cat_n * cat_n], dirty_margins: false })
+        Some(Canvas { dc, bmp, old, bits: bits.cast(), n, cat_n, pad, rt_buf: vec![0u32; cat_n * cat_n], dirty_ptr: None })
     }
 
     unsafe fn present(&mut self, hwnd: HWND, f: &Frame, at: POINT, ptr: Option<PtrDraw<'_>>) {
-        let _ = GdiFlush();
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
         px.fill(0);
         f.draw_at(px, self.n, self.pad, self.pad);
-        self.dirty_margins = ptr.is_some();
+        self.dirty_ptr = Some((0, 0, self.n, self.n));
         self.present_raw(hwnd, at, ptr);
     }
 
     unsafe fn present_gpu(&mut self, hwnd: HWND, at: POINT, ptr: Option<PtrDraw<'_>>) {
-        let _ = GdiFlush();
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
-        // If neither the previous nor current frame draws a pointer into the pad margin, skip clearing margins (~65% RAM bandwidth saved)
-        if self.dirty_margins || ptr.is_some() {
-            px.fill(0);
+        // Only clear pixels from the previous pointer's dirty box that fell in the outer pad margin
+        // (the inner [pad..pad+cat_n] square is immediately overwritten below -> up to 300x fewer bytes zeroed!)
+        if let Some((x0, y0, x1, y1)) = self.dirty_ptr.take() {
+            let inner_min = self.pad;
+            let inner_max = self.pad + self.cat_n;
+            if x0 < inner_min || x1 > inner_max || y0 < inner_min || y1 > inner_max {
+                for y in y0..y1 {
+                    let row = y * self.n;
+                    if y < inner_min || y >= inner_max {
+                        px[row + x0..row + x1].fill(0);
+                    } else {
+                        if x0 < inner_min { px[row + x0..row + inner_min.min(x1)].fill(0); }
+                        if x1 > inner_max { px[row + inner_max.max(x0)..row + x1].fill(0); }
+                    }
+                }
+            }
         }
         for y in 0..self.cat_n {
             let dst = (y + self.pad) * self.n + self.pad;
             let src = y * self.cat_n;
             px[dst..dst + self.cat_n].copy_from_slice(&self.rt_buf[src..src + self.cat_n]);
         }
-        self.dirty_margins = ptr.is_some();
         self.present_raw(hwnd, at, ptr);
     }
 
     unsafe fn present_raw(&mut self, hwnd: HWND, at: POINT, ptr: Option<PtrDraw<'_>>) {
         let px = std::slice::from_raw_parts_mut(self.bits, self.n * self.n);
         if let Some(((cx, cy), k, style, custom)) = ptr {
-            crate::rig_gl::draw_pointer(px, self.n, (cx + self.pad as i32) as f32, (cy + self.pad as i32) as f32, k, style, custom, true);
+            let px_cx = cx + self.pad as i32;
+            let px_cy = cy + self.pad as i32;
+            let rad = custom.map_or_else(
+                || (46.0 * k).ceil() as i32,
+                |sp| (sp.w.max(sp.h) as i32) + 4,
+            );
+            let x0 = (px_cx - rad).clamp(0, self.n as i32) as usize;
+            let y0 = (px_cy - rad).clamp(0, self.n as i32) as usize;
+            let x1 = (px_cx + rad + 1).clamp(0, self.n as i32) as usize;
+            let y1 = (px_cy + rad + 1).clamp(0, self.n as i32) as usize;
+            if x0 < x1 && y0 < y1 {
+                self.dirty_ptr = Some((x0, y0, x1, y1));
+            }
+            crate::rig_gl::draw_pointer(px, self.n, px_cx as f32, px_cy as f32, k, style, custom, true);
         }
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
         let size = SIZE { cx: self.n as i32, cy: self.n as i32 };

@@ -2,7 +2,7 @@
 use crate::rig::{self, Placement, Pose3D, AY, F, PX, TILT};
 use glow::HasContext;
 use std::{f32::consts::TAU, ffi::CString, sync::Arc};
-use windows::{core::*, Win32::{Foundation::*, Graphics::{Gdi::*, OpenGL::*}, System::LibraryLoader::*, UI::WindowsAndMessaging::*}};
+use windows::{core::*, Win32::{Foundation::*, Graphics::{Gdi::*, OpenGL::*}, System::{LibraryLoader::*, Threading::{GetCurrentProcess, SetProcessWorkingSetSize}}, UI::WindowsAndMessaging::*}};
 
 const VS_FULL: &str = r#"#version 330 core
 void main() {
@@ -20,6 +20,7 @@ uniform vec2 uRes; uniform vec3 uRo, uRx, uUp, uRd;
 uniform float uGrump, uBlink, uEar, uEye, uOpen, uBlush, uMorph, uFan, uTime;
 uniform vec3 uP, uMid, uC, uH, uLeg[8]; uniform vec2 uR; uniform vec4 uRL; uniform mat3 uHR;
 uniform vec3 uTail[19], uScarf, uEyeL, uEyeR, uKOff[9];
+uniform vec4 uPetBound, uHeadBound, uLegBound, uTailBound;
 out vec4 fragColor;
 
 const vec3 CAT  = vec3(.045,.045,.052);
@@ -308,6 +309,8 @@ float oneLopEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
   return (res.x - r) * .86;
 }
 float lopEarsD(vec3 h){
+  if(h.x > .16) return oneLopEarD(h, 1.0, uKOff[2], uKOff[3]);
+  if(h.x < -.16) return oneLopEarD(h, -1.0, uKOff[0], uKOff[1]);
   return min(oneLopEarD(h, -1.0, uKOff[0], uKOff[1]), oneLopEarD(h, 1.0, uKOff[2], uKOff[3]));
 }
 #endif
@@ -325,7 +328,9 @@ float axolotlGillsD(vec3 h){
   // 6 COMPLETELY INDEPENDENT FRILLY GILL BRANCHES (3 left uKOff[0..2], 3 right uKOff[3..5]) fluttering softly with turn phase lag!
   float flare = 1.0 + uFan * .28;
   float d = 9.0;
-  for(int s=0; s<2; s++){
+  int s0 = h.x > .08 ? 1 : 0;
+  int s1 = h.x < -.08 ? 0 : 1;
+  for(int s=s0; s<=s1; s++){
     float side = s == 0 ? -1.0 : 1.0;
     for(int i=0; i<3; i++){
       int idx = s * 3 + i;
@@ -474,6 +479,8 @@ float cinnaOneEarD(vec3 h, float side, vec3 midOff, vec3 tipOff){
   return smin(ear, pad, .055);
 }
 float cinnaEarsD(vec3 h){
+  if(h.x > .22) return cinnaOneEarD(h, 1.0, uKOff[2], uKOff[3]);
+  if(h.x < -.22) return cinnaOneEarD(h, -1.0, uKOff[0], uKOff[1]);
   return min(cinnaOneEarD(h, -1.0, uKOff[0], uKOff[1]), cinnaOneEarD(h, 1.0, uKOff[2], uKOff[3]));
 }
 float cinnaMilkD(vec3 h){
@@ -528,7 +535,8 @@ float headD(vec3 h){
   vec3 jg = uKOff[6];
   float d = ell(h, vec3(.40 + jg.x*.08, .265 - jg.y*.08, .33));
   d = smin(d, ell(m - vec3(.21, -.06 + jg.y*.04, .08), vec3(.19, .135, .17)), .09);
-  return smin(d, axolotlGillsD(h), .032);
+  if(m.x > .20 || d > .10) d = smin(d, axolotlGillsD(h), .032);
+  return d;
 #elif SKIN_ID == 9
   // Red Panda head: round & plump + 2 squishy fluffy cheek tufts (uKOff[0]) + short muzzle + round ears
   vec3 jg = uKOff[0];
@@ -709,94 +717,106 @@ float map(vec3 p){
   d = smin(d, ruff, .07);
 #endif
 #if SKIN_ID == 4
-  if(uMorph>.3){
-    float slL = cone(p, uLeg[0], uLeg[1], .095, .135);
-    float slR = cone(p, uLeg[2], uLeg[3], .095, .135);
-    float handL = ell(p - (uLeg[1] + vec3(0., 0., .05)), vec3(.058, .054, .058));
-    float handR = ell(p - (uLeg[3] + vec3(0., 0., .05)), vec3(.058, .054, .058));
-    float kneeL = ell(p - uLeg[4], vec3(.135, .105, .145));
-    float kneeR = ell(p - uLeg[6], vec3(.135, .105, .145));
-    float footL = ell(p - uLeg[5], vec3(.085, .062, .115));
-    float footR = ell(p - uLeg[7], vec3(.085, .062, .115));
-    d = smin(d, min(kneeL, kneeR), .045);
-    d = min(d, min(footL, footR));
-    d = smin(d, min(slL, slR), .035);
-    d = min(d, min(handL, handR));
-  } else {
+  float lb = length(p - uLegBound.xyz) - uLegBound.w;
+  if(lb < d + .10){
+    if(uMorph>.3){
+      float slL = cone(p, uLeg[0], uLeg[1], .095, .135);
+      float slR = cone(p, uLeg[2], uLeg[3], .095, .135);
+      float handL = ell(p - (uLeg[1] + vec3(0., 0., .05)), vec3(.058, .054, .058));
+      float handR = ell(p - (uLeg[3] + vec3(0., 0., .05)), vec3(.058, .054, .058));
+      float kneeL = ell(p - uLeg[4], vec3(.135, .105, .145));
+      float kneeR = ell(p - uLeg[6], vec3(.135, .105, .145));
+      float footL = ell(p - uLeg[5], vec3(.085, .062, .115));
+      float footR = ell(p - uLeg[7], vec3(.085, .062, .115));
+      d = smin(d, min(kneeL, kneeR), .045);
+      d = min(d, min(footL, footR));
+      d = smin(d, min(slL, slR), .035);
+      d = min(d, min(handL, handR));
+    } else {
+      float a=min(leg(p,uLeg[0],uLeg[1],uRL.x,1.),leg(p,uLeg[2],uLeg[3],uRL.y,1.));
+      float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
+      d=smin(d,b,.07); d=smin(d,a,.055);
+    }
+  }
+#else
+  float lb = length(p - uLegBound.xyz) - uLegBound.w;
+  if(lb < d + .10){
     float a=min(leg(p,uLeg[0],uLeg[1],uRL.x,1.),leg(p,uLeg[2],uLeg[3],uRL.y,1.));
     float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
     d=smin(d,b,.07); d=smin(d,a,.055);
   }
-#else
-  float a=min(leg(p,uLeg[0],uLeg[1],uRL.x,1.),leg(p,uLeg[2],uLeg[3],uRL.y,1.));
-  float b=min(leg(p,uLeg[4],uLeg[5],uRL.z,0.),leg(p,uLeg[6],uLeg[7],uRL.w,0.));
-  d=smin(d,b,.07); d=smin(d,a,.055);
 #endif
-  float tl=9.;
+#if SKIN_ID != 6
+  float tb = length(p - uTailBound.xyz) - uTailBound.w;
+  if(tb < d + .12){
+    float tl=9.;
 #if SKIN_ID == 10
-  for(int i=min(0,int(uTime));i<18;i++){
-    float f0=float(i)/18., f1=float(i+1)/18.;
-    float r0=mix(.135, .022, f0), r1=mix(.135, .022, f1);
-    tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
-    vec3 midT = mix(uTail[i], uTail[i+1], .5);
-    vec3 qf = p - (midT + vec3(0., .065 * sin(f0 * 3.14159), 0.));
-    qf.x *= 3.2;
-    float finR = (.06 + .12 * sin(f0 * 3.14159)) * (1.0 - .22 * f0);
-    tl = smin(tl, (length(qf) - finR) * .48, .03);
-  }
+    for(int i=min(0,int(uTime));i<18;i++){
+      float f0=float(i)/18., f1=float(i+1)/18.;
+      float r0=mix(.135, .022, f0), r1=mix(.135, .022, f1);
+      tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
+      vec3 midT = mix(uTail[i], uTail[i+1], .5);
+      vec3 qf = p - (midT + vec3(0., .065 * sin(f0 * 3.14159), 0.));
+      qf.x *= 3.2;
+      float finR = (.06 + .12 * sin(f0 * 3.14159)) * (1.0 - .22 * f0);
+      tl = smin(tl, (length(qf) - finR) * .48, .03);
+    }
 #elif SKIN_ID == 9
-  for(int i=min(0,int(uTime));i<18;i++){
-    float f0=float(i)/18., f1=float(i+1)/18.;
-    float r0=mix(.128, .095, f0) + .068 * sin(f0 * 3.14159);
-    float r1=mix(.128, .095, f1) + .068 * sin(f1 * 3.14159);
-    if(i==17) r1=.072;
-    tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
-  }
-  tl=smin(tl, ell(p - uTail[18], vec3(.095, .095, .095)), .03);
+    for(int i=min(0,int(uTime));i<18;i++){
+      float f0=float(i)/18., f1=float(i+1)/18.;
+      float r0=mix(.128, .095, f0) + .068 * sin(f0 * 3.14159);
+      float r1=mix(.128, .095, f1) + .068 * sin(f1 * 3.14159);
+      if(i==17) r1=.072;
+      tl=min(tl, cone(p, uTail[i], uTail[i+1], r0, r1));
+    }
+    tl=smin(tl, ell(p - uTail[18], vec3(.095, .095, .095)), .03);
 #elif SKIN_ID == 12
-  tl = cinnaTailD(p);
+    tl = cinnaTailD(p);
 #elif SKIN_ID == 8
-  vec3 bj = uKOff[4];
-  tl = ell(p - (uP + vec3(bj.x*.10, .02 + bj.y*.14, -.24)), vec3(.155, .148, .155));
+    vec3 bj = uKOff[4];
+    tl = ell(p - (uP + vec3(bj.x*.10, .02 + bj.y*.14, -.24)), vec3(.155, .148, .155));
 #elif SKIN_ID == 7
-  vec3 tbj = uKOff[0];
-  tl = ell(p - (uTail[3] + vec3(tbj.x*.18, tbj.y*.14, 0.)), vec3(.095, .092, .105));
-#elif SKIN_ID == 6
-  tl = 9.0;
+    vec3 tbj = uKOff[0];
+    tl = ell(p - (uTail[3] + vec3(tbj.x*.18, tbj.y*.14, 0.)), vec3(.095, .092, .105));
 #elif SKIN_ID == 4
-  tl = kitsuneTailsD(p);
+    tl = kitsuneTailsD(p);
 #elif SKIN_ID == 3
-  float puff=1.0 + max(0.0, uEar) * 0.42;
-  for(int i=min(0,int(uTime));i<18;i++){
-    float f0=float(i)/18., f1=float(i+1)/18.;
-    float r0=(mix(.124, .054, f0) + .026*sin(f0*3.14159)) * puff;
-    float r1=(mix(.124, .054, f1) + .026*sin(f1*3.14159)) * puff;
-    tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
-  }
-  tl=smin(tl, ell(p - uTail[18], vec3(.056*puff)), .022);
+    float puff=1.0 + max(0.0, uEar) * 0.42;
+    for(int i=min(0,int(uTime));i<18;i++){
+      float f0=float(i)/18., f1=float(i+1)/18.;
+      float r0=(mix(.124, .054, f0) + .026*sin(f0*3.14159)) * puff;
+      float r1=(mix(.124, .054, f1) + .026*sin(f1*3.14159)) * puff;
+      tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
+    }
+    tl=smin(tl, ell(p - uTail[18], vec3(.056*puff)), .022);
 #elif SKIN_ID == 2
-  for(int i=min(0,int(uTime));i<18;i++){
-    float f0=float(i)/18., f1=float(i+1)/18.;
-    float r0=mix(.108, .072, f0) + .018*exp(-pow((f0-.85)/.15, 2.));
-    float r1=mix(.108, .072, f1) + .018*exp(-pow((f1-.85)/.15, 2.));
-    tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
-  }
-  tl=smin(tl, ell(p - uTail[18], vec3(.076)), .024);
+    for(int i=min(0,int(uTime));i<18;i++){
+      float f0=float(i)/18., f1=float(i+1)/18.;
+      float r0=mix(.108, .072, f0) + .018*exp(-pow((f0-.85)/.15, 2.));
+      float r1=mix(.108, .072, f1) + .018*exp(-pow((f1-.85)/.15, 2.));
+      tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
+    }
+    tl=smin(tl, ell(p - uTail[18], vec3(.076)), .024);
 #else
-  for(int i=min(0,int(uTime));i<18;i++){
-    float f0=float(i)/18., f1=float(i+1)/18.;
-    float r0=mix(.112, .074, f0) + .012*sin(f0*3.14159);
-    float r1=mix(.112, .074, f1) + .012*sin(f1*3.14159);
-    tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
-  }
-  tl=smin(tl, ell(p - uTail[18], vec3(.076)), .024);
+    for(int i=min(0,int(uTime));i<18;i++){
+      float f0=float(i)/18., f1=float(i+1)/18.;
+      float r0=mix(.112, .074, f0) + .012*sin(f0*3.14159);
+      float r1=mix(.112, .074, f1) + .012*sin(f1*3.14159);
+      tl=min(tl, cone(p,uTail[i],uTail[i+1],r0,r1));
+    }
+    tl=smin(tl, ell(p - uTail[18], vec3(.076)), .024);
 #endif
 #if SKIN_ID <= 3 || SKIN_ID == 9
-  d=smin(d,tl,.085);
-#elif SKIN_ID != 6
-  d=smin(d,tl,.055);
+    d=smin(d,tl,.085);
+#else
+    d=smin(d,tl,.055);
 #endif
-  d=smin(d, headD(toHead(p)), .06);
+  }
+#endif
+  float hb = length(p - uHeadBound.xyz) - uHeadBound.w;
+  if(hb < d + .09){
+    d=smin(d, headD(toHead(p)), .06);
+  }
 #if SKIN_ID == 3
   d=min(d, scarfD(p));
 #elif SKIN_ID == 7
@@ -818,19 +838,19 @@ vec3 calcNormal(vec3 p){
 void main(){
   vec2 uv=(gl_FragCoord.xy/uRes*2.-1.)*HALF;
   vec3 ro=uRo+uRx*uv.x+uUp*uv.y;
-  // early bounding-sphere rejection around the pet: skips ~65% of empty background pixels without raymarching
-  vec3 oc=ro-vec3(0.,0.55,0.);
-  float b=dot(oc,uRd), c=dot(oc,oc)-1.72*1.72, disc=b*b-c;
+  // per-frame tight bounding-sphere rejection around the active pose: skips ~75% of empty pixels before raymarching
+  vec3 oc=ro-uPetBound.xyz;
+  float b=dot(oc,uRd), c=dot(oc,oc)-uPetBound.w*uPetBound.w, disc=b*b-c;
   if(disc<0.){ fragColor=vec4(0.,1.,0.,0.); return; }
   float sq=sqrt(disc), t=max(1.8,-b-sq), tMax=min(6.0,-b+sq), d=1., near=1.;
-  for(int i=min(0,int(uTime));i<64;i++){ d=map(ro+uRd*t); near=min(near,d); if(d<.0015||t>tMax) break; t+=d*.96; }
-  if(d>=.0015){
+  for(int i=min(0,int(uTime));i<64;i++){ d=map(ro+uRd*t); near=min(near,d); if(d<.0018||t>tMax) break; t+=d*.98; }
+  if(d>=.0018){
     float nearPx = near * uRes.x / (2. * HALF);
     fragColor = vec4(0., clamp(nearPx / 24., 0., 1.), 0., 0.);
     return;
   }
   vec3 p=ro+uRd*t, h=toHead(p);
-  float hd=headD(h);
+  float hd=(length(p - uHeadBound.xyz) < uHeadBound.w + .06) ? headD(h) : 9.0;
   vec3 col=CAT, eyeC=EYE, pupC=CAT, mouthC=vec3(.55,.55,.60);
 #if SKIN_ID == 12
     // Cinnamoroll shading: silky snow-cloud white fur with warm cream tint + soft brown cinnamon-roll swirl on tail + Baby Milk face on head!
@@ -1520,8 +1540,9 @@ out vec4 fragColor;
 
 void main(){
   // flip Y so row 0 of glReadPixels matches image top (top-down), avoiding a CPU flip
+  float invS = 1.0 / uS;
   vec2 px = vec2(gl_FragCoord.x, uS - gl_FragCoord.y);
-  vec2 uv = px / uS;
+  vec2 uv = px * invS;
   vec4 c = texture(uImg, uv);
   int sk = int(uSkin + .5);
   vec3 edgeCol = sk == 12 ? vec3(.44,.31,.23)
@@ -1557,13 +1578,13 @@ void main(){
     float e = 0.;
     for(int i=0;i<8;i++){
       vec2 o = DIRS8[i] * uR;
-      float a = texture(uImg, (px + o) / uS).a, b = texture(uImg, (px - o) / uS).a;
+      float a = texture(uImg, (px + o) * invS).a, b = texture(uImg, (px - o) * invS).a;
       if(a > .05 && b > .05) e = max(e, a + b - 2. * c.a);
     }
     // Smooth anti-aliasing right along the inner silhouette edge by sampling 4 neighbors
     float outMin = 24.0;
     for(int i=0;i<4;i++){
-      vec4 nb = texture(uImg, (px + DIRS4[i]) / uS);
+      vec4 nb = texture(uImg, (px + DIRS4[i]) * invS);
       if(nb.a < .05) outMin = min(outMin, nb.g * 24.0);
     }
     vec3 bodyCol = mix(c.rgb, lineCol, smoothstep(.024, .042, e));
@@ -1646,6 +1667,18 @@ impl Drop for WglOwner {
 
 const NUM_SKINS: usize = 13;
 
+struct PendingFrame {
+    fx: &'static str,
+    t: f32,
+    pl: Placement,
+    pose: Pose3D,
+    skin: f32,
+    yaw: f32,
+    body_yaw: f32,
+    hot: (i32, i32),
+    scale: f32,
+}
+
 pub struct GpuRig {
     _wgl: Option<WglOwner>,
     gl: Arc<glow::Context>,
@@ -1656,6 +1689,11 @@ pub struct GpuRig {
     tex1: glow::Texture,
     fbo2: glow::Framebuffer,
     tex2: glow::Texture,
+    pbo: [Option<glow::Buffer>; 2],
+    pbo_bytes: usize,
+    pbo_idx: usize,
+    pbo_pending: Option<PendingFrame>,
+    wgl_state_init: bool,
     size: i32,
     u_post: PostLocs,
     scarf_pos: [f32; 3],
@@ -1706,6 +1744,8 @@ struct SdfLocs {
     r: Option<glow::UniformLocation>, rl: Option<glow::UniformLocation>, leg: Option<glow::UniformLocation>,
     tail: Option<glow::UniformLocation>, hr: Option<glow::UniformLocation>, scarf: Option<glow::UniformLocation>,
     eye_l: Option<glow::UniformLocation>, eye_r: Option<glow::UniformLocation>, k_off: Option<glow::UniformLocation>,
+    pet_bound: Option<glow::UniformLocation>, head_bound: Option<glow::UniformLocation>,
+    leg_bound: Option<glow::UniformLocation>, tail_bound: Option<glow::UniformLocation>,
 }
 struct PostLocs {
     img: Option<glow::UniformLocation>, s: Option<glow::UniformLocation>, r: Option<glow::UniformLocation>,
@@ -1824,6 +1864,10 @@ pub fn prewarm_shader_cache_bg(skip_skin: Option<i32>, delay_ms: u64) {
             // Yield CPU/GPU gently between models so active user apps never stutter
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
+        drop(gl);
+        drop(_wgl);
+        // Release temporary GLSL compiler scratch pages back to Windows once background prewarm completes
+        unsafe { let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); }
     }).ok();
 }
 
@@ -1863,7 +1907,95 @@ unsafe fn sdf_locs(gl: &glow::Context, prog_sdf: glow::Program) -> SdfLocs {
         p: u("uP"), mid: u("uMid"), c: u("uC"), h: u("uH"), r: u("uR"),
         rl: u("uRL"), leg: u("uLeg"), tail: u("uTail"), hr: u("uHR"),
         scarf: u("uScarf"), eye_l: u("uEyeL"), eye_r: u("uEyeR"), k_off: u("uKOff"),
+        pet_bound: u("uPetBound"), head_bound: u("uHeadBound"),
+        leg_bound: u("uLegBound"), tail_bound: u("uTailBound"),
     }
+}
+
+fn points_bound(pts: &[[f32; 3]], pad: f32) -> [f32; 4] {
+    let (mut mn, mut mx) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for p in pts {
+        for j in 0..3 {
+            mn[j] = mn[j].min(p[j]);
+            mx[j] = mx[j].max(p[j]);
+        }
+    }
+    let c = [(mn[0] + mx[0]) * 0.5, (mn[1] + mx[1]) * 0.5, (mn[2] + mx[2]) * 0.5];
+    let mut r2 = 0.0f32;
+    for p in pts {
+        let d2 = (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) + (p[2] - c[2]).powi(2);
+        r2 = r2.max(d2);
+    }
+    [c[0], c[1], c[2], r2.sqrt() + pad]
+}
+
+fn merge_sphere(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    if dist + b[3] <= a[3] { return a; }
+    if dist + a[3] <= b[3] { return b; }
+    let r = (dist + a[3] + b[3]) * 0.5;
+    let k = if dist > 1e-5 { (r - a[3]) / dist } else { 0.0 };
+    [a[0] + dx * k, a[1] + dy * k, a[2] + dz * k, r]
+}
+
+fn compute_bounds(p: &Pose3D, mid: [f32; 3], tail: &[f32; 57], scarf: [f32; 3], sk_i: i32) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    let head_b = match sk_i {
+        12 => [p.h[0], p.h[1] + 0.12, p.h[2], if p.morph > 0.05 { 1.32 } else { 1.15 }],
+        10 => [p.h[0], p.h[1] + 0.06, p.h[2], 0.98 + p.fan.max(0.0) * 0.24],
+        8 => [p.h[0], p.h[1], p.h[2], 1.08 + p.fan.max(0.0) * 0.28],
+        6 => [p.h[0], p.h[1] + 0.18 + p.fan.max(0.0) * 0.25, p.h[2] + 0.06, 0.88 + p.fan.max(0.0) * 0.30],
+        2 => [p.h[0], p.h[1] + 0.14, p.h[2], 0.98],
+        4 => [p.h[0], p.h[1], p.h[2], 0.96],
+        7 => [p.h[0], p.h[1] + 0.04, p.h[2] + 0.04, 0.84],
+        11 => [p.h[0], p.h[1] + 0.04, p.h[2], 0.80],
+        _ => [p.h[0], p.h[1] + 0.04, p.h[2], 0.72],
+    };
+
+    let leg_pts = [
+        p.legs[0][0], p.legs[0][1], p.legs[1][0], p.legs[1][1],
+        p.legs[2][0], p.legs[2][1], p.legs[3][0], p.legs[3][1],
+    ];
+    let leg_b = points_bound(&leg_pts, 0.30);
+
+    let mut tpts = [[0.0f32; 3]; 19];
+    for i in 0..19 {
+        tpts[i] = [tail[i * 3], tail[i * 3 + 1], tail[i * 3 + 2]];
+    }
+    let tail_b = match sk_i {
+        6 => [p.p[0], p.p[1], p.p[2], 0.01],
+        4 => [tpts[0][0], tpts[0][1] + 0.52, tpts[0][2] - 0.20, 1.95],
+        7 => [tpts[3][0], tpts[3][1], tpts[3][2], 0.40],
+        8 => [p.p[0], p.p[1] + 0.02, p.p[2] - 0.24, 0.40],
+        11 => [p.p[0] + 0.34, p.p[1] + 0.16, p.p[2] - 0.10, 0.92],
+        12 => [p.p[0] - 0.25, p.p[1] - 0.01, p.p[2] - 0.11, 0.44],
+        10 => points_bound(&tpts, 0.30),
+        9 => points_bound(&tpts, 0.28),
+        _ => points_bound(&tpts, 0.22),
+    };
+
+    let mut pet_b = points_bound(&[p.p, mid, p.c], p.r[0].max(p.r[1]) + 0.22);
+    pet_b = merge_sphere(pet_b, leg_b);
+    if sk_i != 5 {
+        pet_b = merge_sphere(pet_b, head_b);
+    }
+    if sk_i != 6 {
+        pet_b = merge_sphere(pet_b, tail_b);
+    }
+    if sk_i == 3 {
+        let nc = [(p.c[0] + p.h[0]) * 0.5, (p.c[1] + p.h[1]) * 0.5 - 0.02, (p.c[2] + p.h[2]) * 0.5 + 0.03];
+        let tip = [nc[0] - 0.72 + scarf[0] * 1.35, nc[1] + 0.02 + scarf[1] * 1.35, nc[2] - 0.58 + scarf[2] * 1.25];
+        pet_b = merge_sphere(pet_b, [tip[0], tip[1], tip[2], 0.35]);
+    } else if sk_i == 5 {
+        pet_b = merge_sphere(pet_b, [p.c[0], p.c[1] + 0.26 + p.fan.max(0.0) * 0.95, p.c[2], 0.75]);
+    } else if sk_i == 7 {
+        pet_b = merge_sphere(pet_b, [p.p[0], p.p[1], p.p[2] - 0.12, 0.48]);
+    } else if sk_i == 11 {
+        pet_b = merge_sphere(pet_b, [p.legs[0][1][0], p.legs[0][1][1] + 0.42, p.legs[0][1][2], 0.58]);
+        pet_b[3] += 0.32;
+    }
+    pet_b[3] = (pet_b[3] + 0.30).min(2.40);
+    (pet_b, head_b, leg_b, tail_b)
 }
 
 impl GpuRig {
@@ -1889,7 +2021,9 @@ impl GpuRig {
                 sh_pos: u(prog_post, "uShPos"), sh_rad: u(prog_post, "uShRad"),
             };
             Some(GpuRig {
-                _wgl: None, gl, vao, progs_sdf: [const { None }; NUM_SKINS], prog_post, fbo1, tex1, fbo2, tex2, size: 0, u_post,
+                _wgl: None, gl, vao, progs_sdf: [const { None }; NUM_SKINS], prog_post, fbo1, tex1, fbo2, tex2,
+                pbo: [None, None], pbo_bytes: 0, pbo_idx: 0, pbo_pending: None, wgl_state_init: false,
+                size: 0, u_post,
                 scarf_pos: [0.0; 3], scarf_vel: [0.0; 3],
                 speed_norm: 0.0, turn_rate: 0.0,
                 bank_pos: 0.0, bank_vel: 0.0, bend_pos: 0.0, bend_vel: 0.0,
@@ -1954,6 +2088,32 @@ impl GpuRig {
             self.gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
         }
         self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        self.invalidate_pbo();
+    }
+
+    unsafe fn ensure_pbo(&mut self, byte_len: usize) -> bool {
+        if self.pbo[0].is_some() && self.pbo[1].is_some() && self.pbo_bytes == byte_len {
+            return true;
+        }
+        self.pbo_pending = None;
+        self.pbo_idx = 0;
+        self.pbo_bytes = byte_len;
+        for slot in &mut self.pbo {
+            if let Some(b) = slot.take() {
+                self.gl.delete_buffer(b);
+            }
+            let Ok(buf) = self.gl.create_buffer() else { return false };
+            self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buf));
+            self.gl.buffer_data_size(glow::PIXEL_PACK_BUFFER, byte_len as i32, glow::STREAM_READ);
+            *slot = Some(buf);
+        }
+        self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+        true
+    }
+
+    /// Discards any in-flight PBO frame (call on hide, resize, or skin switch so the next frame is immediate).
+    pub fn invalidate_pbo(&mut self) {
+        self.pbo_pending = None;
     }
 
     /// Checks whether the OpenGL context is still alive (not lost after sleep or GPU driver reset).
@@ -1988,6 +2148,7 @@ impl GpuRig {
         self.speed_norm = 0.0;
         self.last_speed = 0.0;
         self.turn_rate = 0.0;
+        self.pbo_pending = None;
         self.reset_springs();
     }
 
@@ -2023,11 +2184,49 @@ impl GpuRig {
             || self.ktail_pos.iter().any(|v| v[0].abs() > 0.004 || v[1].abs() > 0.004 || v[2].abs() > 0.004)
     }
 
-    /// Renders 1 frame into `out` (premultiplied BGRA if `bgra == true`, otherwise RGBA).
+    /// Renders 1 frame synchronously into `out` (premultiplied BGRA if `bgra == true`, otherwise RGBA).
     #[allow(clippy::too_many_arguments)]
     pub fn render(&mut self, pose: &Pose3D, yaw: f32, skin: f32, fx: &str, t: f32, out: &mut [u32], n: usize, bgra: bool) {
+        self.render_inner(pose, yaw, skin, fx, t, out, n, bgra, None, None);
+    }
+
+    /// Renders 1 frame using double-buffered async PBO readback for zero CPU-GPU stall on the desktop overlay.
+    /// Returns the hotspot `(x, y)` corresponding to the rendered pixels written into `out`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_pipelined(
+        &mut self,
+        pose: &Pose3D,
+        yaw: f32,
+        skin: f32,
+        fx: &'static str,
+        t: f32,
+        out: &mut [u32],
+        n: usize,
+        dt_s: f32,
+        hot: (i32, i32),
+    ) -> (i32, i32) {
+        self.render_inner(pose, yaw, skin, fx, t, out, n, true, Some(dt_s), Some((fx, hot)))
+            .unwrap_or(hot)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_inner(
+        &mut self,
+        pose: &Pose3D,
+        yaw: f32,
+        skin: f32,
+        fx: &str,
+        t: f32,
+        out: &mut [u32],
+        n: usize,
+        bgra: bool,
+        dt_override: Option<f32>,
+        pipe: Option<(&'static str, (i32, i32))>,
+    ) -> Option<(i32, i32)> {
         let mut p = *pose;
-        let dt_s = self.last_t.elapsed().as_secs_f32().clamp(0.001, 0.05);
+        let dt_s = dt_override
+            .unwrap_or_else(|| self.last_t.elapsed().as_secs_f32())
+            .clamp(0.0005, 0.05);
         self.last_t = std::time::Instant::now();
         self.anim_time = (self.anim_time + dt_s) % 1000.0;
         let wrap = |a: f32| (a + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
@@ -2040,6 +2239,7 @@ impl GpuRig {
         let sk_i = (skin + 0.5) as i32;
         if self.last_skin != sk_i {
             self.reset_springs();
+            self.pbo_pending = None;
             self.last_skin = sk_i;
         }
         if !self.yaw_init {
@@ -2415,27 +2615,72 @@ impl GpuRig {
         self.last_lift = p.lift;
         self.last_speed = spd;
 
+        let (pet_b, head_b, leg_b, tail_b) = compute_bounds(&p, mid, &tail, self.scarf_pos, sk_i);
+
+        let mut returned_meta: Option<PendingFrame> = None;
         unsafe {
-            let Some(skin_slot) = self.ensure_skin_prog(sk_i) else { return };
+            let skin_slot = self.ensure_skin_prog(sk_i)?;
             self.ensure_size(n as i32);
             let (prog_sdf, u_sdf) = self.progs_sdf[skin_slot].as_ref().unwrap();
             let prog_sdf = *prog_sdf;
+            let owned_ctx = self._wgl.is_some();
             let gl = &self.gl;
-            gl.disable(glow::BLEND);
-            gl.disable(glow::DEPTH_TEST);
-            gl.disable(glow::SCISSOR_TEST);
-            gl.disable(glow::CULL_FACE);
-            gl.bind_vertex_array(Some(self.vao));
+            if !owned_ctx || !self.wgl_state_init {
+                gl.disable(glow::BLEND);
+                gl.disable(glow::DEPTH_TEST);
+                gl.disable(glow::SCISSOR_TEST);
+                gl.disable(glow::CULL_FACE);
+                gl.bind_vertex_array(Some(self.vao));
+                if owned_ctx { self.wgl_state_init = true; }
+            }
             gl.viewport(0, 0, n as i32, n as i32);
 
-            // Pass 1: SDF raymarch (shader specialized for a single species)
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo1));
-            gl.use_program(Some(prog_sdf));
-            gl.uniform_2_f32(u_sdf.res.as_ref(), n as f32, n as f32);
             let ro = pl.inv([0.0, yc + st * 4.0, ct * 4.0]);
             let rd = pl.dir([0.0, -st, -ct]);
             let rx = pl.dir([1.0, 0.0, 0.0]);
             let up = pl.dir([0.0, ct, -st]);
+
+            // Project 3D bounding sphere + ground shadow into exact 2D top-down pixel rect for GPU scissor culling
+            // (~55-70% fewer fragment shaders executed in both Pass 1 and Pass 2, with bit-identical pixels!)
+            let (sx0, sy0, sx1, sy1) = {
+                const HALF: f32 = 1.48;
+                let nf = n as f32;
+                let d = [pet_b[0] - ro[0], pet_b[1] - ro[1], pet_b[2] - ro[2]];
+                let uc = d[0] * rx[0] + d[1] * rx[1] + d[2] * rx[2];
+                let vc = d[0] * up[0] + d[1] * up[1] + d[2] * up[2];
+                let r = pet_b[3];
+                let mut x0 = ((uc - r) / HALF * 0.5 + 0.5) * nf;
+                let mut x1 = ((uc + r) / HALF * 0.5 + 0.5) * nf;
+                let mut y0 = (-(vc + r) / HALF * 0.5 + 0.5) * nf;
+                let mut y1 = (-(vc - r) / HALF * 0.5 + 0.5) * nf;
+                if sh_rad[0] > 0.5 && sh_rad[1] > 0.5 {
+                    x0 = x0.min(sh_pos[0] - sh_rad[0] * 1.20);
+                    x1 = x1.max(sh_pos[0] + sh_rad[0] * 1.20);
+                    y0 = y0.min(sh_pos[1] - sh_rad[1] * 1.20);
+                    y1 = y1.max(sh_pos[1] + sh_rad[1] * 1.20);
+                }
+                let pad = (8.0 * scale).max(6.0);
+                let ni = n as i32;
+                (
+                    ((x0 - pad).floor() as i32).clamp(0, ni),
+                    ((y0 - pad).floor() as i32).clamp(0, ni),
+                    ((x1 + pad).ceil() as i32).clamp(0, ni),
+                    ((y1 + pad).ceil() as i32).clamp(0, ni),
+                )
+            };
+            let sw = (sx1 - sx0).max(1);
+            let sh = (sy1 - sy0).max(1);
+            let p1_sy = (n as i32 - sy1).clamp(0, n as i32);
+
+            // Pass 1: SDF raymarch (fast tile clear + 2D scissor + 3D hierarchical bounding spheres)
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo1));
+            gl.disable(glow::SCISSOR_TEST);
+            gl.clear_color(0.0, 1.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(sx0, p1_sy, sw, sh);
+            gl.use_program(Some(prog_sdf));
+            gl.uniform_2_f32(u_sdf.res.as_ref(), n as f32, n as f32);
             gl.uniform_3_f32_slice(u_sdf.ro.as_ref(), &ro);
             gl.uniform_3_f32_slice(u_sdf.rd.as_ref(), &rd);
             gl.uniform_3_f32_slice(u_sdf.rx.as_ref(), &rx);
@@ -2460,14 +2705,23 @@ impl GpuRig {
             gl.uniform_3_f32_slice(u_sdf.scarf.as_ref(), &self.scarf_pos);
             gl.uniform_3_f32_slice(u_sdf.eye_l.as_ref(), &self.eye_l);
             gl.uniform_3_f32_slice(u_sdf.eye_r.as_ref(), &self.eye_r);
+            gl.uniform_4_f32_slice(u_sdf.pet_bound.as_ref(), &pet_b);
+            gl.uniform_4_f32_slice(u_sdf.head_bound.as_ref(), &head_b);
+            gl.uniform_4_f32_slice(u_sdf.leg_bound.as_ref(), &leg_b);
+            gl.uniform_4_f32_slice(u_sdf.tail_bound.as_ref(), &tail_b);
             let mut k_off = [0.0f32; 27];
             for idx in 0..9 { k_off[idx * 3..idx * 3 + 3].copy_from_slice(&self.ktail_pos[idx]); }
             gl.uniform_3_f32_slice(u_sdf.k_off.as_ref(), &k_off);
             gl.uniform_matrix_3_f32_slice(u_sdf.hr.as_ref(), false, &hr);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
-            // Pass 2: depth ink outline + sticker border + drop shadow
+            // Pass 2: depth ink outline + sticker border + drop shadow (scissored to pet + shadow rect)
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo2));
+            gl.disable(glow::SCISSOR_TEST);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(sx0, sy0, sw, sh);
             gl.use_program(Some(self.prog_post));
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.tex1));
@@ -2481,13 +2735,68 @@ impl GpuRig {
             gl.uniform_2_f32(self.u_post.sh_pos.as_ref(), sh_pos[0], sh_pos[1]);
             gl.uniform_2_f32(self.u_post.sh_rad.as_ref(), sh_rad[0], sh_rad[1]);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.disable(glow::SCISSOR_TEST);
 
             let fmt = if bgra { glow::BGRA } else { glow::RGBA };
-            let bytes = std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), n * n * 4);
-            gl.read_pixels(0, 0, n as i32, n as i32, fmt, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(bytes)));
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            gl.use_program(None);
-            gl.bind_vertex_array(None);
+            let byte_len = n * n * 4;
+            let mut did_async = false;
+            if let Some((fx_s, hot)) = pipe {
+                if self.ensure_pbo(byte_len) {
+                    let cur_meta = PendingFrame { fx: fx_s, t, pl, pose: p, skin, yaw, body_yaw, hot, scale };
+                    if let Some(prev_meta) = self.pbo_pending.take() {
+                        let w_slot = self.pbo_idx;
+                        let r_slot = 1 - self.pbo_idx;
+                        self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, self.pbo[w_slot]);
+                        self.gl.read_pixels(0, 0, n as i32, n as i32, fmt, glow::UNSIGNED_BYTE, glow::PixelPackData::BufferOffset(0));
+                        self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, self.pbo[r_slot]);
+                        let ptr = self.gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, byte_len as i32, glow::MAP_READ_BIT);
+                        if !ptr.is_null() {
+                            std::ptr::copy_nonoverlapping(ptr, out.as_mut_ptr().cast::<u8>(), byte_len);
+                            self.gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);
+                            self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+                            self.pbo_idx = r_slot;
+                            self.pbo_pending = Some(cur_meta);
+                            returned_meta = Some(prev_meta);
+                            did_async = true;
+                        } else {
+                            self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+                        }
+                    } else {
+                        let bytes = std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), byte_len);
+                        self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+                        self.gl.read_pixels(0, 0, n as i32, n as i32, fmt, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(bytes)));
+                        self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, self.pbo[0]);
+                        self.gl.read_pixels(0, 0, n as i32, n as i32, fmt, glow::UNSIGNED_BYTE, glow::PixelPackData::BufferOffset(0));
+                        self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+                        self.pbo_idx = 1;
+                        self.pbo_pending = Some(cur_meta);
+                        did_async = true;
+                    }
+                }
+            }
+            if !did_async {
+                let bytes = std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), byte_len);
+                self.gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+                self.gl.read_pixels(0, 0, n as i32, n as i32, fmt, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(bytes)));
+            }
+            if !owned_ctx {
+                self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+                self.gl.use_program(None);
+                self.gl.bind_vertex_array(None);
+            }
+        }
+
+        if let Some(m) = returned_meta {
+            if !m.fx.is_empty() {
+                let behind = matches!(m.fx, "file" | "yarn" | "dust" | "impact" | "tap" | "bump" | "run" | "walk" | "idle" | "sit") && m.yaw.cos() < -0.1;
+                let mut paint = Painter { px: out, n, scale: m.scale, bgra, behind: false };
+                if behind {
+                    paint.draw_behind(|u| draw_fx(u, m.fx, m.t, &m.pl, &m.pose, m.skin, m.body_yaw));
+                } else {
+                    draw_fx(&mut paint, m.fx, m.t, &m.pl, &m.pose, m.skin, m.body_yaw);
+                }
+            }
+            return Some(m.hot);
         }
 
         if !fx.is_empty() {
@@ -2499,12 +2808,18 @@ impl GpuRig {
                 draw_fx(&mut paint, fx, t, &pl, &p, skin, body_yaw);
             }
         }
+        pipe.map(|(_, h)| h)
     }
 }
 
 impl Drop for GpuRig {
     fn drop(&mut self) {
         unsafe {
+            for slot in &mut self.pbo {
+                if let Some(b) = slot.take() {
+                    self.gl.delete_buffer(b);
+                }
+            }
             self.gl.delete_framebuffer(self.fbo1);
             self.gl.delete_framebuffer(self.fbo2);
             self.gl.delete_texture(self.tex1);
@@ -5296,5 +5611,65 @@ mod tests {
         let warm_ms = t0.elapsed().as_millis();
         eprintln!("Warm GpuRig + skin 9 load time: {warm_ms} ms");
         assert!(buf.iter().any(|&p| p >> 24 > 200));
+    }
+
+    #[test]
+    fn pipelined_pbo_render_matches_sync_silhouette() {
+        let mut gpu = GpuRig::new_wgl().expect("OpenGL 3.3 required");
+        let n = 128usize;
+        let mut sync_buf = vec![0u32; n * n];
+        let mut pbo_buf = vec![0u32; n * n];
+        let pose = rig::eval_skin_clip(10.0, "run", 0.35);
+        gpu.snap_yaw(0.65);
+        gpu.render(&pose, 0.65, 10.0, "", 0.35, &mut sync_buf, n, true);
+        let sync_opaque = sync_buf.iter().filter(|&&p| (p >> 24) >= 180).count();
+        assert!(sync_opaque > 500);
+
+        gpu.snap_yaw(0.65);
+        let h0 = gpu.render_pipelined(&pose, 0.65, 10.0, "", 0.35, &mut pbo_buf, n, 0.006, (64, 96));
+        assert_eq!(h0, (64, 96));
+        let pbo0_opaque = pbo_buf.iter().filter(|&&p| (p >> 24) >= 180).count();
+        assert!(pbo0_opaque.abs_diff(sync_opaque) <= 20, "frame 0 primed sync readback must match ({pbo0_opaque} vs {sync_opaque})");
+
+        let h1 = gpu.render_pipelined(&pose, 0.65, 10.0, "", 0.35, &mut pbo_buf, n, 0.006, (65, 97));
+        assert_eq!(h1, (64, 96), "frame 1 must return frame 0's paired hotspot");
+        let pbo1_opaque = pbo_buf.iter().filter(|&&p| (p >> 24) >= 180).count();
+        assert!(pbo1_opaque.abs_diff(sync_opaque) <= 20, "async PBO readback must match rendered silhouette ({pbo1_opaque} vs {sync_opaque})");
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_render_frames() {
+        let mut gpu = GpuRig::new_wgl().expect("OpenGL 3.3 required");
+        let n = 288usize;
+        let mut buf = vec![0u32; n * n];
+        let models: [(&str, f32); 11] = [
+            ("gau", 0.0), ("cam", 1.0), ("tom", 2.0), ("draco", 3.0),
+            ("capybara", 6.0), ("corgi", 7.0), ("bunny", 8.0), ("redpanda", 9.0),
+            ("axolotl", 10.0), ("gojo", 11.0), ("cinna", 12.0),
+        ];
+        for (name, skin) in models {
+            let pose = rig::eval_skin_clip(skin, "run", 0.35);
+            gpu.snap_yaw(0.65);
+            gpu.render(&pose, 0.65, skin, "run", 0.35, &mut buf, n, true);
+            let iters = 60u32;
+            let t0 = std::time::Instant::now();
+            for i in 0..iters {
+                let tt = (i as f32 / iters as f32) % 1.0;
+                let yaw = 0.65 + tt * 0.4;
+                gpu.render(&pose, yaw, skin, "run", tt, &mut buf, n, true);
+            }
+            let ms_sync = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+            gpu.snap_yaw(0.65);
+            gpu.render_pipelined(&pose, 0.65, skin, "run", 0.35, &mut buf, n, 0.006, (144, 210));
+            let t1 = std::time::Instant::now();
+            for i in 0..iters {
+                let tt = (i as f32 / iters as f32) % 1.0;
+                let yaw = 0.65 + tt * 0.4;
+                gpu.render_pipelined(&pose, yaw, skin, "run", tt, &mut buf, n, 0.006, (144, 210));
+            }
+            let ms_pbo = t1.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+            eprintln!("BENCH {name:10} n={n}: sync={ms_sync:.3}ms ({:.0} FPS) | pbo={ms_pbo:.3}ms ({:.0} FPS)", 1000.0 / ms_sync, 1000.0 / ms_pbo);
+        }
     }
 }

@@ -242,17 +242,55 @@ impl Frame {
     /// Draws into a cleared `out` buffer of width `n`.
     pub fn draw(&self, out: &mut [u32], n: usize) { self.draw_at(out, n, 0, 0); }
 
-    /// Draws into `out` (row width `stride`) at offset `(ox, oy)`.
+    /// Draws into `out` (row width `stride`) at offset `(ox, oy)` using fast row-span fills.
     pub fn draw_at(&self, out: &mut [u32], stride: usize, ox: usize, oy: usize) {
-        let (w, mut at, mut i) = (self.w as usize, 0, 0);
+        let w = self.w as usize;
+        if w == 0 || stride == 0 || self.data.is_empty() { return; }
+        let (mut at, mut i) = (0usize, 0usize);
+        let base_x = ox + self.x as usize;
+        let base_y = oy + self.y as usize;
         while i < self.data.len() {
-            let (len, raw) = ((self.data[i] >> 1) as usize, self.data[i] & 1 == 1);
-            for j in 0..len {
-                let p = at + j;
-                out[(oy + self.y as usize + p / w) * stride + ox + self.x as usize + p % w] = self.data[if raw { i + 1 + j } else { i + 1 }];
+            let hdr = self.data[i];
+            let (len, raw) = ((hdr >> 1) as usize, hdr & 1 == 1);
+            if raw {
+                if i + 1 + len > self.data.len() { break; }
+                let src = &self.data[i + 1..i + 1 + len];
+                let mut rem = len;
+                let mut src_off = 0;
+                while rem > 0 {
+                    let row = base_y + at / w;
+                    let col = at % w;
+                    let take = rem.min(w - col);
+                    let dst = row * stride + base_x + col;
+                    if dst + take <= out.len() {
+                        out[dst..dst + take].copy_from_slice(&src[src_off..src_off + take]);
+                    }
+                    at += take;
+                    src_off += take;
+                    rem -= take;
+                }
+                i += len + 1;
+            } else {
+                if i + 1 >= self.data.len() { break; }
+                let val = self.data[i + 1];
+                if val != 0 {
+                    let mut rem = len;
+                    while rem > 0 {
+                        let row = base_y + at / w;
+                        let col = at % w;
+                        let take = rem.min(w - col);
+                        let dst = row * stride + base_x + col;
+                        if dst + take <= out.len() {
+                            out[dst..dst + take].fill(val);
+                        }
+                        at += take;
+                        rem -= take;
+                    }
+                } else {
+                    at += len;
+                }
+                i += 2;
             }
-            at += len;
-            i += if raw { len + 1 } else { 2 };
         }
     }
 }
@@ -280,7 +318,8 @@ pub fn import(name: &str, bytes: &[u8], models: &Path) -> Result<String, String>
         let mut p = if bytes.starts_with(b"PK") { unzip(bytes, &tmp)? } else { from_image(&stem, bytes, &tmp)? };
         p.id = [&p.id, &p.name, &stem].iter().map(|s| slug(s)).find(|s| !s.is_empty()).unwrap_or("model".into());
         if is_builtin(&p.id) { p.id = format!("{}-2", p.id); }
-        fs::write(tmp.join("pack.json"), serde_json::to_vec_pretty(&p).unwrap()).map_err(io)?;
+        let pack_json = serde_json::to_vec_pretty(&p).map_err(|e| format!("Could not encode pack.json: {e}"))?;
+        fs::write(tmp.join("pack.json"), pack_json).map_err(io)?;
         if p.gpu_skin_id().is_none() {
             for c in p.clips.keys() { p.frames(&tmp, c, 16)?; } // dry-run decode all clips
         }
@@ -341,15 +380,15 @@ fn from_image(stem: &str, bytes: &[u8], to: &Path) -> Result<Pack, String> {
     let (w, h) = imgs[0].dimensions();
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
     for i in &imgs { for (x, y, p) in i.enumerate_pixels() { if p[3] > 8 { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x + 1); y1 = y1.max(y + 1); } } }
-    if x1 == 0 { return Err("Image is completely transparent with nothing to display".into()); }
+    if x1 <= x0 || y1 <= y0 { return Err("Image is completely transparent with nothing to display".into()); }
     const F: u32 = 320;
     let k = (240. / (y1 - y0) as f32).min(300. / (x1 - x0) as f32);
-    let (tw, th) = ((((x1 - x0) as f32 * k) as u32).max(1), (((y1 - y0) as f32 * k) as u32).max(1));
+    let (tw, th) = ((((x1 - x0) as f32 * k) as u32).clamp(1, F), (((y1 - y0) as f32 * k) as u32).clamp(1, 262));
     let mut sheet = RgbaImage::new(F * imgs.len() as u32, F);
     for (i, im) in imgs.iter().enumerate() {
         let part = image::imageops::crop_imm(im, x0, y0, x1 - x0, y1 - y0).to_image();
         let small = image::imageops::resize(&part, tw, th, image::imageops::FilterType::Triangle);
-        image::imageops::replace(&mut sheet, &small, (i as u32 * F + (F - tw) / 2) as i64, (262 - th) as i64);
+        image::imageops::replace(&mut sheet, &small, (i as u32 * F + (F - tw) / 2) as i64, 262i64 - th as i64);
     }
     sheet.save(to.join("idle.png")).map_err(broken)?;
     image::imageops::crop_imm(&sheet, 0, 0, F, F).to_image().save(to.join("icon.png")).map_err(broken)?;

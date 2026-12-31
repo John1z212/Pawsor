@@ -1,5 +1,5 @@
 //! Sound effects playback and system volume watcher.
-use std::{sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::Sender, Arc}, time::Duration};
+use std::{sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::Sender, Arc}, time::{Duration, Instant}};
 use windows::{core::PCWSTR, Win32::{Foundation::{LPARAM, WPARAM}, Media::Audio::{*, Endpoints::IAudioEndpointVolume}, System::Com::*, UI::WindowsAndMessaging::{PostThreadMessageW, WM_NULL}}};
 
 /// Scales the volume of 16-bit PCM WAV data; other formats are left unchanged.
@@ -17,7 +17,9 @@ pub fn scaled(mut wav: Vec<u8>, volume: u32) -> Vec<u8> {
             },
             _ => {}
         }
-        i = end + (len & 1);
+        let next = end.saturating_add(len & 1);
+        if next <= i { break; }
+        i = next;
     }
     wav
 }
@@ -25,27 +27,64 @@ pub fn scaled(mut wav: Vec<u8>, volume: u32) -> Vec<u8> {
 /// `wav` must remain alive until playback finishes.
 pub fn play(wav: &'static [u8]) { unsafe { let _ = PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); } }
 
-/// Notifies whenever the system volume changes; sleeps while the app is disabled to save CPU.
-pub fn watch_volume<M: Send + 'static>(tx: Sender<M>, active: Arc<AtomicBool>, thread: u32, msg: fn() -> M) {
-    std::thread::spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+/// Notifies whenever the system volume changes; reuses a single COM device enumerator and only
+/// re-activates the audio endpoint when the default device actually changes (~0% CPU/battery).
+pub fn watch_volume<M: Send + 'static>(tx: Sender<M>, active: Arc<AtomicBool>, stop: Arc<AtomicBool>, thread: u32, msg: fn() -> M) {
+    let _ = std::thread::Builder::new().name("vol-watch".into()).spawn(move || unsafe {
+        let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let read = |v: &IAudioEndpointVolume| Some((v.GetMasterVolumeLevelScalar().ok()?, v.GetMute().ok()?.as_bool()));
-        loop {
-            if !active.load(Relaxed) { std::thread::sleep(Duration::from_millis(400)); continue; }
-            let vol = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .and_then(|e| e.GetDefaultAudioEndpoint(eRender, eConsole)).and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None));
-            let mut last = vol.as_ref().ok().and_then(read);
-            for _ in 0..40 { // re-query the default audio endpoint every 6 seconds in case headphones are plugged in
-                std::thread::sleep(Duration::from_millis(150));
-                if !active.load(Relaxed) { break; }
-                let new = vol.as_ref().ok().and_then(read);
-                if new.is_some() && new != last {
-                    last = new;
-                    if tx.send(msg()).is_err() { return; }
-                    let _ = PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0));
+        let enumerator = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).ok();
+        let mut cur_id: Option<String> = None;
+        let mut vol: Option<IAudioEndpointVolume> = None;
+        let mut last: Option<(f32, bool)> = None;
+        let mut last_dev_check = Instant::now() - Duration::from_secs(60);
+
+        while !stop.load(Relaxed) {
+            if !active.load(Relaxed) {
+                vol = None;
+                cur_id = None;
+                last = None;
+                std::thread::sleep(Duration::from_millis(800));
+                continue;
+            }
+            if vol.is_none() || last_dev_check.elapsed() >= Duration::from_secs(15) {
+                last_dev_check = Instant::now();
+                if let Some(en) = &enumerator {
+                    if let Ok(dev) = en.GetDefaultAudioEndpoint(eRender, eConsole) {
+                        let id = dev.GetId().ok().and_then(|p| {
+                            let s = p.to_string().ok();
+                            CoTaskMemFree(Some(p.0.cast()));
+                            s
+                        });
+                        if vol.is_none() || id != cur_id {
+                            cur_id = id;
+                            vol = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok();
+                            last = vol.as_ref().and_then(read);
+                        }
+                    } else {
+                        vol = None;
+                        cur_id = None;
+                    }
                 }
             }
+            std::thread::sleep(Duration::from_millis(250));
+            if stop.load(Relaxed) || !active.load(Relaxed) { continue; }
+            let new = vol.as_ref().and_then(read);
+            if new.is_none() {
+                // Endpoint disconnected (e.g. USB headset unplugged); re-acquire on next tick
+                vol = None;
+                cur_id = None;
+                continue;
+            }
+            if new != last {
+                last = new;
+                if tx.send(msg()).is_err() { break; }
+                let _ = PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0));
+            }
         }
+        drop(vol);
+        drop(enumerator);
+        if com_ok { CoUninitialize(); }
     });
 }
 

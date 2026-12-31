@@ -3481,6 +3481,7 @@ pub fn app3(m: Mat3, v: [f32; 3]) -> [f32; 3] {
 }
 pub fn trans3(m: Mat3) -> Mat3 { [[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]] }
 
+#[derive(Clone, Copy)]
 pub struct Placement {
     pub root: Mat3,
     pub piv: f32,

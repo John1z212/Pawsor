@@ -25,6 +25,10 @@ pub fn make(px: &[u32], n: i32, hot: (i32, i32)) -> Option<HCURSOR> {
             *(bits as *mut u32).add(i) = u32::from_le_bytes([un(b), un(g), un(r), a]);
         }
         let mask = CreateBitmap(n, n, 1, 1, Some(vec![0xffu8; ((n + 15) / 16 * 2 * n) as usize].as_ptr().cast()));
+        if mask.is_invalid() {
+            let _ = DeleteObject(color.into());
+            return None;
+        }
         let c = CreateIconIndirect(&ICONINFO { fIcon: false.into(), xHotspot: hot.0 as u32, yHotspot: hot.1 as u32, hbmMask: mask, hbmColor: color });
         let _ = DeleteObject(mask.into());
         let _ = DeleteObject(color.into());
@@ -37,14 +41,18 @@ pub fn arrow_hotspot() -> Option<(i32, i32)> {
     unsafe {
         let mut i = ICONINFO::default();
         GetIconInfo(LoadCursorW(None, IDC_ARROW).ok()?.into(), &mut i).ok()?;
-        let _ = DeleteObject(i.hbmMask.into());
-        let _ = DeleteObject(i.hbmColor.into());
+        if !i.hbmMask.is_invalid() { let _ = DeleteObject(i.hbmMask.into()); }
+        if !i.hbmColor.is_invalid() { let _ = DeleteObject(i.hbmColor.into()); }
         Some((i.xHotspot as i32, i.yHotspot as i32))
     }
 }
 
 /// Watchdog process: restores the original system cursor no matter how Pawsor exits.
 pub fn watchdog(pid: u32) {
-    unsafe { if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(h, INFINITE); let _ = CloseHandle(h); } }
+    unsafe {
+        // Trim physical working set while waiting idle so the watchdog uses minimal RAM
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(h, INFINITE); let _ = CloseHandle(h); }
+    }
     restore();
 }

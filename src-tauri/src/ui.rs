@@ -135,6 +135,7 @@ struct AppUi {
     icons: HashMap<String, Option<TextureHandle>>,
     icon_rx: Option<std::sync::mpsc::Receiver<Vec<(String, ColorImage)>>>,
     self_hwnd: HWND,
+    vis_cache: (Instant, bool),
     confirm_del: Option<(String, Instant)>,
     error: Option<String>,
     last_mtime: Option<SystemTime>,
@@ -201,7 +202,7 @@ impl AppUi {
             clip: "idle".into(), clip_from: Instant::now(), gpu, blender: PoseBlender::new(),
             rt_buf: vec![0u32; 256 * 256], last_frame: Instant::now(),
             sheet_key: (String::new(), String::new()), sheet_img: None, frame_key: (String::new(), String::new(), 0, u32::MAX, String::new(), 0, 0),
-            preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), icon_rx: Some(irx), self_hwnd: HWND::default(), confirm_del: None, error: None,
+            preview_tex: None, ptr_cache, ptr_ver: 1, ptr_tex: None, ptr_tex_ver: 0, icons: HashMap::new(), icon_rx: Some(irx), self_hwnd: HWND::default(), vis_cache: (Instant::now() - Duration::from_secs(1), true), confirm_del: None, error: None,
             last_mtime, last_poll: Instant::now(), last_preview: Instant::now() - Duration::from_secs(1), sfx_buf: None,
             upd_state: if check_now { UpdateState::Checking } else { UpdateState::Idle }, upd_rx: Some(rx), dl_rx: None, upd_auto: !check_now,
         }
@@ -288,7 +289,7 @@ impl AppUi {
     }
 
     fn poll_external(&mut self) {
-        if self.last_poll.elapsed() < Duration::from_millis(200) { return; }
+        if self.last_poll.elapsed() < Duration::from_millis(500) { return; }
         self.last_poll = Instant::now();
         let mtime = fs::metadata(self.dir.join("settings.json")).and_then(|m| m.modified()).ok();
         if mtime != self.last_mtime {
@@ -424,30 +425,35 @@ impl AppUi {
     fn update_preview(&mut self, ctx: &egui::Context) -> Duration {
         let dt = self.last_frame.elapsed().as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = Instant::now();
-        let m = self.current_model().clone();
-        if !m.clips.contains_key(&self.clip) { self.clip = "idle".into(); self.clip_from = Instant::now(); }
-        let c = &m.clips[&self.clip];
+        let (gpu_skin, frame_px, anchor, reach, has_clip, clip_looped, clip_ms) = {
+            let m = self.current_model();
+            let has = m.clips.contains_key(&self.clip);
+            let c = if has { &m.clips[&self.clip] } else { &m.clips["idle"] };
+            (m.gpu_skin_id(), m.frame, m.anchor, m.reach, has, c.looped, c.ms)
+        };
+        if !has_clip { self.clip = "idle".into(); self.clip_from = Instant::now(); }
         let age = self.clip_from.elapsed().as_millis() as u64;
-        if self.clip != "idle" && age > if c.looped { c.ms.max(3000) } else { c.ms + 200 } {
+        if self.clip != "idle" && age > if clip_looped { clip_ms.max(3000) } else { clip_ms + 200 } {
             self.clip = "idle".into();
             self.clip_from = Instant::now();
         }
         // Real-time GPU rendering path for 3D models (built-in + imported packs with `gpu_skin`)
-        if let Some(skin) = m.gpu_skin_id() {
+        if let Some(skin) = gpu_skin {
             if let Some(gpu) = &mut self.gpu {
-                let target_iv = Duration::from_millis(33);
+                let target = self.dir_idx as f32 * std::f32::consts::FRAC_PI_4;
+                let diff = (target - self.preview_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                let animating = self.clip != "idle" || diff.abs() >= 0.003 || gpu.is_settling();
+                let target_iv = Duration::from_millis(if animating { 16 } else { 25 });
                 if self.preview_tex.is_some() && self.last_preview.elapsed() < target_iv {
                     // Use idle gaps between preview frames to warm up one cached shader binary (~1ms) for instant model switching
                     let _ = gpu.warmup_next_cached();
-                    return target_iv.saturating_sub(self.last_preview.elapsed()).max(Duration::from_millis(8));
+                    return target_iv.saturating_sub(self.last_preview.elapsed()).max(Duration::from_millis(4));
                 }
                 self.last_preview = Instant::now();
-                let target = self.dir_idx as f32 * std::f32::consts::FRAC_PI_4;
-                let diff = (target - self.preview_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 if diff.abs() < 0.003 { self.preview_yaw = target; } else { self.preview_yaw += diff * (1.0 - (-dt / 0.075).exp()); }
                 let clip_name = rig::ALL_CLIPS.into_iter().find(|&c| c == self.clip).unwrap_or("idle");
                 let sp = rig::clip_spec(clip_name);
-                let age = self.clip_from.elapsed().as_millis() as f32;
+                let age = self.clip_from.elapsed().as_secs_f32() * 1000.0;
                 let t = if sp.looped { (age % sp.ms as f32) / sp.ms as f32 } else { (age / sp.ms as f32).min(1.0) };
                 let (pose3d, _) = self.blender.step_for(skin, clip_name, t, dt);
                 let n = 256usize;
@@ -459,9 +465,9 @@ impl AppUi {
                 }
                 let eff_ptr = if self.settings.pointer == "custom" && !self.ptr_cache.has() { "cat" } else { self.settings.pointer.as_str() };
                 if eff_ptr != "off" {
-                    let k = n as f32 / m.frame as f32;
-                    let cx = (m.anchor[0] as f32 + m.reach[0] * self.preview_yaw.sin()) * k;
-                    let cy = (m.anchor[1] as f32 + m.reach[1] * self.preview_yaw.cos()) * k;
+                    let k = n as f32 / frame_px as f32;
+                    let cx = (anchor[0] as f32 + reach[0] * self.preview_yaw.sin()) * k;
+                    let cy = (anchor[1] as f32 + reach[1] * self.preview_yaw.cos()) * k;
                     let pk = (1.15 * self.settings.pointer_size as f32 / 100.0).min(1.50);
                     let custom_sp = if eff_ptr == "custom" { self.ptr_cache.scaled(pk, false) } else { None };
                     crate::rig_gl::draw_pointer(&mut self.rt_buf, n, cx, cy, pk, eff_ptr, custom_sp, false);
@@ -475,6 +481,7 @@ impl AppUi {
                 return target_iv;
             }
         }
+        let m = self.current_model().clone();
         let c = &m.clips[&self.clip];
         let skey = (m.id.clone(), c.sheet.clone());
         if self.sheet_key != skey {
@@ -541,8 +548,21 @@ impl eframe::App for AppUi {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_external();
         self.poll_icons(ctx);
-        // Pause GPU preview rendering when the window is minimized or completely occluded (~0% CPU/GPU)
-        if !settings_window_visible(ctx, &mut self.self_hwnd) {
+        // Pause GPU preview rendering when the window is minimized or completely occluded (~0% CPU/GPU);
+        // cache occlusion check for 250ms to avoid calling WindowFromPoint 5x per frame when unfocused
+        let visible = if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            false
+        } else if ctx.input(|i| i.viewport().focused.unwrap_or(false)) {
+            self.vis_cache = (Instant::now(), true);
+            true
+        } else if self.vis_cache.0.elapsed() >= Duration::from_millis(250) {
+            let v = settings_window_visible(ctx, &mut self.self_hwnd);
+            self.vis_cache = (Instant::now(), v);
+            v
+        } else {
+            self.vis_cache.1
+        };
+        if !visible {
             ctx.request_repaint_after(Duration::from_millis(500));
             return;
         }

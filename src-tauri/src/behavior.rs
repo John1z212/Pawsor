@@ -64,14 +64,14 @@ impl Brain {
                 if b == Btn::Right { self.right_down = Some((now, pos)); }
                 if self.busy_with(&["rage", "dizzy"]) { return None; }
                 self.downs.push_back(now);
-                while self.downs.front().is_some_and(|t| now - t > 1600) { self.downs.pop_front(); }
+                while self.downs.front().is_some_and(|&t| now.saturating_sub(t) > 1600) { self.downs.pop_front(); }
                 if self.downs.len() >= 7 { self.downs.clear(); self.last_down = None; self.start("rage", now); return Some("rage"); }
                 if chord {
                     self.last_down = None;
                     self.start("both", now);
                     return None;
                 }
-                let twice = self.last_down.is_some_and(|(t, lb, p)| lb == b && now - t < 400 && dist(p, pos) < 8.);
+                let twice = self.last_down.is_some_and(|(t, lb, p)| lb == b && now.saturating_sub(t) < 400 && dist(p, pos) < 8.);
                 self.last_down = if twice { None } else { Some((now, b, pos)) };
                 match b {
                     Btn::Left => self.start(if twice { "double" } else { "left" }, now),
@@ -102,9 +102,9 @@ impl Brain {
                 self.start("meow", now); return Some("meow");
             }
             Ev::Push(dx, dy) => {
-                if now - self.push.0 > 300 { self.push.1 = 0; }
-                self.push = (now, self.push.1 + dx.abs() + dy.abs());
-                if self.push.1 > 260 && self.bumped.is_none_or(|t| now - t > 2500) && self.act.is_none() && !self.dragging {
+                if now.saturating_sub(self.push.0) > 300 { self.push.1 = 0; }
+                self.push = (now, self.push.1.saturating_add(dx.saturating_abs()).saturating_add(dy.saturating_abs()));
+                if self.push.1 > 260 && self.bumped.is_none_or(|t| now.saturating_sub(t) > 2500) && self.act.is_none() && !self.dragging {
                     self.want = dir_of(dx as f32, dy as f32); self.dir = self.want; self.want_yaw = (dx as f32).atan2(dy as f32);
                     self.bumped = Some(now); self.push.1 = 0; self.active = now; self.start("bump", now);
                 }
@@ -117,15 +117,15 @@ impl Brain {
         let mut sound = None;
         let was_asleep = self.asleep();
         self.motion(now, s.pos, &mut sound);
-        let moving = self.moved > 0 && now - self.moved < STILL;
+        let moving = self.moved > 0 && now.saturating_sub(self.moved) < STILL;
         if let Some((_, p)) = self.down { if dist(p, s.pos) > 8. { self.dragging = true; } }
         if let Some((_, p)) = self.right_down { if dist(p, s.pos) > 8. { self.right_dragging = true; } }
-        let wheel_now = self.wheel.is_some_and(|(t, _)| now - t < 520);
-        let hwheel_now = self.hwheel.is_some_and(|(t, _)| now - t < 520);
+        let wheel_now = self.wheel.is_some_and(|(t, _)| now.saturating_sub(t) < 520);
+        let hwheel_now = self.hwheel.is_some_and(|(t, _)| now.saturating_sub(t) < 520);
         if was_asleep && self.active == now && self.act.is_none() && !wheel_now && !hwheel_now { self.start("wake", now); }
-        if self.act.is_some_and(|(c, t, end)| now >= end || (moving && (c == "skid" || c == "bump" || (c == "wake" && now - t > 500)))) { self.act = None; }
+        if self.act.is_some_and(|(c, t, end)| now >= end || (moving && (c == "skid" || c == "bump" || (c == "wake" && now.saturating_sub(t) > 500)))) { self.act = None; }
 
-        let quiet = now - self.active;
+        let quiet = now.saturating_sub(self.active);
         let clip = match self.act {
             Some((c @ ("rage" | "dizzy"), ..)) => c,
             _ if self.dragging => if s.file_drag { "file" } else { "drag" },
@@ -137,7 +137,7 @@ impl Brain {
             None if now < self.nod_until => "nod",
             None if now < self.chase_until => "chase",
             None if moving => if self.run_since.is_some() { "run" } else { "walk" },
-            None if self.down.is_some_and(|(t, _)| now - t >= (self.ms)("left").min(340)) => "hold",
+            None if self.down.is_some_and(|(t, _)| now.saturating_sub(t) >= (self.ms)("left").min(340)) => "hold",
             None => match s.shape {
                 Shape::Busy => { self.active = now; "loading" }
                 Shape::No => "no",
@@ -158,7 +158,7 @@ impl Brain {
             if !matches!(self.want, 0 | 1 | 7) { self.want = if self.want <= 4 { 1 } else { 7 }; }
             if self.want_yaw.cos() < 0.5 { self.want_yaw = if self.want_yaw.sin() >= 0.0 { std::f32::consts::FRAC_PI_4 } else { -std::f32::consts::FRAC_PI_4 }; }
         }
-        if self.dir != self.want && now - self.turned >= if quiet > 1000 { 110 } else { 28 } {
+        if self.dir != self.want && now.saturating_sub(self.turned) >= if quiet > 1000 { 110 } else { 28 } {
             let right = (self.want + 8 - self.dir) % 8 <= 4;
             self.dir = (self.dir + if right { 1 } else { 7 }) % 8;
             self.turned = now;
@@ -171,16 +171,27 @@ impl Brain {
     }
 
     fn motion(&mut self, now: u64, pos: (i32, i32), sound: &mut Option<&'static str>) {
-        let dt = (now - self.tick).max(1) as f32 / 1000.;
+        let elapsed_ms = now.saturating_sub(self.tick);
         let old = self.pos.replace(pos).unwrap_or(pos);
         self.tick = now;
+        // After system sleep/hibernation or long suspend (> 1s), clear stale velocity/gesture history
+        if elapsed_ms > 1000 {
+            self.vel = (0.0, 0.0);
+            self.run_since = None;
+            self.heading = None;
+            self.flips.clear();
+            self.vflips.clear();
+            self.turns.clear();
+            return;
+        }
+        let dt = elapsed_ms.max(1) as f32 / 1000.;
         let (dx, dy) = ((pos.0 - old.0) as f32, (pos.1 - old.1) as f32);
         let k = 1. - (-dt / 0.035).exp();
         self.vel.0 += (dx / dt - self.vel.0) * k;
         self.vel.1 += (dy / dt - self.vel.1) * k;
         if (dx, dy) == (0., 0.) {
-            if self.run_since.is_some_and(|t| now - t > 180)
-                && now - self.moved >= STILL
+            if self.run_since.is_some_and(|t| now.saturating_sub(t) > 180)
+                && now.saturating_sub(self.moved) >= STILL
                 && self.act.is_none()
                 && !self.dragging
                 && !self.right_dragging
@@ -190,7 +201,7 @@ impl Brain {
             {
                 self.start("skid", now);
             }
-            if now - self.moved >= STILL { self.run_since = None; self.heading = None; }
+            if now.saturating_sub(self.moved) >= STILL { self.run_since = None; self.heading = None; }
             return;
         }
         self.moved = now;
@@ -209,7 +220,7 @@ impl Brain {
             }
             self.heading = Some(h);
         }
-        while self.turns.front().is_some_and(|t| now - t.0 > 1500) { self.turns.pop_front(); }
+        while self.turns.front().is_some_and(|t| now.saturating_sub(t.0) > 1500) { self.turns.pop_front(); }
         let turned = self.turns.iter().map(|t| t.1).sum::<f32>().abs();
         if turned > std::f32::consts::TAU * 2. && !self.dragging { self.chase_until = now + 500; }
         if turned > std::f32::consts::PI { self.flips.clear(); self.vflips.clear(); } // circling also reverses axes repeatedly, so do not treat it as shaking
@@ -218,7 +229,7 @@ impl Brain {
         self.peak = self.peak.max(dx.abs() / dt);
         let side = if self.vel.0 > 300. { 1 } else if self.vel.0 < -300. { -1 } else { self.side };
         if side != self.side { if self.side != 0 { self.flips.push_back((now, self.peak)); } self.side = side; self.peak = 0.; }
-        while self.flips.front().is_some_and(|f| now - f.0 > 900) { self.flips.pop_front(); }
+        while self.flips.front().is_some_and(|f| now.saturating_sub(f.0) > 900) { self.flips.pop_front(); }
         if self.flips.len() >= 4 && !self.dragging && !self.right_dragging && !self.busy_with(&["dizzy", "rage"]) {
             let mean = self.flips.iter().map(|f| f.1).sum::<f32>() / self.flips.len() as f32;
             if self.flips.len() >= 6 && mean > 3800. { self.flips.clear(); self.purr_until = 0; self.nod_until = 0; self.start("dizzy", now); }
@@ -229,7 +240,7 @@ impl Brain {
         self.vpeak = self.vpeak.max(dy.abs() / dt);
         let vside = if self.vel.1 > 300. { 1 } else if self.vel.1 < -300. { -1 } else { self.vside };
         if vside != self.vside { if self.vside != 0 { self.vflips.push_back((now, self.vpeak)); } self.vside = vside; self.vpeak = 0.; }
-        while self.vflips.front().is_some_and(|f| now - f.0 > 900) { self.vflips.pop_front(); }
+        while self.vflips.front().is_some_and(|f| now.saturating_sub(f.0) > 900) { self.vflips.pop_front(); }
         if self.flips.len() >= 3 { self.vflips.clear(); }
         if self.vflips.len() >= 4 && !self.dragging && !self.right_dragging && self.act.is_none() && now >= self.purr_until {
             self.nod_until = now + 950;

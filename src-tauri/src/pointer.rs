@@ -77,6 +77,21 @@ pub fn remove(dir: &Path) {
     let _ = fs::remove_file(dir.join("pointer.json"));
 }
 
+fn rename_retry(tmp: &Path, dst: &Path) -> std::io::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..4 {
+        match fs::rename(tmp, dst) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 3 { std::thread::sleep(std::time::Duration::from_millis(15)); }
+            }
+        }
+    }
+    let _ = fs::remove_file(tmp);
+    Err(last_err.unwrap())
+}
+
 /// Atomically writes `pointer.png` and `pointer.json` via temporary files (never stores the original source path).
 pub fn save(dir: &Path, ptr: &CustomPointer) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "Could not create pointer storage folder".to_string())?;
@@ -86,7 +101,7 @@ pub fn save(dir: &Path, ptr: &CustomPointer) -> Result<(), String> {
     let mut png_bytes = Vec::new();
     img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png).map_err(|_| "Could not encode pointer image")?;
     fs::write(&png_tmp, &png_bytes).map_err(|_| "Could not write pointer image")?;
-    fs::rename(&png_tmp, &png_dst).map_err(|_| "Could not save pointer image")?;
+    rename_retry(&png_tmp, &png_dst).map_err(|_| "Could not save pointer image")?;
     save_hotspot(dir, ptr.hot_x.min(ptr.w.saturating_sub(1)), ptr.hot_y.min(ptr.h.saturating_sub(1)))
 }
 
@@ -96,7 +111,7 @@ pub fn save_hotspot(dir: &Path, hot_x: u32, hot_y: u32) -> Result<(), String> {
     let tmp = dir.join("pointer.json.tmp");
     let dst = dir.join("pointer.json");
     fs::write(&tmp, &meta).map_err(|_| "Could not write hotspot")?;
-    fs::rename(&tmp, &dst).map_err(|_| "Could not save hotspot".to_string())
+    rename_retry(&tmp, &dst).map_err(|_| "Could not save hotspot".to_string())
 }
 
 /// Reloads `pointer.png` and `pointer.json`. Returns `None` if missing, corrupted, or fully transparent.

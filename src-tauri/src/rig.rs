@@ -1574,13 +1574,16 @@ pub fn skin_rig_key(skin: f32) -> u8 {
     ((skin + 0.5) as i32).clamp(0, 31) as u8
 }
 
-/// Evaluates the 3D pose for GPU skin ID (0..28), giving each species its own animations & signature scroll-wheel trick!
+/// Evaluates the 3D pose for GPU skin ID (0..31), giving each species its own animations & signature scroll-wheel trick!
 pub fn eval_skin_clip(skin: f32, name: &str, t: f32) -> Pose3D {
     let sk = (skin + 0.5) as i32;
     if let Some(p) = crate::rig_extra::eval_extra_skin_clip(sk, name, t) {
         return p;
     }
     if let Some(p) = crate::rig_meme::eval_meme_skin_clip(sk, name, t) {
+        return p;
+    }
+    if let Some(p) = crate::rig_cute::eval_cute_skin_clip(sk, name, t) {
         return p;
     }
     if matches!(name, "nod" | "double_right" | "right_drag" | "hroll" | "corner") {
@@ -3619,7 +3622,7 @@ mod tests {
             for skin in [
                 0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
                 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0,
-                22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0,
+                22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0, 30.0, 31.0,
             ] {
                 let (bl, _) = b.step_for(skin, c, 0.35, 0.016);
                 assert!(bl.h[1].is_finite() && bl.r[0] > 0.0, "blend skin={skin} {c}");
@@ -3632,7 +3635,7 @@ mod tests {
             for skin in [
                 0.0f32, 1.0, 2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
                 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0,
-                22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0,
+                22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0, 30.0, 31.0,
             ] {
                 let p0 = eval_skin_clip(skin, clip, 0.0);
                 let p1 = eval_skin_clip(skin, clip, 1.0);
@@ -3654,7 +3657,7 @@ mod tests {
                         }
                     }
                 }
-                if clip == "hroll" || matches!(skin as i32, 0 | 1 | 2 | 6..=28) {
+                if clip == "hroll" || matches!(skin as i32, 0 | 1 | 2 | 6..=31) {
                     assert!(full_spin, "skin {skin} {clip} must perform a full continuous 360-degree spin");
                 }
             }
@@ -3673,7 +3676,7 @@ mod tests {
     #[test] fn audit_all_29_skins_32_clips_invariants() {
         let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
         let dist3 = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
-        for sk in 0..=28 {
+        for sk in 0..=31 {
             let skin = sk as f32;
             for &clip in &ALL_CLIPS {
                 let spec = clip_spec(clip);

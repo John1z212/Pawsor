@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::{Cursor, Read}, path::Path};
 
 pub const BUILTIN: &str = "gau";
-pub const BUILTINS: [&str; 27] = [
+pub const BUILTINS: [&str; 30] = [
     "gau", "cam", "tom", "draco", "capybara", "corgi", "bunny", "redpanda", "axolotl", "gojo", "cinna",
     "pompompurin", "kuromi", "hamster", "frog", "octopus", "seal", "dragon", "shiba", "duck",
     "oiia", "bananacat", "bongocat", "popcat", "nyancat", "sus", "goose",
+    "sharkpup", "chiikawa", "jellyfish",
 ];
 static GAU_ICON: &[u8] = include_bytes!("../../packs/gau/icon.png");
 static CAM_ICON: &[u8] = include_bytes!("../../packs/cam/icon.png");
@@ -36,6 +37,9 @@ static POPCAT_ICON: &[u8] = include_bytes!("../../packs/popcat/icon.png");
 static NYANCAT_ICON: &[u8] = include_bytes!("../../packs/nyancat/icon.png");
 static SUS_ICON: &[u8] = include_bytes!("../../packs/sus/icon.png");
 static GOOSE_ICON: &[u8] = include_bytes!("../../packs/goose/icon.png");
+static SHARKPUP_ICON: &[u8] = include_bytes!("../../packs/sharkpup/icon.png");
+static CHIIKAWA_ICON: &[u8] = include_bytes!("../../packs/chiikawa/icon.png");
+static JELLYFISH_ICON: &[u8] = include_bytes!("../../packs/jellyfish/icon.png");
 static MEOW_WAV: &[u8] = include_bytes!("../../packs/gau/meow.wav");
 static HISS_WAV: &[u8] = include_bytes!("../../packs/gau/hiss.wav");
 static PURR_WAV: &[u8] = include_bytes!("../../packs/gau/purr.wav");
@@ -56,11 +60,12 @@ pub fn builtin_icon(id: &str) -> Option<&'static [u8]> {
         "oiia" => Some(OIIA_ICON), "bananacat" => Some(BANANACAT_ICON), "bongocat" => Some(BONGOCAT_ICON),
         "popcat" => Some(POPCAT_ICON), "nyancat" => Some(NYANCAT_ICON), "sus" => Some(SUS_ICON),
         "goose" => Some(GOOSE_ICON),
+        "sharkpup" => Some(SHARKPUP_ICON), "chiikawa" => Some(CHIIKAWA_ICON), "jellyfish" => Some(JELLYFISH_ICON),
         _ => None,
     }
 }
 pub fn builtin_sound(model: &str, name: &str) -> Option<&'static [u8]> {
-    if matches!(model, "draco" | "capybara" | "corgi" | "bunny" | "redpanda" | "axolotl" | "cinna" | "pompompurin" | "hamster" | "frog" | "octopus" | "seal" | "shiba" | "duck" | "sus" | "goose") {
+    if matches!(model, "draco" | "capybara" | "corgi" | "bunny" | "redpanda" | "axolotl" | "cinna" | "pompompurin" | "hamster" | "frog" | "octopus" | "seal" | "shiba" | "duck" | "sus" | "goose" | "sharkpup" | "chiikawa" | "jellyfish") {
         return match name { "meow" => Some(DRACO_DOOK_WAV), "rage" => Some(DRACO_HISS_WAV), "purr" => Some(DRACO_CHUCKLE_WAV), _ => None };
     }
     match name { "meow" => Some(MEOW_WAV), "rage" => Some(HISS_WAV), "purr" => Some(PURR_WAV), _ => None }
@@ -77,6 +82,7 @@ pub fn builtin_pack(id: &str) -> Option<Pack> {
         "oiia" => "OIIA Cat", "bananacat" => "Banana Cat", "bongocat" => "Bongo Cat",
         "popcat" => "Pop Cat", "nyancat" => "Nyan Cat", "sus" => "Among Us",
         "goose" => "Untitled Goose",
+        "sharkpup" => "Wesley", "chiikawa" => "Chiikawa", "jellyfish" => "Jellyfish",
         _ => return None,
     };
     let clips = crate::rig::ALL_CLIPS.into_iter().map(|c| {
@@ -140,6 +146,9 @@ impl Pack {
             Some("nyancat") => Some(26.0),
             Some("sus") => Some(27.0),
             Some("goose") => Some(28.0),
+            Some("sharkpup") => Some(29.0),
+            Some("chiikawa") => Some(30.0),
+            Some("jellyfish") => Some(31.0),
             _ => None,
         }
     }

@@ -1546,7 +1546,10 @@ void main(){
   vec2 uv = px * invS;
   vec4 c = texture(uImg, uv);
   int sk = int(uSkin + .5);
-  vec3 edgeCol = sk == 28 ? vec3(.26,.30,.36)
+  vec3 edgeCol = sk == 31 ? vec3(.18,.34,.72)
+               : (sk == 30 ? vec3(.14,.10,.10)
+               : (sk == 29 ? vec3(.16,.27,.38)
+               : (sk == 28 ? vec3(.26,.30,.36)
                : (sk == 27 ? vec3(.36,.04,.06)
                : (sk == 26 ? vec3(.54,.20,.38)
                : (sk == 25 ? vec3(.36,.28,.22)
@@ -1573,8 +1576,11 @@ void main(){
                : (sk == 4 ? vec3(.52,.22,.30)
                : (sk == 3 ? vec3(.31,.19,.16)
                : (sk == 2 ? vec3(.14,.15,.18)
-               : (sk == 1 ? vec3(.55,.25,.10) : vec3(.045,.045,.052))))))))))))))))))))))))))));
-  vec3 lineCol = sk == 28 ? vec3(.36,.40,.48)
+               : (sk == 1 ? vec3(.55,.25,.10) : vec3(.045,.045,.052)))))))))))))))))))))))))))))));
+  vec3 lineCol = sk == 31 ? vec3(.46,.62,.96)
+               : (sk == 30 ? vec3(.22,.16,.15)
+               : (sk == 29 ? vec3(.24,.36,.48)
+               : (sk == 28 ? vec3(.36,.40,.48)
                : (sk == 27 ? vec3(.46,.08,.12)
                : (sk == 26 ? vec3(.66,.28,.48)
                : (sk == 25 ? vec3(.46,.36,.28)
@@ -1601,7 +1607,7 @@ void main(){
                : (sk == 4 ? vec3(.62,.32,.40)
                : (sk == 3 ? vec3(.38,.24,.20)
                : (sk == 2 ? vec3(.18,.19,.22)
-               : (sk == 1 ? vec3(.58,.26,.11) : vec3(.30,.30,.34))))))))))))))))))))))))))));
+               : (sk == 1 ? vec3(.58,.26,.11) : vec3(.30,.30,.34)))))))))))))))))))))))))))))));
   if(c.a >= .05){
     const vec2 DIRS4_AXIS[4] = vec2[4](
       vec2(1.0, 0.0), vec2(.7071, .7071), vec2(0.0, 1.0), vec2(-.7071, .7071)
@@ -1697,12 +1703,13 @@ impl Drop for WglOwner {
     }
 }
 
-const NUM_SKINS: usize = 29;
+const NUM_SKINS: usize = 32;
 #[cfg(test)]
-const BUILTIN_SKIN_IDS: [usize; 27] = [
+const BUILTIN_SKIN_IDS: [usize; 30] = [
     0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12,
     13, 14, 15, 16, 17, 18, 19, 20, 21,
     22, 23, 24, 25, 26, 27, 28,
+    29, 30, 31,
 ];
 
 struct PendingFrame {
@@ -1760,6 +1767,9 @@ pub struct GpuRig {
     head_bob_vel: [f32; 2],
     ktail_pos: [[f32; 3]; 9],
     ktail_vel: [[f32; 3]; 9],
+    jelly_bones_pos: [[f32; 3]; 19],
+    jelly_bones_vel: [[f32; 3]; 19],
+    jelly_secondary: [f32; 3],
     yaw_init: bool,
     yaw_chest: f32,
     yaw_pelvis: f32,
@@ -1797,12 +1807,15 @@ struct PostLocs {
 }
 
 /// Generates specialized GLSL source for skin `sk`:
-/// species 13..=21 load from `sdf_extra`, 22..=29 load from `sdf_meme`, while 0..=12 specialize `FS_SDF` via `#define SKIN_ID`.
+/// 13..=21 load from `sdf_extra`, 22..=28 from `sdf_meme`, 29..=31 from `sdf_cute`, while 0..=12 specialize `FS_SDF`.
 fn sdf_source_for_skin(sk: usize) -> String {
     if let Some(src) = crate::sdf_extra::sdf_source(sk) {
         return src;
     }
     if let Some(src) = crate::sdf_meme::sdf_source(sk) {
+        return src;
+    }
+    if let Some(src) = crate::sdf_cute::sdf_source(sk) {
         return src;
     }
     FS_SDF.replacen("#version 330 core", &format!("#version 330 core\n#define SKIN_ID {sk}"), 1)
@@ -1962,6 +1975,9 @@ fn merge_sphere(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 
 fn compute_bounds(p: &Pose3D, mid: [f32; 3], tail: &[f32; 57], scarf: [f32; 3], sk_i: i32) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
     let head_b = match sk_i {
+        31 => [p.h[0], p.h[1] + 0.04, p.h[2], 0.92 + p.fan.abs() * 0.14],
+        30 => [p.h[0], p.h[1] + 0.06, p.h[2] + 0.06, if p.morph > 0.05 { 1.28 } else { 0.96 }],
+        29 => [p.h[0], p.h[1] + 0.12, p.h[2] + 0.04, 1.06 + p.fan.max(0.0) * 0.18],
         28 => [p.h[0], p.h[1] + 0.02, p.h[2] + 0.16, if p.morph > 0.05 { 0.96 } else { 0.72 }],
         27 => [p.h[0], p.h[1] + 0.08, p.h[2] + 0.12 + p.fan.max(0.0) * 0.25, 0.86 + p.fan.max(0.0) * 0.35],
         26 => [p.h[0], p.h[1] + 0.04, p.h[2] + 0.04, 0.68],
@@ -2013,6 +2029,9 @@ fn compute_bounds(p: &Pose3D, mid: [f32; 3], tail: &[f32; 57], scarf: [f32; 3], 
         20 => [p.p[0], p.p[1] + 0.22, p.p[2] - 0.28, 0.58],
         22 | 25 | 26 => points_bound(&tpts, 0.24),
         23 | 24 | 27 | 28 => [p.p[0], p.p[1], p.p[2] - 0.22, 0.58],
+        29 => [p.p[0], p.p[1] + 0.08, p.p[2] - 0.26, 0.82],
+        30 => [p.p[0], p.p[1] + 0.24, p.p[2] + 0.16, if p.morph > 0.05 { 1.24 } else { 0.58 }],
+        31 => [p.h[0], p.h[1] - 0.34, p.h[2] + 0.08, 1.46],
         10 => points_bound(&tpts, 0.30),
         9 => points_bound(&tpts, 0.28),
         _ => points_bound(&tpts, 0.22),
@@ -2102,6 +2121,8 @@ impl GpuRig {
                 jiggle_pos: [0.0; 3], jiggle_vel: [0.0; 3],
                 head_bob_pos: [0.0; 2], head_bob_vel: [0.0; 2],
                 ktail_pos: [[0.0; 3]; 9], ktail_vel: [[0.0; 3]; 9],
+                jelly_bones_pos: [[0.0; 3]; 19], jelly_bones_vel: [[0.0; 3]; 19],
+                jelly_secondary: [0.0; 3],
                 yaw_init: false, yaw_chest: 0.0, yaw_pelvis: 0.0, yaw_tail: 0.0,
                 eye_l: [-1.0; 3], eye_r: [-1.0; 3], rim_col: [1.0; 3], rim_on: true,
                 last_skin: -1, last_yaw: 0.0, last_lift: 0.0, last_speed: 0.0,
@@ -2229,6 +2250,8 @@ impl GpuRig {
         self.jiggle_pos = [0.0; 3]; self.jiggle_vel = [0.0; 3];
         self.head_bob_pos = [0.0; 2]; self.head_bob_vel = [0.0; 2];
         self.ktail_pos = [[0.0; 3]; 9]; self.ktail_vel = [[0.0; 3]; 9];
+        self.jelly_bones_pos = [[0.0; 3]; 19]; self.jelly_bones_vel = [[0.0; 3]; 19];
+        self.jelly_secondary = [0.0; 3];
     }
 
     /// Returns true while kinetic soft-body springs are actively settling after cursor motion.
@@ -2246,6 +2269,7 @@ impl GpuRig {
             || self.jiggle_vel[0].abs() > 0.030 || self.jiggle_pos[0].abs() > 0.012
             || self.jiggle_vel[2].abs() > 0.030 || self.jiggle_pos[2].abs() > 0.012
             || self.tail_sway_vel[0].abs() > 0.025 || self.tail_sway_pos[0].abs() > 0.010
+            || (self.last_skin == 31 && (self.jelly_bones_pos[18][2] > 0.015 || self.jelly_bones_vel[18][2].abs() > 0.020 || self.jelly_secondary[2] > 0.030))
     }
 
     /// Renders 1 frame synchronously into `out` (premultiplied BGRA if `bgra == true`, otherwise RGBA).
@@ -2343,6 +2367,9 @@ impl GpuRig {
             26 => (0.020,   0.078,    0.155,    0.82,    0.94,    1.14,    142.0,    8.6,     122.0,    7.2,    0.10,    160.0,    9.0),        // Nyan Cat: bouncy crisp Pop-Tart arcade physics!
             27 => (0.024,   0.084,    0.125,    0.76,    0.84,    1.02,    114.0,    6.2,     96.0,     5.2,    0.18,    132.0,    6.4),        // Among Us: bouncy crewmate bean + wiggling sprout leaf!
             28 => (0.021,   0.092,    0.150,    0.96,    1.16,    1.12,    126.0,    7.4,     104.0,    5.8,    0.14,    146.0,    7.8),        // Untitled Goose: chaotic nimble neck & flapping wings!
+            29 => (0.025,   0.094,    0.142,    0.84,    0.96,    1.04,    96.0,     5.2,     88.0,     4.5,    0.22,    124.0,    6.2),        // Shark Pup: plush egg-hoodie bounce + 4 floppy ear springs + shark tail wag!
+            30 => (0.026,   0.086,    0.128,    0.78,    0.88,    0.96,    88.0,     4.6,     80.0,     3.9,    0.26,    138.0,    7.0),        // Chiikawa: ultra-squishy mochi bounce + tiny ears + Sasumata inertia!
+            31 => (0.028,   0.122,    0.210,    1.18,    1.42,    1.22,    82.0,     4.4,     74.0,     3.8,    0.24,    118.0,    6.0),        // Jellyfish: weightless aquatic bell pulse + 6 silky Bezier tentacles!
             _ => (0.026,    0.088,    0.155,    0.92,    1.05,    1.00,    135.0,    9.5,     115.0,    7.5,    0.09,    155.0,    9.5),        // Kitsune / Manta Ray
         };
 
@@ -2417,7 +2444,7 @@ impl GpuRig {
         // 5. Spring ear bounce (per-species: skins 11..14 use p.ear for dedicated knife/ear-slap animation channels so preserve verbatim!)
         let ear_t = (spd * 0.22 - dlift_rate * 0.068 - accel * 0.025).clamp(-0.34, 0.42);
         step_spring(&mut self.ear_pos, &mut self.ear_vel, ear_t, ear_k, ear_d, 0.45);
-        if !matches!(sk_i, 11..=14 | 24) {
+        if !matches!(sk_i, 11..=14 | 24 | 29 | 30) {
             p.ear = (p.ear + self.ear_pos).clamp(-0.65, 1.25);
         }
 
@@ -2529,7 +2556,7 @@ impl GpuRig {
             legs[i * 6..i * 6 + 3].copy_from_slice(&p.legs[i][0]);
             legs[i * 6 + 3..i * 6 + 6].copy_from_slice(&p.legs[i][1]);
         }
-        let tail = rig::tail_pts(&p.tail);
+        let mut tail = rig::tail_pts(&p.tail);
         let hr_m = rig::trans3(rig::mul3(rig::ry_m(p.hy), rig::mul3(rig::rx_m(p.hp), rig::rz_m(p.hr))));
         let hr: [f32; 9] = [hr_m[0][0], hr_m[0][1], hr_m[0][2], hr_m[1][0], hr_m[1][1], hr_m[1][2], hr_m[2][0], hr_m[2][1], hr_m[2][2]];
 
@@ -2907,6 +2934,206 @@ impl GpuRig {
                         step_spring(&mut self.ktail_pos[1 + side_i][j], &mut self.ktail_vel[1 + side_i][j], wg_t[j], 84.0, 4.8, 0.48);
                     }
                 }
+            }
+            // Shark Pup: [0..1]=left floppy ear mid/tip, [2..3]=right floppy ear mid/tip, [4]=shark tail fin wag, [5]=egg body jiggle!
+            29 => {
+                for (side_i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+                    let outer = (omega * side).max(0.0);
+                    let inner = (-omega * side).max(0.0);
+                    let mid_t = [
+                        (side * (outer * 0.055 - inner * 0.024) - omega * 0.030).clamp(-0.44, 0.44),
+                        (-dlift_rate * 0.11 + spd * 0.12 + 0.025 * (breeze * 1.5 + side).sin()).clamp(-0.36, 0.46),
+                        (-spd * 0.34 - accel * 0.038).clamp(-0.50, 0.18),
+                    ];
+                    let tip_t = [
+                        (mid_t[0] * 1.32 + side * outer * 0.04).clamp(-0.54, 0.54),
+                        (mid_t[1] * 1.38 - dlift_rate * 0.065).clamp(-0.46, 0.52),
+                        (mid_t[2] * 1.40 - spd * 0.18).clamp(-0.60, 0.20),
+                    ];
+                    let (m_i, t_i) = (side_i * 2, side_i * 2 + 1);
+                    for j in 0..3 {
+                        step_spring(&mut self.ktail_pos[m_i][j], &mut self.ktail_vel[m_i][j], mid_t[j], 82.0, 5.0, 0.54);
+                        step_spring(&mut self.ktail_pos[t_i][j], &mut self.ktail_vel[t_i][j], tip_t[j], 54.0, 4.0, 0.62);
+                    }
+                }
+                let fin_t = [
+                    (-omega * 0.088 + 0.14 * spd * (breeze * 3.0).sin()).clamp(-0.48, 0.48),
+                    (-dlift_rate * 0.085).clamp(-0.32, 0.36),
+                    (-spd * 0.24).clamp(-0.40, 0.16),
+                ];
+                for j in 0..3 {
+                    step_spring(&mut self.ktail_pos[4][j], &mut self.ktail_vel[4][j], fin_t[j], 86.0, 4.6, 0.50);
+                    self.ktail_pos[5][j] = self.jiggle_pos[j];
+                }
+            }
+            // Chiikawa: [0]=left round ear, [1]=right round ear, [2]=pink Sasumata inertia, [3]=mochi body jiggle!
+            30 => {
+                for (side_i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+                    let ear_t = [
+                        (-omega * 0.055 + side * 0.018 * (breeze * 2.5).sin()).clamp(-0.34, 0.34),
+                        (-dlift_rate * 0.115).clamp(-0.34, 0.40),
+                        (-spd * 0.22).clamp(-0.36, 0.18),
+                    ];
+                    for j in 0..3 {
+                        step_spring(&mut self.ktail_pos[side_i][j], &mut self.ktail_vel[side_i][j], ear_t[j], 94.0, 4.6, 0.42);
+                    }
+                }
+                let sas_t = [
+                    (-omega * 0.082 + 0.04 * (breeze * 2.0).sin()).clamp(-0.48, 0.48),
+                    (-dlift_rate * 0.090).clamp(-0.34, 0.38),
+                    (-spd * 0.28 - accel * 0.036).clamp(-0.46, 0.24),
+                ];
+                for j in 0..3 {
+                    step_spring(&mut self.ktail_pos[2][j], &mut self.ktail_vel[2][j], sas_t[j], 92.0, 5.4, 0.52);
+                    self.ktail_pos[3][j] = self.jiggle_pos[j];
+                }
+            }
+            // Jellyfish (SKIN_ID 31): Complete 5-Layer Hydrodynamic Physics Engine!
+            // 1. Dynamic Bones (`jelly_bones_pos[0..18]` -> `uTail[0..18]`): 9 hierarchical 2-link Root->Mid->Tip chains!
+            // 2. Soft-Body Physics (`ktail_pos[0..3]`): volume-preserving mesoglea squash, shear, 4-quadrant skirt compliance, rebound wave!
+            // 3. Jiggle Physics (`ktail_pos[5..7]`): inner peach lantern core slosh + dome gel quiver + skirt ring jiggle!
+            // 4. Secondary Motion (`jelly_secondary` -> `uScarf`): phase-delayed rim/arm overlap + bioluminescent impulse wave!
+            // 5. Vertex Animation (GPU SDF in `sdf_cute.rs`): peristaltic bell wave + traveling silk ruffles!
+            31 => {
+                // --- Layer 4: Secondary Motion (Overlapping Action phase delays + impulse energy) ---
+                let a_rim = 1.0 - (-dt_s / 0.115).exp();
+                let a_arm = 1.0 - (-dt_s / 0.220).exp();
+                self.jelly_secondary[0] += (p.fan - self.jelly_secondary[0]) * a_rim;
+                self.jelly_secondary[1] += (self.jelly_secondary[0] - self.jelly_secondary[1]) * a_arm;
+                let impulse = (accel.abs() * 0.18 + omega.abs() * 0.08 + p.morph * 0.35 + dlift_rate.abs() * 0.12).min(1.0);
+                let imp_decay = 1.0 - (-dt_s / 0.42).exp();
+                self.jelly_secondary[2] = (self.jelly_secondary[2] + (impulse - self.jelly_secondary[2]) * imp_decay).clamp(0.0, 1.0);
+                let rim_lag = self.jelly_secondary[0];
+                let arm_lag = self.jelly_secondary[1];
+
+                // --- Layer 2: Soft-Body Physics (Mesoglea Volume-Preserving Bell) ---
+                // [0] Volume-preserving axial squash/stretch & contraction rebound
+                let sb_squash = [
+                    (spd * 0.12 - p.fan * 0.18).clamp(-0.32, 0.32),
+                    (-dlift_rate * 0.14 + p.fan * 0.24 - accel * 0.025).clamp(-0.34, 0.36),
+                    (p.fan - rim_lag).clamp(-0.50, 0.50),
+                ];
+                // [1] Gelatinous horizontal shear (upper crown lags behind acceleration/turns!)
+                let sb_shear = [
+                    (-omega * 0.075).clamp(-0.32, 0.32),
+                    (-dlift_rate * 0.065).clamp(-0.24, 0.24),
+                    (-spd * 0.16 - accel * 0.032).clamp(-0.36, 0.24),
+                ];
+                // [2] 4-Quadrant Bell Skirt Compliance (water pressure compresses leading skirt, flares trailing skirt!)
+                let sb_skirt = [
+                    (-omega * 0.095).clamp(-0.42, 0.42),
+                    (-spd * 0.24 - accel * 0.035).clamp(-0.46, 0.30),
+                    (rim_lag * 0.65 - p.fan * 0.35 + spd * 0.14).clamp(-0.45, 0.55),
+                ];
+                // [3] Peristaltic Bell Wall Wave [apex_sqz, mid_sqz, rim_sqz]
+                let sb_wave = [
+                    p.fan.clamp(-0.35, 1.0),
+                    rim_lag.clamp(-0.35, 1.0),
+                    arm_lag.clamp(-0.35, 1.0),
+                ];
+                for j in 0..3 {
+                    step_spring(&mut self.ktail_pos[0][j], &mut self.ktail_vel[0][j], sb_squash[j], 44.0, 5.4, 0.42);
+                    step_spring(&mut self.ktail_pos[1][j], &mut self.ktail_vel[1][j], sb_shear[j],  38.0, 5.0, 0.40);
+                    step_spring(&mut self.ktail_pos[2][j], &mut self.ktail_vel[2][j], sb_skirt[j],  34.0, 4.8, 0.52);
+                    step_spring(&mut self.ktail_pos[3][j], &mut self.ktail_vel[3][j], sb_wave[j],   52.0, 6.2, 1.00);
+                    self.ktail_pos[4][j] = self.jiggle_pos[j];
+                }
+
+                // --- Layer 3: Jiggle Physics (Inner Peach Lantern Core Slosh + Dome Gel Quiver + Rim Jiggle) ---
+                // [5] Inner peach lantern core jiggle (buoyant slightly-underdamped gel slosh visible THROUGH sapphire glass!)
+                let core_t = [
+                    (-omega * 0.068 + 0.014 * (breeze * 0.9).sin()).clamp(-0.28, 0.28),
+                    (-dlift_rate * 0.115 - accel * 0.028 + (p.fan - rim_lag) * 0.18).clamp(-0.28, 0.30),
+                    (-spd * 0.15 - accel * 0.036).clamp(-0.30, 0.22),
+                ];
+                // [6] High-elasticity dome surface gel quiver
+                let gel_t = [
+                    (-omega * 0.045).clamp(-0.22, 0.22),
+                    (-dlift_rate * 0.13 + (p.fan - rim_lag) * 0.26).clamp(-0.30, 0.32),
+                    (-accel * 0.040).clamp(-0.24, 0.24),
+                ];
+                // [7] Rim skirt ring jiggle
+                let rim_jg_t = [
+                    (-omega * 0.062).clamp(-0.28, 0.28),
+                    ((rim_lag - arm_lag) * 0.34 - dlift_rate * 0.09).clamp(-0.32, 0.34),
+                    (-spd * 0.14).clamp(-0.28, 0.22),
+                ];
+                for j in 0..3 {
+                    step_spring(&mut self.ktail_pos[5][j], &mut self.ktail_vel[5][j], core_t[j],   36.0, 4.1, 0.36);
+                    step_spring(&mut self.ktail_pos[6][j], &mut self.ktail_vel[6][j], gel_t[j],    62.0, 4.6, 0.36);
+                    step_spring(&mut self.ktail_pos[7][j], &mut self.ktail_vel[7][j], rim_jg_t[j], 48.0, 4.4, 0.38);
+                }
+                self.ktail_pos[8] = self.jelly_secondary;
+
+                // --- Layer 1: Dynamic Bones (9 Hierarchical 2-Link Root -> Mid -> Tip Viscous Underwater Chains!) ---
+                // 5 Central Ruffled Oral Arms: Mid = [0..5], Tip = [5..10] (Parent -> Child coupled!)
+                for i in 0..5 {
+                    let fi = i as f32;
+                    let lag_m = 0.92 + (i % 3) as f32 * 0.07;
+                    let calm_x = 0.018 * (breeze * 0.62 + fi * 0.65).sin();
+                    let calm_z = 0.016 * (breeze * 0.54 + fi * 0.52).cos();
+                    // Mid-bone target: viscous laminar water wake + subtle contraction vertical recoil
+                    let mid_t = [
+                        (-omega * 0.072 * lag_m + calm_x).clamp(-0.42, 0.42),
+                        (-dlift_rate * 0.105 * lag_m + spd * 0.15 + (arm_lag - rim_lag) * 0.10).clamp(-0.30, 0.38),
+                        (-spd * (0.34 * lag_m) - accel * 0.030 + calm_z).clamp(-0.52, 0.18),
+                    ];
+                    let stiff_m = 25.0 + (i % 3) as f32 * 2.5;
+                    let damp_m  = 7.2 + (i % 2) as f32 * 0.5;
+                    for j in 0..3 {
+                        step_spring(&mut self.jelly_bones_pos[i][j], &mut self.jelly_bones_vel[i][j], mid_t[j], stiff_m, damp_m, 0.52);
+                    }
+                    // Tip-bone target: HIERARCHICALLY COUPLED to Parent Mid-Bone + extra downstream water drag!
+                    let par = self.jelly_bones_pos[i];
+                    let tip_t = [
+                        (par[0] * 1.32 - omega * 0.055 * lag_m + calm_x * 1.4).clamp(-0.66, 0.66),
+                        (par[1] * 1.28 + spd * 0.12 - dlift_rate * 0.065).clamp(-0.42, 0.52),
+                        (par[2] * 1.38 - spd * (0.24 * lag_m) - accel * 0.022 + calm_z * 1.4).clamp(-0.78, 0.24),
+                    ];
+                    let stiff_t = 14.5 + (i % 3) as f32 * 1.8;
+                    let damp_t  = 6.0 + (i % 2) as f32 * 0.45;
+                    for j in 0..3 {
+                        step_spring(&mut self.jelly_bones_pos[5 + i][j], &mut self.jelly_bones_vel[5 + i][j], tip_t[j], stiff_t, damp_t, 0.78);
+                    }
+                }
+                // 4 Gossamer Outer Marginal Filaments: Mid = [10..14], Tip = [14..18] (Lighter mass, longer laminar wake!)
+                for k in 0..4 {
+                    let fk = k as f32;
+                    let lag_f = 1.08 + (k % 2) as f32 * 0.10;
+                    let calm_x = 0.022 * (breeze * 0.68 + fk * 0.85).sin();
+                    let calm_z = 0.018 * (breeze * 0.58 + fk * 0.72).cos();
+                    let mid_t = [
+                        (-omega * 0.085 * lag_f + calm_x).clamp(-0.48, 0.48),
+                        (-dlift_rate * 0.115 * lag_f + spd * 0.17).clamp(-0.34, 0.42),
+                        (-spd * (0.40 * lag_f) - accel * 0.034 + calm_z).clamp(-0.58, 0.20),
+                    ];
+                    for j in 0..3 {
+                        step_spring(&mut self.jelly_bones_pos[10 + k][j], &mut self.jelly_bones_vel[10 + k][j], mid_t[j], 19.5 + (k % 2) as f32 * 2.0, 6.2, 0.58);
+                    }
+                    let par = self.jelly_bones_pos[10 + k];
+                    let tip_t = [
+                        (par[0] * 1.38 - omega * 0.062 * lag_f + calm_x * 1.5).clamp(-0.74, 0.74),
+                        (par[1] * 1.32 + spd * 0.14 - dlift_rate * 0.070).clamp(-0.46, 0.56),
+                        (par[2] * 1.44 - spd * (0.28 * lag_f) - accel * 0.024 + calm_z * 1.5).clamp(-0.84, 0.26),
+                    ];
+                    for j in 0..3 {
+                        step_spring(&mut self.jelly_bones_pos[14 + k][j], &mut self.jelly_bones_vel[14 + k][j], tip_t[j], 11.5 + (k % 2) as f32 * 1.5, 5.2, 0.84);
+                    }
+                }
+                // [18] Global laminar wake & swirl vector
+                let wake_t = [
+                    (-omega * 0.12).clamp(-0.6, 0.6),
+                    (-dlift_rate * 0.14).clamp(-0.5, 0.5),
+                    (spd * 0.85).clamp(0.0, 1.2),
+                ];
+                for j in 0..3 {
+                    step_spring(&mut self.jelly_bones_pos[18][j], &mut self.jelly_bones_vel[18][j], wake_t[j], 22.0, 6.4, 1.2);
+                }
+                // Pack all 19 dynamic bone vectors into `tail` (`uTail[0..18]`) and secondary channels into `scarf_pos` (`uScarf`)!
+                for bi in 0..19 {
+                    tail[bi * 3..bi * 3 + 3].copy_from_slice(&self.jelly_bones_pos[bi]);
+                }
+                self.scarf_pos = self.jelly_secondary;
             }
             _ => {}
         }
@@ -3829,8 +4056,50 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
     let nyancat = sk == 26;
     let sus = sk == 27;
     let goose = sk == 28;
+    let sharkpup = sk == 29;
+    let chiikawa = sk == 30;
+    let jellyfish = sk == 31;
     match fx {
         "tap" => {
+            if sharkpup {
+                let is_right = pose.ear > 0.0;
+                let side = if is_right { 1.0f32 } else { -1.0 };
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    let [ix, iy] = pl.px([side * 0.16, 0.26, rig::CONTACT_Z], s);
+                    p.arc(ix, iy, (16.0 + 18.0 * t) * s, (12.0 + 14.0 * t) * s, 0.0, TAU, (3.4 * k * s).max(1.2), [78, 152, 214]);
+                    p.sleep_bubble(ix + side * 14.0 * s, iy - 12.0 * s, 8.5 * k * s);
+                    if is_right { p.heart(ix - side * 12.0 * s, iy - 14.0 * s, 8.5 * k * s, [238, 108, 128]); }
+                    else { p.spark4(ix - side * 12.0 * s, iy - 12.0 * s, 9.0 * k * s, t * TAU * 2.0, [255, 224, 96]); }
+                }
+                return;
+            }
+            if chiikawa {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    let [ix, iy] = pl.px([0.08, 0.30, rig::CONTACT_Z], s);
+                    if pose.morph > 0.5 {
+                        // Right-click pink Sasumata brave poke + "YAA!" sparkle!
+                        p.arc(ix, iy, (16.0 + 20.0 * t) * s, (12.0 + 14.0 * t) * s, -0.9, 0.9, (3.6 * k * s).max(1.3), [246, 138, 178]);
+                        p.spark4(ix + 12.0 * s, iy - 10.0 * s, 10.0 * k * s, t * TAU * 2.0, [255, 218, 92]);
+                    } else {
+                        // Left-click soft mochi paw pat + pastel pink heart & gold star!
+                        p.heart(ix - 12.0 * s, iy - 10.0 * s, 9.5 * k * s, [252, 146, 178]);
+                        p.star(ix + 14.0 * s, iy - 8.0 * s, 10.0 * k * s, t * TAU * 2.0, [255, 222, 92]);
+                    }
+                }
+                return;
+            }
+            if jellyfish {
+                let k = sm(0.16, 0.36, t) * (1.0 - sm(0.76, 0.94, t));
+                if k > 0.05 {
+                    let [ix, iy] = pl.px([0.0, 0.24, rig::CONTACT_Z], s);
+                    p.arc(ix, iy, (14.0 + 20.0 * t) * s, (10.0 + 14.0 * t) * s, 0.0, TAU, (3.4 * k * s).max(1.2), [116, 228, 255]);
+                    p.spark4(ix - 14.0 * s, iy - 8.0 * s, 9.5 * k * s, t * TAU * 2.0, [255, 138, 214]);
+                    p.sleep_bubble(ix + 16.0 * s, iy - 14.0 * s, 8.0 * k * s);
+                }
+                return;
+            }
             if oiia {
                 let k = sm(0.14, 0.34, t) * (1.0 - sm(0.76, 0.94, t));
                 if k > 0.05 {
@@ -4199,6 +4468,27 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 }
                 return;
             }
+            if sharkpup || chiikawa || jellyfish {
+                let k = sm(0.14, 0.32, t) * (1.0 - sm(0.78, 0.96, t));
+                if k > 0.05 {
+                    let [bx, by] = pl.px([0.0, 1.56, 0.24], s);
+                    let [cx, cy] = pl.px([0.0, 0.50, 0.44], s);
+                    if sharkpup {
+                        p.bubble_col(bx, by, "CHOMP!", k, [54, 108, 158]);
+                        p.arc(cx, cy, (22.0 + 24.0 * t) * s, (16.0 + 18.0 * t) * s, 0.0, TAU, (4.0 * k * s).max(1.4), [78, 152, 214]);
+                        p.sleep_bubble(cx + 24.0 * s, cy - 12.0 * s, 9.0 * k * s);
+                    } else if chiikawa {
+                        p.bubble_col(bx, by, "YAA!", k, [224, 104, 146]);
+                        p.star(cx - 22.0 * s, cy - 12.0 * s, 11.5 * k * s, t * TAU * 2.0, [255, 222, 88]);
+                        p.heart(cx + 22.0 * s, cy - 12.0 * s, 10.5 * k * s, [252, 142, 176]);
+                    } else {
+                        p.bubble_col(bx, by, "ZAP!", k, [168, 72, 218]);
+                        p.arc(cx, cy, (22.0 + 26.0 * t) * s, (16.0 + 18.0 * t) * s, 0.0, TAU, (4.2 * k * s).max(1.4), [116, 228, 255]);
+                        p.spark4(cx + 24.0 * s, cy - 10.0 * s, 11.0 * k * s, t * TAU * 2.0, [255, 138, 214]);
+                    }
+                }
+                return;
+            }
             if oiia || banana || bongo || popcat || nyancat || sus || goose {
                 let k = sm(0.14, 0.32, t) * (1.0 - sm(0.78, 0.96, t));
                 if k > 0.05 {
@@ -4457,6 +4747,15 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
             } else if nyancat {
                 p.star(x, y, 14.5 * s, a * 2.0, [255, 224, 72]);
                 p.spark4(x + 16.0 * s, y - 10.0 * s, 8.0 * s, -a, [255, 118, 186]);
+            } else if sharkpup {
+                p.fish(x, y, 12.5 * s, [78, 152, 214], 1.0);
+                p.sleep_bubble(x + 14.0 * s, y - 10.0 * s, 8.0 * s);
+            } else if chiikawa {
+                p.star(x, y, 14.0 * s, a * 2.0, [255, 222, 88]);
+                p.heart(x + 14.0 * s, y - 10.0 * s, 9.5 * s, [252, 146, 178]);
+            } else if jellyfish {
+                p.sleep_bubble(x, y, 13.5 * s);
+                p.spark4(x + 14.0 * s, y - 10.0 * s, 8.5 * s, a * 2.0, [116, 228, 255]);
             } else if goose {
                 // Golden bell stolen in Untitled Goose's beak!
                 p.circle(x, y, 13.0 * s, [255, 255, 255], 1.0);
@@ -4552,9 +4851,12 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 let a = t * TAU * 2.0;
                 p.star(x + a.cos() * 11.0 * s, y + a.sin() * 6.0 * s, 11.5 * s, a, [255, 222, 92]);
                 p.spark4(x - a.cos() * 13.0 * s, y - a.sin() * 6.0 * s, 7.5 * s, -a, [122, 196, 252]);
-            } else if purin || kuromi || ham || frog || octo || seal || dragon || shiba || duck || oiia || banana || bongo || popcat || nyancat || sus || goose {
+            } else if purin || kuromi || ham || frog || octo || seal || dragon || shiba || duck || oiia || banana || bongo || popcat || nyancat || sus || goose || sharkpup || chiikawa || jellyfish {
                 let a = t * TAU * 2.0;
                 let (c1, c2) = if purin { ([248, 194, 52], [148, 86, 44]) }
+                    else if sharkpup { ([78, 152, 214], [224, 72, 86]) }
+                    else if chiikawa { ([252, 152, 186], [255, 222, 92]) }
+                    else if jellyfish { ([255, 138, 214], [116, 228, 255]) }
                     else if kuromi { ([248, 92, 168], [156, 86, 232]) }
                     else if ham { ([242, 182, 74], [252, 148, 168]) }
                     else if frog { ([102, 206, 94], [248, 126, 164]) }
@@ -5201,6 +5503,38 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     });
                     p.spark4(cx + a.cos() * 64.0 * s, cy + a.sin() * 20.0 * s, 10.0 * s, a * 2.0, [255, 255, 255]);
                 }
+                29 => {
+                    // Shark Pup: 360° Shark Torpedo Swim + ocean bubbles!
+                    let [cx, cy] = up_pl.px([0.0, 0.54, 0.0], s);
+                    let a = t * TAU * 2.0;
+                    p.draw_behind(|u| {
+                        u.arc(cx, cy, 64.0 * s, 32.0 * s, a, a + 2.6, (3.8 * s).max(1.3), [78, 152, 214]);
+                        u.arc(cx, cy, 54.0 * s, 26.0 * s, a + std::f32::consts::PI, a + std::f32::consts::PI + 2.2, (3.0 * s).max(1.1), [168, 216, 252]);
+                    });
+                    p.sleep_bubble(cx + a.cos() * 58.0 * s, cy + a.sin() * 28.0 * s, 9.0 * s);
+                    p.sleep_bubble(cx - a.cos() * 52.0 * s, cy - a.sin() * 24.0 * s, 6.5 * s);
+                }
+                30 => {
+                    // Chiikawa: 360° Mochi Star Tumble with pastel pink & gold stars!
+                    let [cx, cy] = up_pl.px([0.0, 0.54, 0.0], s);
+                    let a = t * TAU * 2.0;
+                    p.draw_behind(|u| {
+                        u.arc(cx, cy, 60.0 * s, 30.0 * s, a, a + 2.6, (3.6 * s).max(1.2), [252, 156, 188]);
+                    });
+                    p.star(cx + a.cos() * 58.0 * s, cy + a.sin() * 28.0 * s, 11.0 * s, a * 2.0, [255, 222, 88]);
+                    p.heart(cx - a.cos() * 54.0 * s, cy - a.sin() * 24.0 * s, 9.0 * s, [252, 146, 178]);
+                }
+                31 => {
+                    // Jellyfish: 360° Bioluminescent Neon Vortex Spin!
+                    let [cx, cy] = up_pl.px([0.0, 0.58, 0.0], s);
+                    let a = t * TAU * 2.5;
+                    p.draw_behind(|u| {
+                        u.arc(cx, cy, 64.0 * s, 26.0 * s, a, a + 2.6, (3.8 * s).max(1.3), [255, 138, 214]);
+                        u.arc(cx, cy, 54.0 * s, 20.0 * s, a + std::f32::consts::PI, a + std::f32::consts::PI + 2.4, (3.2 * s).max(1.2), [116, 228, 255]);
+                    });
+                    p.spark4(cx + a.cos() * 60.0 * s, cy + a.sin() * 24.0 * s, 9.5 * s, a * 2.0, [255, 255, 255]);
+                    p.sleep_bubble(cx - a.cos() * 54.0 * s, cy - a.sin() * 20.0 * s, 8.0 * s);
+                }
                 _ => {}
             }
             p.behind = orig_behind;
@@ -5333,7 +5667,7 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                     }
                 });
             }
-            if axo || gojo {
+            if axo || gojo || jellyfish {
                 let [cx, cy] = pl.px([0.0, 0.54, 0.0], s);
                 let r = (78.0 + 3.0 * (t * TAU).sin()) * s;
                 p.soap_bubble(cx, cy, r, r * 0.90);
@@ -5403,6 +5737,12 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 p.bubble_col(x, y, "SUS!", k, [206, 36, 48]);
             } else if goose {
                 p.bubble_col(x, y, "HONK!", k, [218, 102, 18]);
+            } else if sharkpup {
+                p.bubble_col(x, y, "ARF!", k, [54, 108, 158]);
+            } else if chiikawa {
+                p.bubble_col(x, y, "WAH!", k, [224, 104, 146]);
+            } else if jellyfish {
+                p.bubble_col(x, y, "BLOOP!", k, [168, 72, 218]);
             } else if axo {
                 p.bubble_col(x, y, "BLUB!", k, [218, 66, 126]);
             } else if rp {
@@ -5503,6 +5843,16 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 p.bubble_col(x, y, "EMERGENCY!", k * (1.0 + 0.04 * (t * 90.0).sin()), [216, 28, 38]);
             } else if goose {
                 p.bubble_col(x, y, "PEACE? NO!", k * (1.0 + 0.04 * (t * 90.0).sin()), [218, 102, 18]);
+            } else if sharkpup {
+                p.bubble_col(x, y, "CHOMP!!", k * (1.0 + 0.04 * (t * 90.0).sin()), [188, 34, 48]);
+            } else if chiikawa {
+                p.bubble_col(x, y, "YAA!!", k * (1.0 + 0.04 * (t * 90.0).sin()), [224, 96, 142]);
+            } else if jellyfish {
+                let [ox, oy] = pl.px([0.0, 0.64, 0.30], s);
+                let a = t * TAU * 3.0;
+                p.spark4(ox + a.cos() * 34.0 * s, oy + a.sin() * 24.0 * s, 10.5 * k * s, a, [116, 228, 255]);
+                p.spark4(ox - a.cos() * 34.0 * s, oy - a.sin() * 24.0 * s, 10.0 * k * s, -a, [255, 138, 214]);
+                p.bubble_col(x, y, "ZAP!!", k * (1.0 + 0.04 * (t * 90.0).sin()), [168, 72, 218]);
             } else if tom {
                 p.bubble_col(x, y, "CAO NI MA!", k * (1.0 + 0.04 * (t * 90.0).sin()), [205, 32, 32]);
             } else {
@@ -5741,6 +6091,24 @@ fn draw_fx(p: &mut Painter<'_>, fx: &str, t: f32, pl: &Placement, pose: &Pose3D,
                 let [gx, gy] = pl.px([0.38, 0.98, 0.46], s);
                 p.spark4(gx, gy, 11.0 * s, t * TAU * 3.0, [255, 255, 255]);
                 p.note(gx - 24.0 * s, gy - 14.0 * s, 9.5 * s, [248, 142, 34]);
+            } else if sharkpup {
+                let a = t * TAU * 2.0;
+                let [bx, by] = pl.px([0.44 * a.cos(), 0.92 + 0.16 * a.sin().abs(), 0.36], s);
+                p.sleep_bubble(bx, by, 9.5 * s);
+                p.heart(bx - 36.0 * s, by + 12.0 * s, 9.5 * s, [238, 108, 128]);
+            } else if chiikawa {
+                let a = t * TAU * 2.0;
+                let [sx, sy] = pl.px([0.46 * a.cos(), 1.04 + 0.16 * a.sin().abs(), 0.34], s);
+                p.star(sx, sy, 11.5 * s, a, [255, 222, 88]);
+                p.heart(sx - 38.0 * s, sy + 14.0 * s, 10.0 * s, [252, 146, 178]);
+            } else if jellyfish {
+                let a = t * TAU * 2.0;
+                for i in 0..3 {
+                    let ang = a + i as f32 * TAU / 3.0;
+                    let [bx, by] = pl.px([0.54 * ang.cos(), 0.72 + 0.24 * ang.sin(), 0.32], s);
+                    if i == 0 { p.sleep_bubble(bx, by, 9.0 * s); }
+                    else { p.spark4(bx, by, 9.0 * s, ang * 2.0, if i == 1 { [255, 138, 214] } else { [116, 228, 255] }); }
+                }
             } else if manta {
                 // Tiny fish + sparkling water bubbles swimming around Manta & the kitty on its back!
                 for i in 0..3 {
@@ -6721,7 +7089,7 @@ mod tests {
             ("play", 0.15, 0.2, -1.5, 4),
             ("rage", 0.0, 0.3, 3.0, 4),
         ];
-        for sk in 13..=28 {
+        for sk in 13..=31 {
             let skin = sk as f32;
             gpu.snap_yaw(0.0);
             for (idx, &(cname, target_yaw, spd, omega, steps)) in scenarios.iter().enumerate() {
@@ -6731,6 +7099,10 @@ mod tests {
                     gpu.last_t = std::time::Instant::now() - std::time::Duration::from_millis(16);
                     gpu.set_motion(spd, omega);
                     gpu.render(&pose, target_yaw, skin, "", t, &mut buf, n, false);
+                    if sk >= 29 && matches!(cname, "roll") {
+                        let step_border = (0..n).any(|i| (buf[i] >> 24) > 20 || (buf[(n - 1) * n + i] >> 24) > 20 || (buf[i * n] >> 24) > 20 || (buf[i * n + (n - 1)] >> 24) > 20);
+                        assert!(!step_border, "skin {sk} clipped viewport border mid-roll at t={t:.2}");
+                    }
                 }
                 let border_hit = (0..n).any(|i| (buf[i] >> 24) > 20 || (buf[(n - 1) * n + i] >> 24) > 20 || (buf[i * n] >> 24) > 20 || (buf[i * n + (n - 1)] >> 24) > 20);
                 assert!(!border_hit, "skin {sk} clipped viewport border during live motion #{idx} ({cname}, yaw={target_yaw})");
@@ -7099,7 +7471,7 @@ mod tests {
         let px_tip = (rig::AX + rig::REACH_X * yaw.sin()) * k;
         let py_tip = (rig::AY + rig::REACH_Y * yaw.cos()) * k;
         let cols = 6usize;
-        let rows = 9usize; // 27 models x 2 (left, right) = 54 cells = 9 rows x 6 cols!
+        let rows = (BUILTIN_SKIN_IDS.len() * 2).div_ceil(cols);
         let mut sheet = image::RgbaImage::from_pixel((n * cols) as u32, (n * rows) as u32, image::Rgba([244, 246, 250, 255]));
         for (idx, &sk) in BUILTIN_SKIN_IDS.iter().enumerate() {
             let skin = sk as f32;
@@ -7147,5 +7519,152 @@ mod tests {
         if let Ok(out_dir) = std::env::var("PAWSOR_SHOWCASE_DIR") {
             let _ = sheet.save(std::path::Path::new(&out_dir).join("pointer_contact_all27.png"));
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn generate_cute3_icons_and_showcase() {
+        let mut gpu = GpuRig::new_wgl().expect("OpenGL 3.3 required");
+        let models: [(&str, f32, f32, [u8; 3]); 3] = [
+            ("sharkpup",  29.0, 0.14, [235, 243, 250]),
+            ("chiikawa",  30.0, 0.16, [255, 243, 246]),
+            ("jellyfish", 31.0, 0.18, [246, 238, 253]),
+        ];
+        let icon_n = 256usize;
+        let mut ibuf = vec![0u32; icon_n * icon_n];
+        let packs_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packs");
+        for &(id, skin, yaw, _) in &models {
+            let pose = rig::eval_skin_clip(skin, "idle", 0.18);
+            gpu.snap_yaw(yaw);
+            gpu.render(&pose, yaw, skin, "", 0.18, &mut ibuf, icon_n, false);
+            let mut img = image::RgbaImage::new(icon_n as u32, icon_n as u32);
+            for y in 0..icon_n {
+                for x in 0..icon_n {
+                    let px = ibuf[y * icon_n + x];
+                    let a = ((px >> 24) & 0xff) as u8;
+                    if a == 0 {
+                        img.put_pixel(x as u32, y as u32, image::Rgba([0, 0, 0, 0]));
+                    } else {
+                        let r = (((px & 0xff) * 255) / a as u32).min(255) as u8;
+                        let g = ((((px >> 8) & 0xff) * 255) / a as u32).min(255) as u8;
+                        let b = ((((px >> 16) & 0xff) * 255) / a as u32).min(255) as u8;
+                        img.put_pixel(x as u32, y as u32, image::Rgba([r, g, b, a]));
+                    }
+                }
+            }
+            let dir = packs_root.join(id);
+            let _ = std::fs::create_dir_all(&dir);
+            img.save(dir.join("icon.png")).expect("save icon.png");
+        }
+        // High-res 3-row x 8-col visual audit sheet:
+        // Front, 3/4, Side +90, Back, Left click, Right click, Roll, Rage!
+        if let Ok(out_dir) = std::env::var("PAWSOR_SHOWCASE_DIR") {
+            let sn = 220usize;
+            let mut sbuf = vec![0u32; sn * sn];
+            let mut sheet = image::RgbaImage::from_pixel((sn * 8) as u32, (sn * 3) as u32, image::Rgba([38, 42, 52, 255]));
+            let cols: [(&str, f32, f32); 8] = [
+                ("idle",  0.18, 0.0),
+                ("idle",  0.18, 0.42),
+                ("run",   0.25, std::f32::consts::FRAC_PI_2),
+                ("idle",  0.18, std::f32::consts::PI),
+                ("left",  0.50, -0.35),
+                ("right", 0.50, -0.35),
+                ("roll",  0.25, 0.30),
+                ("rage",  0.42, 0.18),
+            ];
+            for (row, &(id, skin, _, bg)) in models.iter().enumerate() {
+                for (col, &(cname, t, vyaw)) in cols.iter().enumerate() {
+                    let pose = rig::eval_skin_clip(skin, cname, t);
+                    let sp = rig::clip_spec(cname);
+                    gpu.snap_yaw(vyaw);
+                    if cname == "run" { gpu.set_motion(1.2, 4.0); } else { gpu.set_motion(0.0, 0.0); }
+                    gpu.render(&pose, vyaw, skin, sp.fx, t, &mut sbuf, sn, false);
+                    let opaque = sbuf.iter().filter(|&&p| (p >> 24) >= 180).count();
+                    assert!(opaque > 600, "{id} {cname} rendered too few pixels ({opaque})");
+                    let (ox, oy) = (col * sn, row * sn);
+                    for y in 0..sn {
+                        for x in 0..sn {
+                            let px = sbuf[y * sn + x];
+                            let a = (px >> 24) as u32;
+                            let inv = 255 - a;
+                            let r = ((px & 0xff) + (bg[0] as u32 * inv) / 255).min(255) as u8;
+                            let g = (((px >> 8) & 0xff) + (bg[1] as u32 * inv) / 255).min(255) as u8;
+                            let b = (((px >> 16) & 0xff) + (bg[2] as u32 * inv) / 255).min(255) as u8;
+                            sheet.put_pixel((ox + x) as u32, (oy + y) as u32, image::Rgba([r, g, b, 255]));
+                        }
+                    }
+                }
+            }
+            let _ = sheet.save(std::path::Path::new(&out_dir).join("cute3_showcase.png"));
+        }
+    }
+
+    #[test]
+    fn jellyfish_5layer_physics_simulation_and_connectivity() {
+        let Some(mut gpu) = GpuRig::new_wgl() else { return };
+        let n = 192usize;
+        let mut buf = vec![0u32; n * n];
+        gpu.snap_yaw(0.0);
+        // Simulate 52 frames (~0.83s) of fast swimming + turn so both oral arms & ultra-silky outer filament tips develop full hierarchical wake
+        for f in 0..52 {
+            let t = (f as f32 * 0.04) % 1.0;
+            let pose = rig::eval_skin_clip(31.0, "run", t);
+            gpu.last_t = std::time::Instant::now() - std::time::Duration::from_millis(16);
+            gpu.set_motion(1.35, 6.0);
+            gpu.render(&pose, 0.55, 31.0, "", t, &mut buf, n, false);
+        }
+        // Layer 1 (Dynamic Bones): child tip bone must trail farther than parent mid bone with zero NaN
+        for i in 0..5 {
+            let mid_z = gpu.jelly_bones_pos[i][2].abs();
+            let tip_z = gpu.jelly_bones_pos[5 + i][2].abs();
+            assert!(mid_z.is_finite() && tip_z.is_finite(), "arm {i} NaN");
+            assert!(tip_z > mid_z && mid_z > 0.05, "arm {i} hierarchical lag failed: mid={mid_z:.3} tip={tip_z:.3}");
+        }
+        for k in 0..4 {
+            let mid_z = gpu.jelly_bones_pos[10 + k][2].abs();
+            let tip_z = gpu.jelly_bones_pos[14 + k][2].abs();
+            assert!(mid_z.is_finite() && tip_z.is_finite(), "filament {k} NaN");
+            assert!(tip_z > mid_z && mid_z > 0.05, "filament {k} hierarchical lag failed: mid={mid_z:.3} tip={tip_z:.3}");
+        }
+        // Layer 2 (Soft-Body) & Layer 3 (Jiggle) & Layer 4 (Secondary Motion): all live & finite
+        assert!(gpu.ktail_pos[1][2].abs() > 0.02, "soft-body dome shear did not engage");
+        assert!(gpu.ktail_pos[2][1].abs() > 0.02, "soft-body 4-quadrant skirt compliance did not engage");
+        assert!(gpu.ktail_pos[5][2].abs() > 0.02, "inner peach lantern core jiggle did not engage");
+        assert!(gpu.jelly_secondary[2] > 0.05, "secondary impulse wave energy did not engage");
+        // Sudden brake -> verify single connected silhouette & zero border clipping
+        for f in 0..6 {
+            let t = 0.25 + f as f32 * 0.04;
+            let pose = rig::eval_skin_clip(31.0, "skid", t);
+            gpu.last_t = std::time::Instant::now() - std::time::Duration::from_millis(16);
+            gpu.set_motion(0.0, -4.0);
+            gpu.render(&pose, -0.35, 31.0, "", t, &mut buf, n, false);
+        }
+        let border_hit = (0..n).any(|i| (buf[i] >> 24) > 20 || (buf[(n - 1) * n + i] >> 24) > 20 || (buf[i * n] >> 24) > 20 || (buf[i * n + (n - 1)] >> 24) > 20);
+        assert!(!border_hit, "jellyfish clipped viewport border during hard brake");
+        let mut vis = vec![false; n * n];
+        let mut comps = 0usize;
+        let mut stack = Vec::new();
+        for y in 0..n {
+            for x in 0..n {
+                let idx = y * n + x;
+                if !vis[idx] && (buf[idx] >> 24) >= 180 {
+                    vis[idx] = true;
+                    stack.push((x, y));
+                    let mut cnt = 0usize;
+                    while let Some((cx, cy)) = stack.pop() {
+                        cnt += 1;
+                        for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
+                            let nx = cx as i32 + dx; let ny = cy as i32 + dy;
+                            if nx >= 0 && ny >= 0 && (nx as usize) < n && (ny as usize) < n {
+                                let ni = ny as usize * n + nx as usize;
+                                if !vis[ni] && (buf[ni] >> 24) >= 180 { vis[ni] = true; stack.push((nx as usize, ny as usize)); }
+                            }
+                        }
+                    }
+                    if cnt >= 12 { comps += 1; }
+                }
+            }
+        }
+        assert_eq!(comps, 1, "jellyfish detached into {comps} components during hard brake");
     }
 }

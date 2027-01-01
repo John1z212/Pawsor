@@ -922,6 +922,9 @@ impl eframe::App for AppUi {
                                                         "nyancat" => Color32::from_rgb(0xfd, 0xee, 0xf7),
                                                         "sus" => Color32::from_rgb(0xfd, 0xec, 0xee),
                                                         "goose" => Color32::from_rgb(0xf2, 0xf7, 0xfb),
+                                                        "sharkpup" => Color32::from_rgb(0xeb, 0xf3, 0xfa),
+                                                        "chiikawa" => Color32::from_rgb(0xff, 0xf3, 0xf6),
+                                                        "jellyfish" => Color32::from_rgb(0xf6, 0xee, 0xfd),
                                                         _ => CARD,
                                                     };
                                                     let stroke = if active { Stroke::new(1.8_f32, INK) } else if resp.hovered() { Stroke::new(1.2_f32, SOFT) } else { Stroke::new(1.0_f32, CARD_LINE) };
